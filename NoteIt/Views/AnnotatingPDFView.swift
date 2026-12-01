@@ -259,6 +259,9 @@ final class AnnotatingPDFView: PDFView {
     private var panLocation: NSPoint?
     /// A click that started on a link: followed on mouse up unless it turns into a drag.
     private var pendingLink: (link: PDFAnnotation, location: NSPoint)?
+    /// With a text-markup tool, a press on an existing annotation: a click (not a drag)
+    /// selects it instead of marking the text again.
+    private var markupPress: (annotation: PDFAnnotation, location: NSPoint)?
 
     // MARK: Hand tool
     //
@@ -439,6 +442,9 @@ final class AnnotatingPDFView: PDFView {
             return
         }
         if event.clickCount == 1, handlePress(at: point) { return }
+        markupPress = tool.isTextMarkup
+            ? userAnnotation(at: point).map { ($0, event.locationInWindow) }
+            : nil
         // Arrow only selects. Hand moves the page; over text it selects text if the
         // "Hand selects text" setting is on (the default).
         let pans = tool == .hand && !isOverLink(point)
@@ -503,6 +509,17 @@ final class AnnotatingPDFView: PDFView {
         }
         if endMove() || endResize() { return }
         super.mouseUp(with: event)
+        if let press = markupPress {
+            markupPress = nil
+            let moved = hypot(event.locationInWindow.x - press.location.x,
+                              event.locationInWindow.y - press.location.y)
+            if moved <= 4 {
+                // A click (or double click) on an annotation selects it.
+                clearSelection()
+                editor?.selectedAnnotation = press.annotation
+                return
+            }
+        }
         if tool.isTextMarkup {
             applyMarkupToSelection(tool)
         } else if tool.isViewTool {
@@ -741,6 +758,12 @@ final class AnnotatingPDFView: PDFView {
         // PDFKit follows links itself, except when an annotation covers them.
         if tool.isViewTool, let link = linkAnnotation(at: location), userAnnotation(at: location) != nil {
             follow(link)
+            return
+        }
+        // With a text-markup tool, tapping an existing annotation selects it.
+        if tool.isTextMarkup, let annotation = userAnnotation(at: location) {
+            editor?.noteEditingAnnotation = nil
+            editor?.selectedAnnotation = annotation
             return
         }
         handlePress(at: location)

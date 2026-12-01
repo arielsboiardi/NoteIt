@@ -51,6 +51,15 @@ struct AnnotationCommands: Commands {
             Button("Zoom to Fit") { editor?.zoomToFit() }
                 .keyboardShortcut("0", modifiers: .command)
             Divider()
+            ForEach(PageLayout.allCases) { layout in
+                Toggle(layout.title, isOn: Binding(
+                    get: { editor?.pageLayout == layout },
+                    set: { if $0 { editor?.pageLayout = layout } }
+                ))
+                .keyboardShortcut(layout.shortcut, modifiers: [.command, .option])
+                .disabled(editor == nil)
+            }
+            Divider()
         }
 
         CommandGroup(after: .textEditing) {

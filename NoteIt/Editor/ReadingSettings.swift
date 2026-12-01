@@ -68,6 +68,39 @@ enum PageAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+/// How pages are laid out: one per row, two side by side, or two with the first page
+/// (the cover) on its own so that spreads pair up like a printed book.
+enum PageLayout: String, CaseIterable, Identifiable {
+    case single, twoUp, twoUpCover
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .single: "Single Page"
+        case .twoUp: "Two Pages"
+        case .twoUpCover: "Two Pages with Cover"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .single: "rectangle.portrait"
+        case .twoUp: "rectangle.split.2x1"
+        case .twoUpCover: "book"
+        }
+    }
+
+    /// ⌥⌘1, ⌥⌘2, ⌥⌘3 in the View menu.
+    var shortcut: KeyEquivalent {
+        switch self {
+        case .single: "1"
+        case .twoUp: "2"
+        case .twoUpCover: "3"
+        }
+    }
+}
+
 /// Reading preferences shared by all windows and remembered between launches.
 enum ReadingSettings {
     static let handSelectsTextKey = "handSelectsText"
@@ -75,6 +108,7 @@ enum ReadingSettings {
     static let loupeMagnificationKey = "loupeMagnification"
     static let pageAppearanceKey = "pageAppearance"
     static let lastPageAppearanceKey = "lastPageAppearance"
+    static let pageLayoutKey = "pageLayout"
 
     static let magnifications: [Double] = [1.5, 2, 3, 4]
 

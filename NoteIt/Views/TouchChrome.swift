@@ -177,6 +177,14 @@ private struct MoreMenu: View {
                 Button { editor.zoom(by: 1.25) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
                 Button { editor.zoom(by: 0.8) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
             }
+            Section("Page Layout") {
+                Picker("Page Layout", selection: $editor.pageLayout) {
+                    ForEach(PageLayout.allCases) { layout in
+                        Label(layout.title, systemImage: layout.systemImage).tag(layout)
+                    }
+                }
+                .pickerStyle(.inline)
+            }
             Section {
                 Button { editor.showsDocumentInfo = true } label: { Label("Document Info", systemImage: "info.circle") }
             }

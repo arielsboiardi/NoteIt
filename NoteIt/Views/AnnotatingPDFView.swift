@@ -48,8 +48,11 @@ final class AnnotatingPDFView: PDFView {
         // PDFKit may reset its scroll view's insets when it lays out.
         applyContentInsets()
         // PDFKit's own scrolling (on load, after a zoom) ignores the insets and can
-        // leave the first page under the bar. At the top, put it just below.
+        // leave the first page under the bar. At the top, put it just below. PDFKit's
+        // first scroll after opening can land after this layout pass, so check again
+        // once it has run.
         clearFirstPageIfAtTop()
+        DispatchQueue.main.async { [weak self] in self?.clearFirstPageIfAtTop() }
     }
 
     // Jumps (thumbnails, outline, search, links) put their target at the very top of the

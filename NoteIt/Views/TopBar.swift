@@ -359,6 +359,10 @@ private struct ZoomControl: View {
     var body: some View {
         HStack(spacing: 3) {
             if showsButtons {
+                PageLayoutButton(editor: editor)
+                Separator(vertical: true)
+                    .frame(height: 18)
+                    .padding(.horizontal, 3)
                 Button { editor.zoom(by: 0.8) } label: { Image(systemName: "minus") }
                     .buttonStyle(.chrome)
                     .help("Zoom Out")
@@ -376,6 +380,11 @@ private struct ZoomControl: View {
                 ForEach([50, 75, 100, 125, 150, 200, 300], id: \.self) { percent in
                     Button("\(percent)%") { editor.setZoom(CGFloat(percent) / 100) }
                 }
+                if !showsButtons {
+                    // The layout button is hidden in narrow windows; the choice lives here then.
+                    Divider()
+                    PageLayoutPicker(editor: editor)
+                }
             } label: {
                 Text("\(editor.zoomPercent)%")
                     .font(.system(size: 13).monospacedDigit())
@@ -392,5 +401,39 @@ private struct ZoomControl: View {
                     .help("Zoom In")
             }
         }
+    }
+}
+
+/// Single page, two pages, or two pages with the cover: a button showing the current
+/// layout that opens the choices.
+private struct PageLayoutButton: View {
+    @ObservedObject var editor: EditorState
+
+    var body: some View {
+        Menu {
+            PageLayoutPicker(editor: editor)
+        } label: {
+            Image(systemName: editor.pageLayout.systemImage)
+                .frame(width: 20)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.chrome)
+        .fixedSize()
+        .help("Page Layout: \(editor.pageLayout.title)")
+    }
+}
+
+/// The three page layouts as a checkmarked list, for menus.
+struct PageLayoutPicker: View {
+    @ObservedObject var editor: EditorState
+
+    var body: some View {
+        Picker("Page Layout", selection: $editor.pageLayout) {
+            ForEach(PageLayout.allCases) { layout in
+                Label(layout.title, systemImage: layout.systemImage).tag(layout)
+            }
+        }
+        .pickerStyle(.inline)
     }
 }

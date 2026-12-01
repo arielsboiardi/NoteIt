@@ -86,6 +86,36 @@ final class EditorState: ObservableObject {
         }
     }
 
+    /// Single page, two pages, or two pages with the cover on its own.
+    @Published var pageLayout: PageLayout =
+        PageLayout(rawValue: UserDefaults.standard.string(forKey: ReadingSettings.pageLayoutKey) ?? "") ?? .single {
+        didSet {
+            guard pageLayout != oldValue else { return }
+            UserDefaults.standard.set(pageLayout.rawValue, forKey: ReadingSettings.pageLayoutKey)
+            guard let view = pdfView else { return }
+            // Keep the page being read in view across the change.
+            let page = view.currentPage
+            applyPageLayout(to: view)
+            view.layoutDocumentView()
+            if let page { view.go(to: page) }
+            refreshOverlaysAfterLayout()
+        }
+    }
+
+    private func applyPageLayout(to view: AnnotatingPDFView) {
+        switch pageLayout {
+        case .single:
+            view.displayMode = .singlePageContinuous
+            view.displaysAsBook = false
+        case .twoUp:
+            view.displayMode = .twoUpContinuous
+            view.displaysAsBook = false
+        case .twoUpCover:
+            view.displayMode = .twoUpContinuous
+            view.displaysAsBook = true
+        }
+    }
+
     /// The page-colours button: switches between Normal and the last style used.
     func togglePageAppearance() {
         if pageAppearance != .normal {
@@ -167,7 +197,7 @@ final class EditorState: ObservableObject {
         if let view = pdfView { return view }
         let view = AnnotatingPDFView()
         view.document = document
-        view.displayMode = .singlePageContinuous
+        applyPageLayout(to: view)
         view.displayDirection = .vertical
         view.displaysPageBreaks = true
         view.autoScales = true

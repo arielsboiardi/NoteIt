@@ -47,6 +47,24 @@ final class AnnotatingPDFView: PDFView {
         return page.annotations.reversed().first { $0.isUserAnnotation && $0.hitTest(point) }
     }
 
+    /// Follows a link: web addresses open in the browser, destinations go to their page.
+    ///
+    /// PDFKit's own link handling only looks at the topmost annotation under the
+    /// pointer, so a link under a highlight would never be followed; the app does it.
+    func follow(_ link: PDFAnnotation) {
+        if let url = (link.action as? PDFActionURL)?.url ?? link.url {
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #else
+            UIApplication.shared.open(url)
+            #endif
+        } else if let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination {
+            go(to: destination)
+        } else if let action = link.action {
+            perform(action)
+        }
+    }
+
     /// The link under a point (view coordinates), if any.
     func linkAnnotation(at viewPoint: CGPoint) -> PDFAnnotation? {
         guard let page = page(for: viewPoint, nearest: false) else { return nil }
@@ -152,6 +170,8 @@ final class AnnotatingPDFView: PDFView {
     private var isInking = false
     /// Last mouse location (window coordinates) while dragging the page with the hand.
     private var panLocation: NSPoint?
+    /// A click that started on a link: followed on mouse up unless it turns into a drag.
+    private var pendingLink: (link: PDFAnnotation, location: NSPoint)?
 
     // MARK: Hand tool
     //
@@ -315,6 +335,13 @@ final class AnnotatingPDFView: PDFView {
             beginInk(at: point)
             return
         }
+        if event.clickCount == 1, tool.isViewTool, let link = linkAnnotation(at: point) {
+            editor?.noteEditingAnnotation = nil
+            editor?.selectedAnnotation = nil
+            clearSelection()
+            pendingLink = (link, event.locationInWindow)
+            return
+        }
         if event.clickCount == 1, handlePress(at: point) { return }
         // Arrow only selects. Hand moves the page; over text it selects text if the
         // "Hand selects text" setting is on (the default).
@@ -330,6 +357,18 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let pending = pendingLink {
+            let moved = hypot(event.locationInWindow.x - pending.location.x, event.locationInWindow.y - pending.location.y)
+            guard moved > 4 else { return }
+            // Not a click after all: with the Hand, move the page.
+            pendingLink = nil
+            if tool == .hand {
+                panLocation = pending.location
+                NSCursor.closedHand.set()
+            } else {
+                return
+            }
+        }
         if let last = panLocation {
             let location = event.locationInWindow
             scrollBy(dx: location.x - last.x, dy: location.y - last.y)
@@ -344,6 +383,11 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let pending = pendingLink {
+            pendingLink = nil
+            follow(pending.link)
+            return
+        }
         if panLocation != nil {
             panLocation = nil
             NSCursor.openHand.set()
@@ -584,7 +628,13 @@ final class AnnotatingPDFView: PDFView {
     }
 
     @objc private func handleTapGesture(_ gesture: UITapGestureRecognizer) {
-        handlePress(at: gesture.location(in: self))
+        let location = gesture.location(in: self)
+        // PDFKit follows links itself, except when an annotation covers them.
+        if tool.isViewTool, let link = linkAnnotation(at: location), userAnnotation(at: location) != nil {
+            follow(link)
+            return
+        }
+        handlePress(at: location)
         endMove() // moving by touch isn't supported yet
     }
 

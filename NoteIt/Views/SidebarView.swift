@@ -44,18 +44,28 @@ struct SidebarView: View {
 private struct ThumbnailList: View {
     @ObservedObject var editor: EditorState
     let didNavigate: () -> Void
+    @State private var width: CGFloat = 0
+
+    private static let thumbnailWidth: CGFloat = 120
+    /// Wide enough for two thumbnails side by side (with their padding and the gap).
+    private static let twoColumnsFrom: CGFloat = 300
+
+    private var columns: [GridItem] {
+        let count = width >= Self.twoColumnsFrom ? 2 : 1
+        return Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: count)
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(0..<editor.pageCount, id: \.self) { index in
                         ThumbnailCell(
                             page: editor.document.page(at: index),
                             label: "\(index + 1)",
                             isSelected: index == editor.currentPageIndex,
                             revision: editor.revision,
-                            maxWidth: 120
+                            maxWidth: Self.thumbnailWidth
                         )
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -65,9 +75,10 @@ private struct ThumbnailList: View {
                         .id(index)
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(12)
                 .frame(maxWidth: .infinity)
             }
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             .onChange(of: editor.currentPageIndex) { _, index in
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(index, anchor: .center) }
             }
@@ -180,7 +191,7 @@ private struct AnnotationList: View {
                     ForEach(groups, id: \.pageIndex) { group in
                         Section {
                             ForEach(group.items) { item in
-                                AnnotationRow(item: item,
+                                AnnotationRow(editor: editor, item: item,
                                               isSelected: editor.selectedAnnotation === item.annotation)
                                     .contentShape(Rectangle())
                                     .onTapGesture {
@@ -208,6 +219,7 @@ private struct AnnotationList: View {
 }
 
 private struct AnnotationRow: View {
+    @ObservedObject var editor: EditorState
     let item: EditorState.AnnotationItem
     let isSelected: Bool
     @State private var hovering = false
@@ -218,20 +230,19 @@ private struct AnnotationRow: View {
                 .fill(Color(item.annotation.color.withAlphaComponent(1)))
                 .frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
-                Label(item.annotation.displayName, systemImage: item.annotation.systemImage)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                if item.annotation.isArea {
+                    AreaPreview(annotation: item.annotation)
+                } else {
+                    Label(item.annotation.displayName, systemImage: item.annotation.systemImage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
                 if !item.text.isEmpty {
                     Text(item.text)
                         .font(.system(size: 12))
                         .lineLimit(4)
                 }
-                if item.annotation.isTextMarkup, let note = item.annotation.contents, !note.isEmpty {
-                    Text(note)
-                        .font(.system(size: 12).italic())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                }
+                CommentField(editor: editor, annotation: item.annotation, isSelected: isSelected)
             }
             Spacer(minLength: 0)
         }
@@ -239,6 +250,101 @@ private struct AnnotationRow: View {
         .padding(.vertical, 7)
         .background(isSelected ? Theme.selection : hovering ? Theme.hover : .clear)
         .onHover { hovering = $0 }
+    }
+}
+
+/// An annotation's comment (a sticky note's text): shown under the row, and editable
+/// in place while the row is selected. Saved when the field loses focus or on Return.
+private struct CommentField: View {
+    @ObservedObject var editor: EditorState
+    let annotation: PDFAnnotation
+    let isSelected: Bool
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    /// A sticky note's text is the note itself, not a comment on something else.
+    private var isStickyNote: Bool { annotation.subtypeName == "Text" }
+    private var font: Font { isStickyNote ? .system(size: 12) : .system(size: 12).italic() }
+    private var saved: String { annotation.contents ?? "" }
+
+    var body: some View {
+        let note = editor.note(of: annotation)
+        if isSelected || focused {
+            TextField(isStickyNote ? "Note" : "Add a comment…", text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(font)
+                .foregroundStyle(isStickyNote ? .primary : .secondary)
+                .lineLimit(1...10)
+                .focused($focused)
+                .onAppear { draft = saved }
+                .onChange(of: editor.revision) { if !focused { draft = saved } }
+                .onChange(of: focused) { _, isFocused in
+                    if isFocused {
+                        // Don't edit the same note in two places: close the card on the page.
+                        if editor.noteEditingAnnotation === annotation { editor.noteEditingAnnotation = nil }
+                        draft = saved
+                    } else {
+                        commit()
+                    }
+                }
+                .onSubmit { focused = false }
+                .onDisappear { if focused { commit() } }
+                #if os(macOS)
+                .onExitCommand { draft = saved; focused = false }
+                #endif
+        } else if !note.isEmpty {
+            Text(note)
+                .font(font)
+                .foregroundStyle(isStickyNote ? .primary : .secondary)
+                .lineLimit(isStickyNote ? 4 : 3)
+        }
+    }
+
+    private func commit() {
+        guard draft != saved, annotation.page != nil else { return }
+        editor.setNote(draft, of: annotation)
+    }
+}
+
+/// What an area annotation outlines, rendered from the page (without its outline).
+private struct AreaPreview: View {
+    let annotation: PDFAnnotation
+    @State private var image: CGImage?
+
+    private static let maxSize = CGSize(width: 260, height: 180)
+
+    var body: some View {
+        let region = annotation.areaContentRect
+        let size = Self.displaySize(for: region.size)
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Color.white
+            }
+        }
+        // Its natural size, shrunk to fit a narrow sidebar.
+        .aspectRatio(size, contentMode: .fit)
+        .frame(maxWidth: size.width, maxHeight: size.height, alignment: .leading)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.separator))
+        .accessibilityLabel(annotation.displayName)
+        // Re-render when the area moves or the page changes underneath it.
+        .task(id: "\(region)-\(annotation.page.map { ObjectIdentifier($0).hashValue } ?? 0)") {
+            guard let page = annotation.page else { return }
+            let scale: CGFloat = 3 // pixels per point: sharp on Retina, room to spare
+            image = PageRenderer.image(of: page, region: region,
+                                       pixelSize: CGSize(width: size.width * scale, height: size.height * scale))
+        }
+    }
+
+    /// Fits the area's aspect ratio inside `maxSize`, never upscaling small areas past 2×.
+    private static func displaySize(for area: CGSize) -> CGSize {
+        guard area.width > 0, area.height > 0 else { return CGSize(width: 1, height: 1) }
+        let scale = min(maxSize.width / area.width, maxSize.height / area.height, 2)
+        return CGSize(width: (area.width * scale).rounded(), height: (area.height * scale).rounded())
     }
 }
 

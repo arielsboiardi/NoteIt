@@ -8,6 +8,10 @@ struct DocumentView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
     @State private var isLocked = false
+    @AppStorage("sidebarWidth") private var sidebarWidth: Double = SidebarSize.standard
+    /// The width while the edge is being dragged (nil when not dragging).
+    @State private var dragWidth: CGFloat?
+    @State private var dragStartWidth: CGFloat = SidebarSize.standard
 
     var body: some View {
         Group {
@@ -39,8 +43,11 @@ struct DocumentView: View {
                 // The page overview is already a view of all pages, so it takes the full width.
                 if editor.showsSidebar && !isCompact && !editor.showsPageOverview {
                     SidebarView(editor: editor)
-                        .frame(width: 232)
+                        .frame(width: shownSidebarWidth)
+                        .opacity(willCollapse ? 0.45 : 1)
                     Separator(vertical: true)
+                        .overlay { sidebarResizeHandle }
+                        .zIndex(1) // the handle reaches over the page area
                 }
 
                 ZStack {
@@ -73,6 +80,45 @@ struct DocumentView: View {
         #endif
     }
 
+    // MARK: Sidebar resizing
+
+    /// Dragged narrower than this, the sidebar closes when let go.
+    private var willCollapse: Bool { (dragWidth ?? sidebarWidth) < SidebarSize.collapseBelow }
+
+    private var shownSidebarWidth: CGFloat {
+        let width = dragWidth ?? sidebarWidth
+        return min(max(width, SidebarSize.minimum), SidebarSize.maximum)
+    }
+
+    /// An invisible strip over the sidebar's edge: drag to resize, or narrow it right down to close it.
+    private var sidebarResizeHandle: some View {
+        Color.clear
+            .frame(width: 9)
+            .contentShape(Rectangle())
+            #if os(macOS)
+            .pointerStyle(.columnResize)
+            #endif
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        if dragWidth == nil { dragStartWidth = shownSidebarWidth }
+                        dragWidth = dragStartWidth + value.translation.width
+                    }
+                    .onEnded { _ in
+                        if willCollapse {
+                            // Closed, and back to the standard width for next time.
+                            editor.showsSidebar = false
+                            sidebarWidth = SidebarSize.standard
+                        } else {
+                            sidebarWidth = shownSidebarWidth
+                        }
+                        dragWidth = nil
+                    }
+            )
+            .onTapGesture(count: 2) { sidebarWidth = SidebarSize.standard }
+            .help("Drag to resize the sidebar; drag it narrow to close it")
+    }
+
     #if os(iOS)
     private func compactBinding(_ keyPath: ReferenceWritableKeyPath<EditorState, Bool>) -> Binding<Bool> {
         Binding(
@@ -81,6 +127,13 @@ struct DocumentView: View {
         )
     }
     #endif
+}
+
+private enum SidebarSize {
+    static let standard: CGFloat = 232
+    static let minimum: CGFloat = 180
+    static let maximum: CGFloat = 520
+    static let collapseBelow: CGFloat = 130
 }
 
 /// Shown for password-protected PDFs until they are unlocked.

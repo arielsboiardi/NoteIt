@@ -13,7 +13,7 @@ import UIKit
 ///   Selecting text shows the floating markup bar (Mac).
 /// - Highlight / Underline / Strikethrough: select text and the markup is applied when
 ///   the drag ends (on iOS: drag one finger across the text; two fingers scroll).
-/// - Pen: drag to draw. Note: click to place a note.
+/// - Pen: drag to draw. Note: click to place a note. Area: drag to outline a region.
 final class AnnotatingPDFView: PDFView {
     weak var editor: EditorState?
 
@@ -22,6 +22,9 @@ final class AnnotatingPDFView: PDFView {
     private var inkPage: PDFPage?
     private var inkPoints: [CGPoint] = []
     private var inkPreview: PDFAnnotation?
+
+    private var areaStart: (page: PDFPage, point: CGPoint)?
+    private var areaPreview: PDFAnnotation?
 
     private var move: (annotation: PDFAnnotation, page: PDFPage, start: CGPoint, origin: CGRect)?
 
@@ -156,6 +159,42 @@ final class AnnotatingPDFView: PDFView {
         inkPreview = nil
     }
 
+    func beginArea(at viewPoint: CGPoint) {
+        guard let page = page(for: viewPoint, nearest: true) else { return }
+        areaStart = (page, convert(viewPoint, to: page))
+    }
+
+    /// The dragged rectangle in page coordinates, kept on the page.
+    private func areaRect(to viewPoint: CGPoint) -> CGRect? {
+        guard let start = areaStart else { return nil }
+        let end = convert(viewPoint, to: start.page)
+        let rect = CGRect(x: min(start.point.x, end.x), y: min(start.point.y, end.y),
+                          width: abs(end.x - start.point.x), height: abs(end.y - start.point.y))
+        return rect.intersection(start.page.bounds(for: displayBox))
+    }
+
+    func continueArea(to viewPoint: CGPoint) {
+        guard let page = areaStart?.page, let rect = areaRect(to: viewPoint), let editor else { return }
+        // Live preview: a temporary annotation that isn't registered for undo.
+        let style = editor.style(for: .area)
+        if let preview = areaPreview { page.removeAnnotation(preview) }
+        let preview = AnnotationFactory.area(rect, color: style.platformColor, width: style.width)
+        page.addAnnotation(preview)
+        areaPreview = preview
+    }
+
+    func endArea(at viewPoint: CGPoint?, commit: Bool = true) {
+        if let page = areaStart?.page {
+            if let preview = areaPreview { page.removeAnnotation(preview) }
+            // A click or a tiny drag isn't an area.
+            if commit, let viewPoint, let rect = areaRect(to: viewPoint), rect.width >= 4, rect.height >= 4 {
+                editor?.addArea(rect, on: page)
+            }
+        }
+        areaStart = nil
+        areaPreview = nil
+    }
+
     func applyMarkupToSelection(_ markupTool: AnnotationTool) {
         guard let selection = currentSelection,
               let text = selection.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -168,6 +207,7 @@ final class AnnotatingPDFView: PDFView {
 
     #if os(macOS)
     private var isInking = false
+    private var isMarkingArea = false
     /// Last mouse location (window coordinates) while dragging the page with the hand.
     private var panLocation: NSPoint?
     /// A click that started on a link: followed on mouse up unless it turns into a drag.
@@ -335,6 +375,14 @@ final class AnnotatingPDFView: PDFView {
             beginInk(at: point)
             return
         }
+        if tool == .area {
+            editor?.selectedAnnotation = nil
+            editor?.noteEditingAnnotation = nil
+            clearSelection()
+            isMarkingArea = true
+            beginArea(at: point)
+            return
+        }
         if event.clickCount == 1, tool.isViewTool, let link = linkAnnotation(at: point) {
             editor?.noteEditingAnnotation = nil
             editor?.selectedAnnotation = nil
@@ -378,6 +426,7 @@ final class AnnotatingPDFView: PDFView {
         }
         let point = convert(event.locationInWindow, from: nil)
         if isInking { return continueInk(to: point) }
+        if isMarkingArea { return continueArea(to: point) }
         if continueMove(to: point) { return }
         super.mouseDragged(with: event)
     }
@@ -396,6 +445,11 @@ final class AnnotatingPDFView: PDFView {
         if isInking {
             isInking = false
             endInk()
+            return
+        }
+        if isMarkingArea {
+            isMarkingArea = false
+            endArea(at: convert(event.locationInWindow, from: nil))
             return
         }
         if endMove() { return }
@@ -421,7 +475,7 @@ final class AnnotatingPDFView: PDFView {
             } else {
                 NSCursor.openHand.set()
             }
-        case .ink, .note:
+        case .ink, .note, .area:
             NSCursor.crosshair.set()
         case .highlight, .underline, .strikeOut:
             NSCursor.iBeam.set()
@@ -622,7 +676,7 @@ final class AnnotatingPDFView: PDFView {
 
     /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
     private func configureGestures() {
-        let drawing = tool == .ink || tool.isTextMarkup
+        let drawing = tool.drawsByDragging || tool.isTextMarkup
         drawPan.isEnabled = drawing
         internalScrollView?.panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
     }
@@ -646,6 +700,15 @@ final class AnnotatingPDFView: PDFView {
             case .changed: continueInk(to: location)
             case .ended: endInk()
             default: endInk(commit: false)
+            }
+            return
+        }
+        if tool == .area {
+            switch gesture.state {
+            case .began: beginArea(at: location)
+            case .changed: continueArea(to: location)
+            case .ended: endArea(at: location)
+            default: endArea(at: nil, commit: false)
             }
             return
         }

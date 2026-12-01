@@ -133,4 +133,19 @@ enum AnnotationFactory {
         annotation.modificationDate = Date()
         return annotation
     }
+
+    /// An outlined rectangle around an area of the page (a figure, an equation),
+    /// stored as a standard Square annotation with no fill. `rect` is in page coordinates.
+    static func area(_ rect: CGRect, color: PlatformColor, width: CGFloat) -> PDFAnnotation {
+        // Readers draw the border just inside the bounds; grow them by half the
+        // line width so the line is centred on the dragged rectangle.
+        let bounds = rect.insetBy(dx: -width / 2, dy: -width / 2)
+        let annotation = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
+        let border = PDFBorder()
+        border.lineWidth = width
+        annotation.border = border
+        annotation.color = color
+        annotation.modificationDate = Date()
+        return annotation
+    }
 }

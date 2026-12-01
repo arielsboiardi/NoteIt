@@ -519,6 +519,14 @@ final class EditorState: ObservableObject {
         add([(page, ink)], actionName: "Draw")
     }
 
+    /// Marks an area of the page (page coordinates) with an outlined rectangle.
+    func addArea(_ rect: CGRect, on page: PDFPage) {
+        let style = style(for: .area)
+        let area = AnnotationFactory.area(rect, color: style.platformColor, width: style.width)
+        add([(page, area)], actionName: "Mark Area")
+        selectedAnnotation = area
+    }
+
     // MARK: - Undoable annotation changes
 
     func add(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
@@ -708,7 +716,8 @@ final class EditorState: ObservableObject {
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
         }
-        return annotation.contents ?? ""
+        // Other kinds have no text of their own; their comment is shown separately.
+        return ""
     }
 }
 

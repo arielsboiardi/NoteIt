@@ -91,8 +91,24 @@ extension PDFAnnotation {
     }
 
     /// Whether a page-space point is on the annotation (on a marked line, for text markup).
+    /// An unfilled rectangle is hit only near its outline, so text inside it stays selectable.
     func hitTest(_ point: CGPoint, tolerance: CGFloat = 3) -> Bool {
-        lineRects.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
+        if isArea {
+            let reach = tolerance + lineWidth / 2
+            let outer = bounds.insetBy(dx: -reach, dy: -reach)
+            let inner = bounds.insetBy(dx: lineWidth + reach, dy: lineWidth + reach)
+            return outer.contains(point) && !(inner.width > 0 && inner.height > 0 && inner.contains(point))
+        }
+        return lineRects.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
+    }
+
+    /// An outlined region (the Area tool, or any unfilled rectangle).
+    var isArea: Bool { subtypeName == "Square" && interiorColor == nil }
+
+    /// For an area: the region inside its outline, in page coordinates.
+    var areaContentRect: CGRect {
+        let inset = min(lineWidth, bounds.width / 4, bounds.height / 4)
+        return bounds.insetBy(dx: inset, dy: inset)
     }
 
     /// Free-standing annotations can be dragged; text markup stays on its text.
@@ -120,7 +136,7 @@ extension PDFAnnotation {
         case "Text": "Note"
         case "FreeText": "Text Box"
         case "Ink": "Drawing"
-        case "Square": "Rectangle"
+        case "Square": "Area"
         case "Circle": "Oval"
         case "Line": "Line"
         default: subtypeName
@@ -135,6 +151,7 @@ extension PDFAnnotation {
         case "Text": "note.text"
         case "FreeText": "textformat"
         case "Ink": "scribble"
+        case "Square": "rectangle.dashed"
         default: "pencil"
         }
     }

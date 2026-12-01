@@ -16,12 +16,12 @@ enum EditorMode: String, CaseIterable, Identifiable {
 }
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
-    case select, hand, highlight, underline, strikeOut, ink, note
+    case select, hand, highlight, underline, strikeOut, ink, note, area
 
     var id: String { rawValue }
 
     /// The tools shown in the Annotate pill, in order.
-    static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note]
+    static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note, .area]
     /// The pointer tools shown in the View pill.
     static let viewTools: [AnnotationTool] = [.select, .hand]
 
@@ -37,6 +37,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .strikeOut: "Strikethrough"
         case .ink: "Pen"
         case .note: "Note"
+        case .area: "Area"
         }
     }
 
@@ -49,6 +50,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .strikeOut: "strikethrough"
         case .ink: "pencil.tip"
         case .note: "note.text"
+        case .area: "rectangle.dashed"
         }
     }
 
@@ -63,7 +65,9 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     }
 
     var isTextMarkup: Bool { markupSubtype != nil }
-    var usesWidth: Bool { self == .ink }
+    var usesWidth: Bool { self == .ink || self == .area }
+    /// Tools that draw by dragging on the page (rather than selecting text).
+    var drawsByDragging: Bool { self == .ink || self == .area }
     /// PDFKit doesn't save annotation opacity (/CA), so it isn't offered yet.
     /// Highlights don't need it: readers blend them with the text underneath.
     var usesOpacity: Bool { false }
@@ -76,6 +80,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .strikeOut: "3"
         case .ink: "4"
         case .note: "5"
+        case .area: "6"
         }
     }
 
@@ -85,6 +90,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .underline: ToolStyle(color: .blue, opacity: 1, width: 1)
         case .strikeOut: ToolStyle(color: .red, opacity: 1, width: 1)
         case .ink: ToolStyle(color: .blue, opacity: 1, width: 2)
+        case .area: ToolStyle(color: .red, opacity: 1, width: 2)
         case .note, .select, .hand: ToolStyle(color: .yellow, opacity: 1, width: 1)
         }
     }

@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-/// Note it → Settings… (⌘,)
+/// NoteIt → Settings… (⌘,)
 struct SettingsView: View {
     @AppStorage(ReadingSettings.handSelectsTextKey) private var handSelectsText = true
 

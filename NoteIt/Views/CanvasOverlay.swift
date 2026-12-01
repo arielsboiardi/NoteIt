@@ -26,6 +26,21 @@ struct CanvasOverlay: View {
                         .allowsHitTesting(false)
                 }
 
+                // Resize grips on a selected area (dragging them is handled by the PDF view).
+                if let frame = overlay.annotationFrame, editor.selectedAnnotation?.isArea == true {
+                    ForEach(ResizeHandle.allCases, id: \.self) { handle in
+                        // Page space has y up; the overlay has y down.
+                        let point = CGPoint(x: frame.midX + handle.x * frame.width / 2,
+                                            y: frame.midY - handle.y * frame.height / 2)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color.white)
+                            .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.accentColor, lineWidth: 1.5))
+                            .frame(width: 8, height: 8)
+                            .position(point)
+                    }
+                    .allowsHitTesting(false)
+                }
+
                 if let loupe = overlay.loupe {
                     LoupeLens(loupe: loupe)
                         .position(loupe.center)
@@ -250,6 +265,24 @@ private struct AnnotationBar: View {
             .padding(.horizontal, 4)
 
             Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+
+            if annotation.supportsWidth {
+                Menu {
+                    ForEach([1.0, 2.0, 4.0, 8.0] as [CGFloat], id: \.self) { width in
+                        Toggle("\(Int(width)) pt", isOn: Binding(
+                            get: { annotation.lineWidth == width },
+                            set: { _ in
+                                editor.edit(annotation, actionName: "Change Thickness") { $0.setLineWidth(width) }
+                            }))
+                    }
+                } label: {
+                    Image(systemName: "lineweight")
+                }
+                .menuIndicator(.hidden)
+                .buttonStyle(.chrome)
+                .fixedSize()
+                .help("Thickness")
+            }
 
             Button {
                 editor.noteEditingAnnotation = annotation

@@ -27,6 +27,7 @@ final class AnnotatingPDFView: PDFView {
     private var areaPreview: PDFAnnotation?
 
     private var move: (annotation: PDFAnnotation, page: PDFPage, start: CGPoint, origin: CGRect)?
+    private var resize: (annotation: PDFAnnotation, page: PDFPage, handle: ResizeHandle, start: CGPoint, origin: CGRect)?
 
     var tool: AnnotationTool { editor?.tool ?? .select }
 
@@ -89,6 +90,7 @@ final class AnnotatingPDFView: PDFView {
             editor.addNote(at: convert(viewPoint, to: page), on: page)
             return true
         case .select:
+            if beginResize(at: viewPoint) { return true }
             // Links win over annotations drawn on top of them: let PDFView follow the link.
             if linkAnnotation(at: viewPoint) != nil {
                 editor.selectedAnnotation = nil
@@ -157,6 +159,51 @@ final class AnnotatingPDFView: PDFView {
         inkPage = nil
         inkPoints = []
         inkPreview = nil
+    }
+
+    // MARK: Resizing areas
+
+    /// The resize handle of the selected area under a point (view coordinates), if any.
+    func resizeHandle(at viewPoint: CGPoint) -> ResizeHandle? {
+        guard let annotation = editor?.selectedAnnotation, annotation.isArea,
+              let page = annotation.page else { return nil }
+        let reach: CGFloat = 7 // view points
+        return ResizeHandle.allCases.first { handle in
+            let p = convert(handle.point(in: annotation.bounds), from: page)
+            return hypot(p.x - viewPoint.x, p.y - viewPoint.y) <= reach
+        }
+    }
+
+    /// Starts resizing the selected area if the press is on one of its handles.
+    func beginResize(at viewPoint: CGPoint) -> Bool {
+        guard let handle = resizeHandle(at: viewPoint), let editor,
+              let annotation = editor.selectedAnnotation, let page = annotation.page else { return false }
+        editor.noteEditingAnnotation = nil
+        clearSelection()
+        resize = (annotation, page, handle, convert(viewPoint, to: page), annotation.bounds)
+        editor.beginLiveEdit(annotation)
+        return true
+    }
+
+    @discardableResult
+    func continueResize(to viewPoint: CGPoint) -> Bool {
+        guard let resize, let editor else { return false }
+        let point = convert(viewPoint, to: resize.page)
+        let minimum = 4 + resize.annotation.lineWidth * 2
+        let rect = resize.handle.resize(resize.origin,
+                                        by: CGSize(width: point.x - resize.start.x, height: point.y - resize.start.y),
+                                        minimum: minimum,
+                                        within: resize.page.bounds(for: displayBox))
+        editor.liveEdit(resize.annotation) { $0.bounds = rect }
+        return true
+    }
+
+    @discardableResult
+    func endResize() -> Bool {
+        guard resize != nil else { return false }
+        resize = nil
+        editor?.endLiveEdit(actionName: "Resize")
+        return true
     }
 
     func beginArea(at viewPoint: CGPoint) {
@@ -375,6 +422,7 @@ final class AnnotatingPDFView: PDFView {
             beginInk(at: point)
             return
         }
+        if tool == .area, beginResize(at: point) { return }
         if tool == .area {
             editor?.selectedAnnotation = nil
             editor?.noteEditingAnnotation = nil
@@ -426,6 +474,7 @@ final class AnnotatingPDFView: PDFView {
         }
         let point = convert(event.locationInWindow, from: nil)
         if isInking { return continueInk(to: point) }
+        if continueResize(to: point) { return }
         if isMarkingArea { return continueArea(to: point) }
         if continueMove(to: point) { return }
         super.mouseDragged(with: event)
@@ -452,7 +501,7 @@ final class AnnotatingPDFView: PDFView {
             endArea(at: convert(event.locationInWindow, from: nil))
             return
         }
-        if endMove() { return }
+        if endMove() || endResize() { return }
         super.mouseUp(with: event)
         if tool.isTextMarkup {
             applyMarkupToSelection(tool)
@@ -475,12 +524,16 @@ final class AnnotatingPDFView: PDFView {
             } else {
                 NSCursor.openHand.set()
             }
-        case .ink, .note, .area:
+        case .area:
+            (resizeHandle(at: point)?.cursor ?? NSCursor.crosshair).set()
+        case .ink, .note:
             NSCursor.crosshair.set()
         case .highlight, .underline, .strikeOut:
             NSCursor.iBeam.set()
         case .select:
-            if isOverLink(point) {
+            if let handle = resizeHandle(at: point) {
+                handle.cursor.set()
+            } else if isOverLink(point) {
                 NSCursor.pointingHand.set()
             } else if let annotation = userAnnotation(at: point) {
                 (annotation.isMovable ? NSCursor.openHand : NSCursor.pointingHand).set()
@@ -704,6 +757,11 @@ final class AnnotatingPDFView: PDFView {
             return
         }
         if tool == .area {
+            if gesture.state == .began, beginResize(at: location) { return }
+            if resize != nil {
+                if gesture.state == .changed { continueResize(to: location) } else { endResize() }
+                return
+            }
             switch gesture.state {
             case .began: beginArea(at: location)
             case .changed: continueArea(to: location)
@@ -772,3 +830,52 @@ private final class MenuAction: NSObject {
     }
 }
 #endif
+
+/// The eight grips of a selected area: corners and edge midpoints.
+/// `x` and `y` say which sides it moves (-1 = left/bottom, 1 = right/top, 0 = neither), in page space.
+enum ResizeHandle: CaseIterable {
+    case bottomLeft, bottom, bottomRight, right, topRight, top, topLeft, left
+
+    var x: CGFloat {
+        switch self {
+        case .bottomLeft, .left, .topLeft: -1
+        case .bottomRight, .right, .topRight: 1
+        case .bottom, .top: 0
+        }
+    }
+
+    var y: CGFloat {
+        switch self {
+        case .bottomLeft, .bottom, .bottomRight: -1
+        case .topLeft, .top, .topRight: 1
+        case .left, .right: 0
+        }
+    }
+
+    /// Where the handle sits on `rect`.
+    func point(in rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.midX + x * rect.width / 2, y: rect.midY + y * rect.height / 2)
+    }
+
+    /// `rect` with this handle's sides moved by `delta`. Sides stop `minimum` apart
+    /// (they don't cross over) and stay inside `bounds`.
+    func resize(_ rect: CGRect, by delta: CGSize, minimum: CGFloat, within bounds: CGRect) -> CGRect {
+        var minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
+        if x < 0 { minX = min(max(minX + delta.width, bounds.minX), maxX - minimum) }
+        if x > 0 { maxX = max(min(maxX + delta.width, bounds.maxX), minX + minimum) }
+        if y < 0 { minY = min(max(minY + delta.height, bounds.minY), maxY - minimum) }
+        if y > 0 { maxY = max(min(maxY + delta.height, bounds.maxY), minY + minimum) }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    #if os(macOS)
+    var cursor: NSCursor {
+        switch self {
+        case .left, .right: .resizeLeftRight
+        case .top, .bottom: .resizeUpDown
+        case .topLeft, .bottomRight: .frameResize(position: .topLeft, directions: .all)
+        case .topRight, .bottomLeft: .frameResize(position: .topRight, directions: .all)
+        }
+    }
+    #endif
+}

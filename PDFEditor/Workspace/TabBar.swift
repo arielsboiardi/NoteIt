@@ -1,0 +1,192 @@
+#if os(macOS)
+import SwiftUI
+
+/// The window's title bar: window buttons, a small Home tab, document tabs, and "+".
+struct TabBar: View {
+    @ObservedObject var workspace: Workspace
+
+    /// Matches the title bar height, so the window buttons sit centred in it.
+    static let height: CGFloat = 40
+    /// Room for the close / minimise / zoom buttons.
+    private let windowButtonsWidth: CGFloat = 78
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: windowButtonsWidth)
+
+            HomeTab(isSelected: workspace.selection == .home) {
+                workspace.selection = .home
+            }
+
+            ForEach(workspace.documents) { document in
+                Separator(vertical: true).frame(height: 16)
+                DocumentTab(
+                    document: document,
+                    isSelected: workspace.selection == .document(document.id),
+                    select: { workspace.select(document) },
+                    close: { workspace.close(document) }
+                )
+            }
+
+            Button {
+                workspace.showOpenPanel()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.chrome)
+            .help("Open… (⌘O)")
+            .padding(.leading, 4)
+
+            Spacer(minLength: 40)
+        }
+        .frame(height: Self.height)
+        .background {
+            // Empty areas move the window and double-click to zoom, like a title bar.
+            Theme.strip
+                .gesture(WindowDragGesture())
+                .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
+        }
+    }
+}
+
+private struct HomeTab: View {
+    let isSelected: Bool
+    let select: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: select) {
+            Image(systemName: "house")
+                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .frame(width: 34, height: TabBar.height - 10)
+                .background(TabShape(isSelected: isSelected, hovering: hovering))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Home (⇧⌘H)")
+    }
+}
+
+private struct DocumentTab: View {
+    @ObservedObject var document: OpenDocument
+    let isSelected: Bool
+    let select: () -> Void
+    let close: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc.richtext")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Text(document.title)
+                .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 2)
+            closeButton
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
+        .frame(minWidth: 100, maxWidth: 220, minHeight: TabBar.height - 10, maxHeight: TabBar.height - 10)
+        .background(TabShape(isSelected: isSelected, hovering: hovering))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: select)
+        .onHover { hovering = $0 }
+        .help(document.saveError.map { "Couldn't save: \($0)" } ?? document.url.path)
+        .contextMenu {
+            Button("Close Tab", action: close)
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([document.url]) }
+        }
+    }
+
+    /// × on hover; a dot while there are unsaved changes; a warning if saving failed.
+    @ViewBuilder
+    private var closeButton: some View {
+        ZStack {
+            if hovering || isSelected && !document.hasUnsavedChanges && document.saveError == nil {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.chrome)
+                .padding(-4)
+                .help("Close Tab (⌘W)")
+            } else if document.saveError != nil {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.orange)
+            } else if document.hasUnsavedChanges {
+                Circle().fill(Color.secondary).frame(width: 6, height: 6)
+            }
+        }
+        .frame(width: 16, height: 16)
+    }
+}
+
+/// Selected tabs are raised to the colour of the bar below them; others show on hover.
+private struct TabShape: View {
+    let isSelected: Bool
+    let hovering: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(isSelected ? Theme.bar : hovering ? Theme.hover : .clear)
+            .shadow(color: .black.opacity(isSelected ? 0.12 : 0), radius: 0.5, y: 0.5)
+            .padding(.horizontal, 2)
+    }
+}
+
+/// Makes the title bar transparent and the content run underneath it, so the tab bar
+/// can sit in the title bar. A compact (empty) toolbar sets its height.
+///
+/// SwiftUI re-applies its own window styling after the window appears (and at other
+/// times), which can turn the title bar opaque again and hide the tabs underneath it.
+/// So the settings are re-applied whenever they change, not just once.
+struct WindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ConfiguratorView() }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? ConfiguratorView)?.configure()
+    }
+
+    final class ConfiguratorView: NSView {
+        private var observations: [NSKeyValueObservation] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observations = []
+            guard let window else { return }
+            configure()
+            observations = [
+                window.observe(\.titlebarAppearsTransparent) { [weak self] window, _ in
+                    if !window.titlebarAppearsTransparent { DispatchQueue.main.async { self?.configure() } }
+                },
+                window.observe(\.styleMask) { [weak self] window, _ in
+                    if !window.styleMask.contains(.fullSizeContentView) { DispatchQueue.main.async { self?.configure() } }
+                },
+                window.observe(\.toolbar) { [weak self] _, _ in
+                    DispatchQueue.main.async { self?.configure() }
+                },
+            ]
+        }
+
+        func configure() {
+            guard let window else { return }
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+            if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+            if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
+            if window.toolbar == nil {
+                window.toolbar = NSToolbar(identifier: "PDFEditorMainWindow")
+            }
+            if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
+            if window.toolbarStyle != .unifiedCompact { window.toolbarStyle = .unifiedCompact }
+            window.tabbingMode = .disallowed
+        }
+    }
+}
+#endif

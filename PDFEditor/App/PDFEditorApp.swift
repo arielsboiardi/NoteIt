@@ -1,0 +1,131 @@
+import SwiftUI
+
+@main
+struct PDFEditorApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    var body: some Scene {
+        // One window with tabs: Home plus a tab per open PDF.
+        Window("PDF Editor", id: AppDelegate.mainWindowID) {
+            MainWindowView(workspace: .shared)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1200, height: 800)
+        .commands {
+            WorkspaceCommands(workspace: .shared)
+            AnnotationCommands()
+        }
+
+        Settings {
+            SettingsView()
+        }
+    }
+    #else
+    var body: some Scene {
+        DocumentGroup(newDocument: { PDFFileDocument() }) { file in
+            DocumentScreen(document: file.document)
+        }
+        .commands {
+            AnnotationCommands()
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let mainWindowID = "main"
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Workspace.shared.restoreSession()
+        // Files opened from the Finder before launch finished are already in tabs.
+    }
+
+    /// Finder "Open", "Open With", and files dropped on the Dock icon.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let workspace = Workspace.shared
+        urls.filter { $0.pathExtension.lowercased() == "pdf" }.forEach(workspace.open)
+        workspace.showWindow()
+    }
+
+
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Workspace.shared.saveAll()
+        Workspace.shared.persistSession()
+        return .terminateNow
+    }
+}
+
+/// File, Edit and Window menu items for the tabbed window.
+struct WorkspaceCommands: Commands {
+    let workspace: Workspace
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        // Lets the app delegate bring the window back (e.g. opening a file from the
+        // Finder after the window was closed).
+        let _ = { workspace.showWindow = { [openWindow] in openWindow(id: AppDelegate.mainWindowID) } }()
+
+        CommandGroup(replacing: .newItem) {
+            Button("Open…") { workspace.showOpenPanel() }
+                .keyboardShortcut("o")
+            Menu("Open Recent") {
+                RecentMenuItems(workspace: workspace, recents: workspace.recents)
+            }
+        }
+
+        CommandGroup(replacing: .saveItem) {
+            Button("Close Tab") { workspace.closeCurrentTab() }
+                .keyboardShortcut("w")
+            Button("Save") { workspace.activeDocument?.save() }
+                .keyboardShortcut("s")
+        }
+
+        // Each tab has its own undo history. Text fields keep their own undo.
+        CommandGroup(replacing: .undoRedo) {
+            Button("Undo") { undoOrRedo(redo: false) }
+                .keyboardShortcut("z")
+            Button("Redo") { undoOrRedo(redo: true) }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
+
+        CommandGroup(before: .windowArrangement) {
+            Button("Home") {
+                workspace.selection = .home
+                openWindow(id: AppDelegate.mainWindowID)
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button("Show Next Tab") { workspace.selectTab(offset: 1) }
+                .keyboardShortcut(.tab, modifiers: .control)
+            Button("Show Previous Tab") { workspace.selectTab(offset: -1) }
+                .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            Divider()
+        }
+    }
+
+    private func undoOrRedo(redo: Bool) {
+        if NSApp.keyWindow?.firstResponder is NSTextView {
+            NSApp.sendAction(Selector(redo ? "redo:" : "undo:"), to: nil, from: nil)
+        } else if let undoManager = workspace.activeDocument?.undoManager {
+            redo ? undoManager.redo() : undoManager.undo()
+        }
+    }
+}
+
+private struct RecentMenuItems: View {
+    let workspace: Workspace
+    @ObservedObject var recents: RecentStore
+
+    var body: some View {
+        ForEach(recents.entries.prefix(15)) { entry in
+            Button(entry.name) { workspace.open(entry) }
+        }
+        if !recents.entries.isEmpty {
+            Divider()
+            Button("Clear Menu") { recents.clear() }
+        }
+    }
+}
+#endif

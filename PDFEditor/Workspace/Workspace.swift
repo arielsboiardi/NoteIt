@@ -1,0 +1,151 @@
+#if os(macOS)
+import AppKit
+import UniformTypeIdentifiers
+
+/// The main window's tabs: Home plus one tab per open PDF.
+final class Workspace: ObservableObject {
+    static let shared = Workspace()
+
+    enum Tab: Hashable {
+        case home
+        case document(UUID)
+    }
+
+    @Published private(set) var documents: [OpenDocument] = []
+    @Published var selection: Tab = .home
+    @Published var alertMessage: String?
+
+    let recents = RecentStore()
+
+    /// Reopens the main window if it was closed (set by the app's commands).
+    var showWindow: () -> Void = {}
+
+    private let sessionKey = "openTabs"
+    private let activeKey = "activeTab"
+
+    var activeDocument: OpenDocument? {
+        guard case .document(let id) = selection else { return nil }
+        return documents.first { $0.id == id }
+    }
+
+    // MARK: - Opening
+
+    /// Opens a file the user picked (Open panel, Finder, drag and drop): access is already granted.
+    func open(_ url: URL) {
+        open(url, scopedAccess: false)
+    }
+
+    /// Reopens a recent file through its bookmark.
+    func open(_ entry: RecentStore.Entry) {
+        if let existing = document(at: entry.url) { return select(existing) }
+        guard let url = recents.resolve(entry) else {
+            alertMessage = "“\(entry.name)” can't be found. It may have been moved or deleted."
+            return
+        }
+        open(url, scopedAccess: url.startAccessingSecurityScopedResource())
+    }
+
+    private func open(_ url: URL, scopedAccess: Bool) {
+        if let existing = document(at: url) {
+            if scopedAccess { url.stopAccessingSecurityScopedResource() }
+            return select(existing)
+        }
+        do {
+            let document = try OpenDocument(url: url, scopedAccess: scopedAccess)
+            documents.append(document)
+            select(document)
+            recents.noteOpened(url)
+            persistSession()
+        } catch {
+            if scopedAccess { url.stopAccessingSecurityScopedResource() }
+            alertMessage = "“\(url.lastPathComponent)” couldn't be opened. \(error.localizedDescription)"
+        }
+    }
+
+    func showOpenPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.begin { [weak self] response in
+            guard response == .OK else { return }
+            panel.urls.forEach { self?.open($0) }
+        }
+    }
+
+    private func document(at url: URL) -> OpenDocument? {
+        let path = url.standardizedFileURL.path
+        return documents.first { $0.url.standardizedFileURL.path == path }
+    }
+
+    // MARK: - Tabs
+
+    func select(_ document: OpenDocument) {
+        selection = .document(document.id)
+        persistSession()
+    }
+
+    func close(_ document: OpenDocument) {
+        guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
+        document.close()
+        let wasSelected = selection == .document(document.id)
+        documents.remove(at: index)
+        if wasSelected {
+            if documents.isEmpty {
+                selection = .home
+            } else {
+                selection = .document(documents[min(index, documents.count - 1)].id)
+            }
+        }
+        persistSession()
+    }
+
+    /// ⌘W: closes the current document tab; on Home, closes the window.
+    func closeCurrentTab() {
+        if let document = activeDocument {
+            close(document)
+        } else {
+            NSApp.keyWindow?.performClose(nil)
+        }
+    }
+
+    /// Moves through Home and the document tabs, wrapping around.
+    func selectTab(offset: Int) {
+        let tabs: [Tab] = [.home] + documents.map { .document($0.id) }
+        guard let current = tabs.firstIndex(of: selection) else { return }
+        selection = tabs[(current + offset + tabs.count) % tabs.count]
+    }
+
+    func saveAll() {
+        documents.forEach { $0.save() }
+    }
+
+    // MARK: - Session
+
+    /// Remembers the open tabs so they come back at the next launch.
+    func persistSession() {
+        let bookmarks = documents.compactMap { RecentStore.bookmark(for: $0.url) }
+        UserDefaults.standard.set(bookmarks, forKey: sessionKey)
+        UserDefaults.standard.set(activeDocument?.url.path, forKey: activeKey)
+    }
+
+    func restoreSession() {
+        let bookmarks = UserDefaults.standard.array(forKey: sessionKey) as? [Data] ?? []
+        let activePath = UserDefaults.standard.string(forKey: activeKey)
+        let earlierAlert = alertMessage
+        for bookmark in bookmarks {
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope],
+                                     relativeTo: nil, bookmarkDataIsStale: &stale) else { continue }
+            open(url, scopedAccess: url.startAccessingSecurityScopedResource())
+        }
+        // Files that vanished since last time aren't worth an alert at launch.
+        alertMessage = earlierAlert
+        if let activePath, let active = documents.first(where: { $0.url.path == activePath }) {
+            selection = .document(active.id)
+        } else {
+            selection = .home
+        }
+    }
+}
+#endif

@@ -183,7 +183,12 @@ final class EditorState: ObservableObject {
         let center = NotificationCenter.default
 
         center.publisher(for: .PDFViewPageChanged, object: view)
-            .sink { [weak self] _ in self?.syncCurrentPage() }
+            .sink { [weak self] _ in self?.syncCurrentPage(); self?.refreshOverlaysAfterLayout() }
+            .store(in: &cancellables)
+        // Jumps (thumbnails, search, links) don't always post a scroll notification;
+        // keep post-its and overlays in step with the pages on screen.
+        center.publisher(for: .PDFViewVisiblePagesChanged, object: view)
+            .sink { [weak self] _ in self?.refreshOverlaysAfterLayout() }
             .store(in: &cancellables)
         center.publisher(for: .PDFViewScaleChanged, object: view)
             .sink { [weak self] _ in self?.syncZoom(); self?.refreshOverlays() }
@@ -210,6 +215,8 @@ final class EditorState: ObservableObject {
 
         syncCurrentPage()
         syncZoom()
+        // Pages are laid out after the view appears; sweep again once they are.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refreshOverlays() }
     }
 
     private func syncCurrentPage() {
@@ -350,6 +357,23 @@ final class EditorState: ObservableObject {
         refreshOverlays()
     }
 
+    private var overlayRefreshGeneration = 0
+
+    /// Refreshes after PDFKit has laid out and drawn the pages a notification is about.
+    /// Notifications arrive before that, and a page's annotations (and PDFKit's own note
+    /// bubbles, which we hide) only appear once it's drawn, so refresh again shortly after.
+    /// A newer request supersedes pending ones.
+    private func refreshOverlaysAfterLayout() {
+        overlayRefreshGeneration += 1
+        let generation = overlayRefreshGeneration
+        for delay in [0.0, 0.2, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, generation == self.overlayRefreshGeneration else { return }
+                self.refreshOverlays()
+            }
+        }
+    }
+
     func refreshOverlays() {
         guard let view = pdfView else { return overlay.update(annotation: nil, text: nil, lines: [], link: nil) }
 
@@ -377,6 +401,8 @@ final class EditorState: ObservableObject {
             textFrame = lines.dropFirst().reduce(first) { $0.union($1) }
         }
         overlay.update(annotation: annotationFrame, text: textFrame, lines: lines, link: linkState)
+        // PDFKit lays pages out lazily (and may add its own note bubbles then).
+        view.hideBuiltInNoteBubbles()
         let markers = noteMarkers(in: view)
         overlay.updateNotes(markers)
         overlay.updateNoteCard(noteCardAnchor(in: view, markers: markers))

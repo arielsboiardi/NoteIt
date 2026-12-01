@@ -252,6 +252,22 @@ final class AnnotatingPDFView: PDFView {
         updateLoupe(at: location)
     }
 
+    // MARK: PDFKit's own note bubbles
+
+    /// PDFKit adds a small speech-bubble image beside every highlight that has a note
+    /// when a page is laid out. The app shows notes with its own post-its, so these
+    /// would duplicate them; hide them wherever they appear. (There's no public switch:
+    /// they're image views placed directly in PDFKit's page views.)
+    func hideBuiltInNoteBubbles() {
+        guard let documentView else { return }
+        for pageView in documentView.subviews {
+            for view in pageView.subviews where !view.isHidden
+                && String(describing: type(of: view)) == "PDFCursorManagingImageView" {
+                view.isHidden = true
+            }
+        }
+    }
+
     // MARK: Page colours
 
     /// Recolours pages with Core Image filters on the view (the PDF itself is unchanged).
@@ -558,6 +574,7 @@ final class AnnotatingPDFView: PDFView {
     func cancelLinkHover() {}
     func refreshLoupe() {}
     func applyPageAppearance(_ appearance: PageAppearance) {}
+    func hideBuiltInNoteBubbles() {}
 
     /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
     private func configureGestures() {

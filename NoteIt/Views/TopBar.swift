@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The main bar: panels and pages on the left, View/Annotate in the middle, zoom and search on the right.
+/// The main bar: panels and pages on the left, View/Annotate in the middle, zoom on the right.
 struct TopBar: View {
     @ObservedObject var editor: EditorState
 
@@ -30,14 +30,6 @@ struct TopBar: View {
                 Spacer(minLength: 12)
 
                 ZoomControl(editor: editor)
-
-                Button {
-                    editor.beginSearch()
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                }
-                .buttonStyle(.chrome)
-                .help("Search")
 
                 #if os(iOS)
                 Button {

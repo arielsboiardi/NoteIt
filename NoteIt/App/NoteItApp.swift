@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct PDFEditorApp: App {
+struct NoteItApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 

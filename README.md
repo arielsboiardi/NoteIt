@@ -24,11 +24,11 @@ Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–5 tools, ⌘F search, ⌃⌘S sideba
 Requires Xcode 16 or newer. Targets macOS 15+ and iOS 18+.
 
 ```bash
-open PDFEditor.xcodeproj
+open NoteIt.xcodeproj
 ```
 
 Pick the *My Mac* or an iOS simulator destination and run. Source files live in
-`PDFEditor/` as a synchronized folder: new files are picked up automatically.
+`NoteIt/` as a synchronized folder: new files are picked up automatically.
 
 ## Layout
 

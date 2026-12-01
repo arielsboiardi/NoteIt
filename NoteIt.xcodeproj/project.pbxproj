@@ -7,14 +7,14 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		1A0000000000000000000001 /* PDFEditor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PDFEditor.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1A0000000000000000000001 /* Note it.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Note it.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A0000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		1A0000000000000000000002 /* PDFEditor */ = {
+		1A0000000000000000000002 /* NoteIt */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = PDFEditor;
+			path = NoteIt;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -33,7 +33,7 @@
 		1A0000000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				1A0000000000000000000002 /* PDFEditor */,
+				1A0000000000000000000002 /* NoteIt */,
 				1A0000000000000000000010 /* Config */,
 				1A0000000000000000000005 /* Products */,
 			);
@@ -42,7 +42,7 @@
 		1A0000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				1A0000000000000000000001 /* PDFEditor.app */,
+				1A0000000000000000000001 /* Note it.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -58,9 +58,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		1A0000000000000000000006 /* PDFEditor */ = {
+		1A0000000000000000000006 /* NoteIt */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 1A000000000000000000000A /* Build configuration list for PBXNativeTarget "PDFEditor" */;
+			buildConfigurationList = 1A000000000000000000000A /* Build configuration list for PBXNativeTarget "NoteIt" */;
 			buildPhases = (
 				1A0000000000000000000007 /* Sources */,
 				1A0000000000000000000003 /* Frameworks */,
@@ -71,13 +71,13 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				1A0000000000000000000002 /* PDFEditor */,
+				1A0000000000000000000002 /* NoteIt */,
 			);
-			name = PDFEditor;
+			name = NoteIt;
 			packageProductDependencies = (
 			);
-			productName = PDFEditor;
-			productReference = 1A0000000000000000000001 /* PDFEditor.app */;
+			productName = NoteIt;
+			productReference = 1A0000000000000000000001 /* Note it.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -95,7 +95,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 1A000000000000000000000B /* Build configuration list for PBXProject "PDFEditor" */;
+			buildConfigurationList = 1A000000000000000000000B /* Build configuration list for PBXProject "NoteIt" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -109,7 +109,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				1A0000000000000000000006 /* PDFEditor */,
+				1A0000000000000000000006 /* NoteIt */,
 			);
 		};
 /* End PBXProject section */
@@ -179,7 +179,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/PDFEditor.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/NoteIt.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -201,7 +201,7 @@
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.pdfeditor.PDFEditor;
 				PRODUCT_NAME = "Note it";
-				PRODUCT_MODULE_NAME = PDFEditor;
+				PRODUCT_MODULE_NAME = NoteIt;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
@@ -217,7 +217,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/PDFEditor.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/NoteIt.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -239,7 +239,7 @@
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.pdfeditor.PDFEditor;
 				PRODUCT_NAME = "Note it";
-				PRODUCT_MODULE_NAME = PDFEditor;
+				PRODUCT_MODULE_NAME = NoteIt;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
@@ -253,7 +253,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		1A000000000000000000000A /* Build configuration list for PBXNativeTarget "PDFEditor" */ = {
+		1A000000000000000000000A /* Build configuration list for PBXNativeTarget "NoteIt" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1A000000000000000000000E /* Debug */,
@@ -262,7 +262,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		1A000000000000000000000B /* Build configuration list for PBXProject "PDFEditor" */ = {
+		1A000000000000000000000B /* Build configuration list for PBXProject "NoteIt" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1A000000000000000000000C /* Debug */,

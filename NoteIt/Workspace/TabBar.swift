@@ -181,7 +181,7 @@ struct WindowConfigurator: NSViewRepresentable {
             if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
             if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
             if window.toolbar == nil {
-                window.toolbar = NSToolbar(identifier: "PDFEditorMainWindow")
+                window.toolbar = NSToolbar(identifier: "NoteItMainWindow")
             }
             if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
             if window.toolbarStyle != .unifiedCompact { window.toolbarStyle = .unifiedCompact }

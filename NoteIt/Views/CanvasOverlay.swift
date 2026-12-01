@@ -162,10 +162,8 @@ private struct SelectionBar: View {
                 .buttonStyle(.chrome)
                 .help("Copy")
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bar))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.separator))
-        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        .padding(5)
+        .island(cornerRadius: 11)
     }
 }
 
@@ -300,10 +298,8 @@ private struct AnnotationBar: View {
             .buttonStyle(.chrome)
             .help("Delete \(annotation.displayName)")
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bar))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.separator))
-        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        .padding(5)
+        .island(cornerRadius: 11)
     }
 }
 

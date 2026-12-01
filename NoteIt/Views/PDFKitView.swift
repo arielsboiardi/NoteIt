@@ -7,6 +7,8 @@ import PDFKit
 /// the same view is moved into the new one.
 struct PDFKitView {
     let editor: EditorState
+    /// Height of floating chrome over the top of the pages (macOS).
+    var topInset: CGFloat = 0
 
     private func hostedView() -> AnnotatingPDFView {
         let view = editor.hostedPDFView()
@@ -19,10 +21,13 @@ struct PDFKitView {
 extension PDFKitView: NSViewRepresentable {
     func makeNSView(context: Context) -> AnnotatingPDFView {
         let view = hostedView()
+        view.topContentInset = topInset
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }
-    func updateNSView(_ view: AnnotatingPDFView, context: Context) {}
+    func updateNSView(_ view: AnnotatingPDFView, context: Context) {
+        view.topContentInset = topInset
+    }
 }
 #else
 extension PDFKitView: UIViewRepresentable {

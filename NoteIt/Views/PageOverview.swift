@@ -4,13 +4,14 @@ import PDFKit
 /// All pages in a grid: select, rotate and delete pages; double-click to open one.
 struct PageOverview: View {
     @ObservedObject var editor: EditorState
+    /// Height of floating chrome over the top (the Mac toolbar); the grid scrolls under it.
+    var topInset: CGFloat = 0
     @State private var selection: Set<Int> = []
     @State private var anchor: Int?
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Separator()
+        // The header is an island too: the grid scrolls up underneath it and the toolbar.
+        ZStack(alignment: .top) {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 28)], spacing: 28) {
                     ForEach(0..<editor.pageCount, id: \.self) { index in
@@ -39,8 +40,17 @@ struct PageOverview: View {
                 }
                 .padding(28)
             }
+            .contentMargins(.top, headerTop + Self.headerHeight, for: .scrollContent)
+            .contentMargins(.top, headerTop + Self.headerHeight + 4, for: .scrollIndicators)
+            // The window draws under its title bar, and a scroll view's content would
+            // otherwise run up over the tab strip when scrolled.
+            .clipped()
             .background(Theme.canvas)
             .onTapGesture { selection = [] }
+
+            header
+                .padding(.horizontal, Theme.islandMargin)
+                .padding(.top, headerTop)
         }
         .background(Theme.canvas)
         #if os(macOS)
@@ -82,10 +92,13 @@ struct PageOverview: View {
                 .buttonStyle(.chrome(active: true))
         }
         .labelStyle(.titleAndIcon)
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(Theme.strip)
+        .padding(.horizontal, 10)
+        .frame(height: Self.headerHeight)
+        .island()
     }
+
+    private static let headerHeight: CGFloat = 46
+    private var headerTop: CGFloat { max(topInset, 8) }
 
     private var sorted: [Int] { selection.sorted() }
 

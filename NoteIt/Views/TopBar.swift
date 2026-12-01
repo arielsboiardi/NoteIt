@@ -1,12 +1,35 @@
 import SwiftUI
 
-/// The main bar: panels and pages on the left, View/Annotate in the middle, zoom on the right.
+/// The main bar, as three islands floating on the canvas: panels and pages on the left,
+/// View/Annotate in the middle, zoom on the right.
+///
+/// The islands never overlap. As the space narrows the middle one first slides off centre,
+/// then the bar drops to tighter versions (no page count, no zoom buttons, tighter tool
+/// buttons, then no page field).
 struct TopBar: View {
     @ObservedObject var editor: EditorState
 
+    static let islandHeight: CGFloat = 46
+    /// Room between an island's edge and its first and last controls.
+    static let islandInset: CGFloat = 10
+    static let topPadding: CGFloat = 12
+    static let bottomPadding: CGFloat = 12
+    /// The whole bar, islands and the space around them.
+    static let height = topPadding + islandHeight + bottomPadding
+
     var body: some View {
-        ZStack {
-            HStack(spacing: 2) {
+        ViewThatFits(in: .horizontal) {
+            bar(.regular)
+            bar(.compact)
+            bar(.tight)
+        }
+        .padding(.top, Self.topPadding)
+        .padding(.bottom, Self.bottomPadding)
+    }
+
+    private func bar(_ density: BarDensity) -> some View {
+        FloatingBarLayout(spacing: Theme.islandMargin) {
+            HStack(spacing: 4) {
                 Button {
                     editor.showsSidebar.toggle()
                 } label: {
@@ -16,37 +39,68 @@ struct TopBar: View {
                 .disabled(editor.showsPageOverview)
                 .help("Sidebar")
 
-                Button {
-                    editor.showsPageOverview.toggle()
-                } label: {
-                    Image(systemName: "square.grid.2x2")
+                if density != .tight {
+                    Button {
+                        editor.showsPageOverview.toggle()
+                    } label: {
+                        Image(systemName: "square.grid.2x2")
+                    }
+                    .buttonStyle(.chrome(active: editor.showsPageOverview))
+                    .help("Page Overview")
+
+                    PageField(editor: editor, showsCount: density == .regular)
+                        .padding(.leading, 8)
+                        .padding(.trailing, 4)
                 }
-                .buttonStyle(.chrome(active: editor.showsPageOverview))
-                .help("Page Overview")
-
-                PageField(editor: editor)
-                    .padding(.leading, 8)
-
-                Spacer(minLength: 12)
-
-                ZoomControl(editor: editor)
-
-                #if os(iOS)
-                Button {
-                    editor.showsDocumentInfo = true
-                } label: {
-                    Image(systemName: "info.circle")
-                }
-                .buttonStyle(.chrome)
-                .help("Document Info")
-                #endif
             }
+            .padding(.horizontal, Self.islandInset)
+            .frame(height: Self.islandHeight)
+            .fixedSize()
+            .island()
 
             ModeSwitch(editor: editor)
+                .environment(\.chromeButtonPadding, density == .tight ? 5 : 8)
+                .frame(height: Self.islandHeight)
+                .fixedSize()
+                .island()
+
+            ZoomControl(editor: editor, showsButtons: density == .regular)
+                .padding(.horizontal, Self.islandInset)
+                .frame(height: Self.islandHeight)
+                .fixedSize()
+                .island()
         }
-        .padding(.horizontal, 8)
-        .frame(height: 40)
-        .background(Theme.bar)
+    }
+}
+
+private enum BarDensity {
+    case regular, compact, tight
+}
+
+/// Left, middle and right islands: the middle one centred when there is room, otherwise
+/// moved over just far enough not to touch its neighbours.
+private struct FloatingBarLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let ideal = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(subviews.count - 1, 0))
+        // With no width proposed (as `ViewThatFits` asks), report the width it needs.
+        return CGSize(width: proposal.width ?? ideal, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let (left, middle, right) = (sizes[0], sizes[1], sizes[2])
+        let y = bounds.midY
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: y), anchor: .leading, proposal: ProposedViewSize(left))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: y), anchor: .trailing, proposal: ProposedViewSize(right))
+        let earliest = bounds.minX + left.width + spacing
+        let latest = bounds.maxX - right.width - spacing - middle.width
+        let centred = bounds.midX - middle.width / 2
+        let x = max(earliest, min(centred, latest))
+        subviews[1].place(at: CGPoint(x: x, y: y), anchor: .leading, proposal: ProposedViewSize(middle))
     }
 }
 
@@ -81,16 +135,15 @@ private struct ModeSwitch: View {
                 .padding(.vertical, 2)
                 .background {
                     if selected {
-                        RoundedRectangle(cornerRadius: 7)
-                            .fill(Theme.field)
-                            .shadow(color: .black.opacity(0.14), radius: 0.5, y: 0.5)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.hover)
                             .matchedGeometryEffect(id: "pill", in: pill)
                     }
                 }
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Theme.hover))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
         .animation(.snappy(duration: 0.25), value: editor.mode)
     }
 }
@@ -267,6 +320,7 @@ private struct StylePopover: View {
 /// "12 / 40" with an editable page number.
 private struct PageField: View {
     @ObservedObject var editor: EditorState
+    var showsCount = true
     @State private var text = ""
 
     var body: some View {
@@ -285,10 +339,13 @@ private struct PageField: View {
                     }
                     text = "\(editor.currentPageIndex + 1)"
                 }
-            Text("/ \(editor.pageCount)")
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.secondary)
+            if showsCount {
+                Text("/ \(editor.pageCount)")
+                    .font(.system(size: 13).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
+        .help("Page \(editor.currentPageIndex + 1) of \(editor.pageCount)")
         .onAppear { text = "\(editor.currentPageIndex + 1)" }
         .onChange(of: editor.currentPageIndex) { _, index in text = "\(index + 1)" }
     }
@@ -296,14 +353,23 @@ private struct PageField: View {
 
 private struct ZoomControl: View {
     @ObservedObject var editor: EditorState
+    /// Without the − and + buttons (narrow windows), zooming in and out moves into the menu.
+    var showsButtons = true
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button { editor.zoom(by: 0.8) } label: { Image(systemName: "minus") }
-                .buttonStyle(.chrome)
-                .help("Zoom Out")
+        HStack(spacing: 3) {
+            if showsButtons {
+                Button { editor.zoom(by: 0.8) } label: { Image(systemName: "minus") }
+                    .buttonStyle(.chrome)
+                    .help("Zoom Out")
+            }
 
             Menu {
+                if !showsButtons {
+                    Button("Zoom In") { editor.zoom(by: 1.25) }
+                    Button("Zoom Out") { editor.zoom(by: 0.8) }
+                    Divider()
+                }
                 Button("Fit Width") { editor.zoomToFit() }
                 Button("Actual Size") { editor.setZoom(1) }
                 Divider()
@@ -320,10 +386,11 @@ private struct ZoomControl: View {
             .buttonStyle(.chrome)
             .fixedSize()
 
-            Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus") }
-                .buttonStyle(.chrome)
-                .help("Zoom In")
+            if showsButtons {
+                Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus") }
+                    .buttonStyle(.chrome)
+                    .help("Zoom In")
+            }
         }
-        .padding(.trailing, 6)
     }
 }

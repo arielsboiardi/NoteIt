@@ -31,6 +31,90 @@ final class AnnotatingPDFView: PDFView {
 
     var tool: AnnotationTool { editor?.tool ?? .select }
 
+    #if os(macOS)
+    // MARK: - Floating chrome
+
+    /// The height of the floating toolbar over the top of this view. Pages start below it
+    /// and scroll up underneath it.
+    var topContentInset: CGFloat = 0 {
+        didSet { if topContentInset != oldValue { applyContentInsets() } }
+    }
+
+    /// Space left between the bar and a page or target that is scrolled to.
+    private let gapBelowBar: CGFloat = 8
+
+    override func layout() {
+        super.layout()
+        // PDFKit may reset its scroll view's insets when it lays out.
+        applyContentInsets()
+        // PDFKit's own scrolling (on load, after a zoom) ignores the insets and can
+        // leave the first page under the bar. At the top, put it just below.
+        clearFirstPageIfAtTop()
+    }
+
+    // Jumps (thumbnails, outline, search, links) put their target at the very top of the
+    // view, under the bar. Move each one down to just below it.
+    override func go(to page: PDFPage) {
+        super.go(to: page)
+        clearBar(targetTop: swiftUIRect(fromPage: page.bounds(for: displayBox), on: page).minY)
+    }
+
+    override func go(to destination: PDFDestination) {
+        super.go(to: destination)
+        guard let page = destination.page else { return }
+        let point = destination.point
+        // An unspecified coordinate is a huge sentinel value: then go by the page's top.
+        let pageBox = page.bounds(for: displayBox)
+        let y = abs(point.y) > 1e6 ? pageBox.maxY : point.y
+        let x = abs(point.x) > 1e6 ? pageBox.minX : point.x
+        clearBar(targetTop: swiftUIRect(fromPage: CGRect(x: x, y: y, width: 0, height: 0), on: page).minY)
+    }
+
+    override func go(to selection: PDFSelection) {
+        super.go(to: selection)
+        guard let page = selection.pages.first else { return }
+        clearBar(targetTop: swiftUIRect(fromPage: selection.bounds(for: page), on: page).minY)
+    }
+
+    override func go(to rect: CGRect, on page: PDFPage) {
+        super.go(to: rect, on: page)
+        clearBar(targetTop: swiftUIRect(fromPage: rect, on: page).minY)
+    }
+
+    /// Scrolls up by however much the target (its top, in view coordinates) is hidden
+    /// under the bar. Targets already below it stay put.
+    private func clearBar(targetTop: CGFloat) {
+        guard topContentInset > 0, let scrollView = documentView?.enclosingScrollView else { return }
+        let wanted = topContentInset + gapBelowBar
+        guard targetTop < wanted else { return }
+        let clip = scrollView.contentView
+        // The clip view's bounds are in unzoomed units; the scroll view magnifies them.
+        let distance = (wanted - targetTop) / max(scrollView.magnification, 0.01)
+        var origin = clip.bounds.origin
+        origin.y += clip.isFlipped ? -distance : distance
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    private func clearFirstPageIfAtTop() {
+        guard topContentInset > 0, let page = document?.page(at: 0) else { return }
+        let top = swiftUIRect(fromPage: page.bounds(for: displayBox), on: page).minY
+        // "At the top" means the first page starts within the bar's height of the edge.
+        guard top >= 0, top < topContentInset + gapBelowBar - 0.5 else { return }
+        clearBar(targetTop: top)
+    }
+
+    private func applyContentInsets() {
+        guard let scrollView = documentView?.enclosingScrollView else { return }
+        if scrollView.automaticallyAdjustsContentInsets { scrollView.automaticallyAdjustsContentInsets = false }
+        // Let the canvas behind show around the pages (see `applyPageAppearance`).
+        if scrollView.drawsBackground { scrollView.drawsBackground = false }
+        if scrollView.contentView.drawsBackground { scrollView.contentView.drawsBackground = false }
+        guard scrollView.contentInsets.top != topContentInset else { return }
+        scrollView.contentInsets = NSEdgeInsets(top: topContentInset, left: 0, bottom: 0, right: 0)
+    }
+    #endif
+
     // MARK: - Geometry
 
     /// Converts a rect in page space to this view's top-left-origin coordinates (as SwiftUI uses).
@@ -385,9 +469,11 @@ final class AnnotatingPDFView: PDFView {
         wantsLayer = true
         layerUsesCoreImageFilters = true
         contentFilters = PageAppearanceFilters.filters(for: appearance)
-        // The grey around pages goes through the same filters; pick an input that
-        // comes out as a fitting background.
-        backgroundColor = PageAppearanceFilters.backgroundInput(for: appearance)
+        // No background of its own: the canvas behind (`CanvasBackdrop`, already in the
+        // page colours) shows around the pages. PDFKit draws even the same colour a shade
+        // off, which showed as a band where the fade under the toolbar meets it.
+        backgroundColor = .clear
+        documentView?.enclosingScrollView?.drawsBackground = false
     }
 
     private func scrollBy(dx: CGFloat, dy: CGFloat) {

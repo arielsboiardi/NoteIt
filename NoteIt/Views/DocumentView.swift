@@ -12,6 +12,8 @@ struct DocumentView: View {
     /// The width while the edge is being dragged (nil when not dragging).
     @State private var dragWidth: CGFloat?
     @State private var dragStartWidth: CGFloat = SidebarSize.standard
+    /// The editor's full width, to keep the sidebar from crowding the page column.
+    @State private var editorWidth: CGFloat = 0
 
     var body: some View {
         Group {
@@ -35,31 +37,40 @@ struct DocumentView: View {
     }
 
     private var editorBody: some View {
-        VStack(spacing: 0) {
-            #if os(macOS)
-            TopBar(editor: editor)
-            Separator()
-            #endif
+        HStack(spacing: 0) {
+            // The page overview is already a view of all pages, so it takes the full width.
+            if showsSidebarColumn {
+                #if os(macOS)
+                // A full-height island beside the toolbar; the gap to its right is the resize handle.
+                SidebarView(editor: editor)
+                    .frame(width: shownSidebarWidth)
+                    .island(cornerRadius: 14)
+                    .opacity(willCollapse ? 0.45 : 1)
+                    .padding(.leading, Theme.islandMargin)
+                    .padding(.top, TopBar.topPadding)
+                    .padding(.bottom, Theme.islandMargin)
+                sidebarResizeHandle
+                    .frame(width: Theme.islandMargin)
+                #else
+                SidebarView(editor: editor)
+                    .frame(width: shownSidebarWidth)
+                    .opacity(willCollapse ? 0.45 : 1)
+                Separator(vertical: true)
+                    .overlay { sidebarResizeHandle.frame(width: 9) }
+                    .zIndex(1) // the handle reaches over the page area
+                #endif
+            }
 
-            HStack(spacing: 0) {
-                // The page overview is already a view of all pages, so it takes the full width.
-                if editor.showsSidebar && !isCompact && !editor.showsPageOverview {
-                    SidebarView(editor: editor)
-                        .frame(width: shownSidebarWidth)
-                        .opacity(willCollapse ? 0.45 : 1)
-                    Separator(vertical: true)
-                        .overlay { sidebarResizeHandle }
-                        .zIndex(1) // the handle reaches over the page area
-                }
-
+            // On the Mac the toolbar floats over the pages, which scroll up underneath it.
+            ZStack(alignment: .top) {
                 ZStack {
-                    PDFKitView(editor: editor)
+                    PDFKitView(editor: editor, topInset: floatingBarHeight)
                         #if os(iOS)
                         .overlay(PageAppearanceOverlay(appearance: editor.pageAppearance))
                         #endif
                         .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor))
                     if editor.showsPageOverview {
-                        PageOverview(editor: editor)
+                        PageOverview(editor: editor, topInset: floatingBarHeight)
                     }
                 }
                 #if os(iOS)
@@ -72,10 +83,24 @@ struct DocumentView: View {
                 }
                 #endif
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                #if os(macOS)
+                barFade
+                TopBar(editor: editor)
+                    .padding(.leading, showsSidebarColumn ? 0 : Theme.islandMargin)
+                    .padding(.trailing, Theme.islandMargin)
+                #endif
             }
         }
+        #if os(macOS)
+        // The same colour as the PDF view's own background in every page-colour mode,
+        // so the canvas runs seamlessly from the pages out under the islands.
+        .background(CanvasBackdrop(appearance: editor.pageAppearance))
+        #else
         .background(Theme.canvas)
+        #endif
         .animation(.easeOut(duration: 0.15), value: editor.mode)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
 
         #if os(macOS)
         .frame(minWidth: 860, minHeight: 520)
@@ -101,15 +126,74 @@ struct DocumentView: View {
     /// Dragged narrower than this, the sidebar closes when let go.
     private var willCollapse: Bool { (dragWidth ?? sidebarWidth) < SidebarSize.collapseBelow }
 
-    private var shownSidebarWidth: CGFloat {
-        let width = dragWidth ?? sidebarWidth
-        return min(max(width, SidebarSize.minimum), SidebarSize.maximum)
+    /// As wide as the user likes, short of squeezing the page column (and the toolbar
+    /// floating over it) below `SidebarSize.minimumPageColumn`.
+    private var maximumSidebarWidth: CGFloat {
+        guard editorWidth > 0 else { return SidebarSize.maximum }
+        let room = editorWidth - SidebarSize.minimumPageColumn - 2 * Theme.islandMargin
+        return max(SidebarSize.minimum, min(SidebarSize.maximum, room))
     }
 
-    /// An invisible strip over the sidebar's edge: drag to resize, or narrow it right down to close it.
+    private var shownSidebarWidth: CGFloat {
+        let width = dragWidth ?? sidebarWidth
+        return min(max(width, SidebarSize.minimum), maximumSidebarWidth)
+    }
+
+    #if os(macOS)
+    /// The canvas fading in over the top of the pages, so they melt away under the bar
+    /// instead of being cut off by the edge above it. It is the backdrop itself, masked,
+    /// so its colour matches in every page-colour mode.
+    private var barFade: some View {
+        ZStack {
+            // A light blur first, so text passing under the bar softens as well as fades.
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: 0.6),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            CanvasBackdrop(appearance: editor.pageAppearance)
+                .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black.opacity(0.85), location: 0.3),
+                        .init(color: .black.opacity(0.45), location: 0.65),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+        .frame(height: TopBar.height + 18)
+        .allowsHitTesting(false)
+    }
+    #endif
+
+    /// The height of the toolbar that floats over the top of the pages (none on iOS).
+    private var floatingBarHeight: CGFloat {
+        #if os(macOS)
+        TopBar.height
+        #else
+        0
+        #endif
+    }
+
+    private var showsSidebarColumn: Bool {
+        editor.showsSidebar && !isCompact && !editor.showsPageOverview
+    }
+
+    /// An invisible strip at the sidebar's edge: drag to resize, or narrow it right down to close it.
     private var sidebarResizeHandle: some View {
         Color.clear
-            .frame(width: 9)
             .contentShape(Rectangle())
             #if os(macOS)
             .pointerStyle(.columnResize)
@@ -150,6 +234,8 @@ private enum SidebarSize {
     static let minimum: CGFloat = 180
     static let maximum: CGFloat = 520
     static let collapseBelow: CGFloat = 130
+    /// The narrowest page column the sidebar may leave: room for the tightest toolbar.
+    static let minimumPageColumn: CGFloat = 600
 }
 
 /// Shown for password-protected PDFs until they are unlocked.
@@ -204,6 +290,77 @@ struct DocumentScreen: View {
         DocumentView(editor: editor)
             .onAppear { editor.undoManager = undoManager }
             .onChange(of: undoManager) { _, newValue in editor.undoManager = newValue }
+    }
+}
+#endif
+
+#if os(macOS)
+/// The canvas behind the islands. It is coloured exactly like the PDF view's background:
+/// the same input colour through the same page-colour filters, so in sepia or dark page
+/// modes there is no seam where the PDF view ends.
+struct CanvasBackdrop: NSViewRepresentable {
+    let appearance: PageAppearance
+
+    func makeNSView(context: Context) -> BackdropView {
+        let view = BackdropView()
+        view.pageAppearance = appearance
+        return view
+    }
+
+    func updateNSView(_ view: BackdropView, context: Context) {
+        view.pageAppearance = appearance
+    }
+
+    final class BackdropView: NSView {
+        /// Filters apply to a layer's sublayers, so the colour lives in a sublayer.
+        private let fill = CALayer()
+
+        var pageAppearance: PageAppearance = .normal {
+            didSet {
+                guard pageAppearance != oldValue else { return }
+                applyAppearance()
+            }
+        }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layerUsesCoreImageFilters = true
+            layer?.addSublayer(fill)
+            applyAppearance()
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fill.frame = bounds
+            CATransaction.commit()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateFillColor()
+        }
+
+        /// Clicks go through to the views on top.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func applyAppearance() {
+            contentFilters = PageAppearanceFilters.filters(for: pageAppearance)
+            updateFillColor()
+        }
+
+        private func updateFillColor() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                fill.backgroundColor = PageAppearanceFilters.backgroundInput(for: pageAppearance).cgColor
+            }
+            CATransaction.commit()
+        }
     }
 }
 #endif

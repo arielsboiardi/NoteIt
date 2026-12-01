@@ -13,7 +13,6 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Separator()
             content
         }
         .background(Theme.canvas)
@@ -46,12 +45,14 @@ struct HomeView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .font(.system(size: 12))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(width: 260)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.field))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(searchFocused ? Color.accentColor : Theme.separator))
+            .font(.system(size: 13))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .frame(width: 286)
+            .island(cornerRadius: 8)
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.accentColor, lineWidth: 1.5)
+                .opacity(searchFocused ? 1 : 0))
 
             Button {
                 workspace.showOpenPanel()
@@ -62,8 +63,7 @@ struct HomeView: View {
             .help("Open a PDF (⌘O)")
         }
         .padding(.horizontal, 16)
-        .frame(height: 44)
-        .background(Theme.bar)
+        .frame(height: 54)
     }
 
     // MARK: - Content

@@ -6,7 +6,7 @@ Built with SwiftUI and Apple's PDFKit. Annotations are saved as standard PDF ann
 
 ## Features (v0.2)
 
-- **View / Annotate modes**, flat opaque chrome (no translucency)
+- **View / Annotate modes**, opaque chrome floating on the canvas as rounded islands; pages fade and blur softly under the toolbar
 - **Annotate strip**: highlight, underline, strikethrough, pen, note, area (drag a box around a figure or equation) — each tool remembers its colour
 - **Floating markup bar** when you select text: highlight colours, underline, strike, copy
 - **Properties panel**: colour, pen thickness and comment of the selected annotation, or of the active tool

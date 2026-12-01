@@ -8,7 +8,6 @@ struct MainWindowView: View {
     var body: some View {
         VStack(spacing: 0) {
             TabBar(workspace: workspace)
-            Separator()
 
             // Only the selected tab is built. Each document keeps its own PDF view
             // (with scroll position and zoom) and panel state in its EditorState.

@@ -43,7 +43,7 @@ struct TabBar: View {
         .frame(height: Self.height)
         .background {
             // Empty areas move the window and double-click to zoom, like a title bar.
-            Theme.strip
+            Theme.canvas
                 .gesture(WindowDragGesture())
                 .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
         }
@@ -135,10 +135,15 @@ private struct TabShape: View {
     let hovering: Bool
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 6)
-            .fill(isSelected ? Theme.bar : hovering ? Theme.hover : .clear)
-            .shadow(color: .black.opacity(isSelected ? 0.12 : 0), radius: 0.5, y: 0.5)
-            .padding(.horizontal, 2)
+        Group {
+            if isSelected {
+                Color.clear.island(cornerRadius: 7, elevated: false)
+            } else {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(hovering ? Theme.hover : .clear)
+            }
+        }
+        .padding(.horizontal, 2)
     }
 }
 

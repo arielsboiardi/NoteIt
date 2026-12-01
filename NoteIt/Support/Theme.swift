@@ -3,26 +3,62 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Flat, opaque chrome — no translucency or glass.
+/// Opaque chrome (the only blur is a soft fade under the Mac toolbar). On the Mac the canvas fills the window and the
+/// controls float on it as rounded "islands" that cast a soft shadow.
 enum Theme {
     #if os(macOS)
     static let bar = Color(nsColor: .windowBackgroundColor)
     static let strip = Color(nsColor: .controlBackgroundColor)
-    static let panel = Color(nsColor: .windowBackgroundColor)
     static let canvas = Color(nsColor: .underPageBackgroundColor)
     static let field = Color(nsColor: .textBackgroundColor)
+    /// The surface of floating controls: white, or a grey a step lighter than the dark canvas.
+    static let island = Color(nsColor: NSColor(name: "NoteItIsland") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.2, alpha: 1) : .white
+    })
+    static let islandShadow = Color(nsColor: NSColor(name: "NoteItIslandShadow") { appearance in
+        NSColor(white: 0, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.45 : 0.1)
+    })
+    static let panel = island
     #else
     static let bar = Color(uiColor: .systemBackground)
     static let strip = Color(uiColor: .secondarySystemBackground)
     static let panel = Color(uiColor: .systemBackground)
     static let canvas = Color(uiColor: .systemGray5)
     static let field = Color(uiColor: .secondarySystemBackground)
+    static let island = Color(uiColor: .secondarySystemGroupedBackground)
+    static let islandShadow = Color(uiColor: UIColor { traits in
+        UIColor(white: 0, alpha: traits.userInterfaceStyle == .dark ? 0.45 : 0.1)
+    })
     #endif
 
     static let separator = Color.primary.opacity(0.12)
     static let hover = Color.primary.opacity(0.07)
     static let pressed = Color.primary.opacity(0.14)
     static let selection = Color.accentColor.opacity(0.15)
+    /// Island corner radius.
+    static let islandRadius: CGFloat = 12
+    /// Space between islands and the window edges, and between neighbouring islands.
+    static let islandMargin: CGFloat = 14
+}
+
+extension View {
+    /// Puts the view on a floating island: an opaque rounded card with a hairline edge,
+    /// a tight contact shadow and a wider soft one.
+    /// `elevated: false` keeps only the contact shadow, for small islands inside the
+    /// title strip (the selected tab), where a wide shadow reads as a smudge.
+    func island(cornerRadius: CGFloat = Theme.islandRadius, elevated: Bool = true) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        // The shadows go on the background shape only, so scrolling content inside
+        // (the sidebar) isn't re-shadowed every frame.
+        return self
+            .clipShape(shape)
+            .background(
+                shape.fill(Theme.island)
+                    .shadow(color: Theme.islandShadow.opacity(0.6), radius: 1, y: 0.5)
+                    .shadow(color: elevated ? Theme.islandShadow : .clear, radius: 10, y: 4)
+            )
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
 }
 
 /// A one-point line between panels.
@@ -51,17 +87,21 @@ struct SectionLabel: View {
 /// Borderless icon/text button with hover and active states.
 struct ChromeButtonStyle: ButtonStyle {
     var isActive = false
-    var horizontalPadding: CGFloat = 7
+    /// nil: the environment's `chromeButtonPadding` (tighter in a crowded toolbar).
+    var horizontalPadding: CGFloat?
 
     func makeBody(configuration: Configuration) -> some View {
-        ChromeButtonBody(configuration: configuration, isActive: isActive, horizontalPadding: horizontalPadding)
+        ChromeButtonBody(configuration: configuration, isActive: isActive, fixedPadding: horizontalPadding)
     }
 
     private struct ChromeButtonBody: View {
         let configuration: Configuration
         let isActive: Bool
-        let horizontalPadding: CGFloat
+        let fixedPadding: CGFloat?
+        @Environment(\.chromeButtonPadding) private var environmentPadding
         @Environment(\.isEnabled) private var isEnabled
+
+        private var horizontalPadding: CGFloat { fixedPadding ?? environmentPadding }
         @State private var hovering = false
 
         var body: some View {
@@ -83,6 +123,11 @@ struct ChromeButtonStyle: ButtonStyle {
             return .clear
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Side padding of chrome buttons that don't set their own.
+    @Entry var chromeButtonPadding: CGFloat = 8
 }
 
 extension ButtonStyle where Self == ChromeButtonStyle {

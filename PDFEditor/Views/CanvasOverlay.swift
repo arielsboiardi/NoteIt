@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFKit
 import CoreImage
 
 /// Drawn over the PDF: the outline of the selected annotation and the floating markup bar.
@@ -36,6 +37,26 @@ struct CanvasOverlay: View {
                         .fixedSize()
                         .position(previewPosition(for: preview, in: geometry.size))
                         .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+
+                // Post-its beside the page for annotations with a note.
+                ForEach(overlay.noteMarkers) { marker in
+                    Button {
+                        editor.noteEditingAnnotation = marker.annotation
+                    } label: {
+                        PostItIcon(color: Color(marker.annotation.color.withAlphaComponent(1)), size: marker.size)
+                    }
+                    .buttonStyle(.plain)
+                    .help(editor.note(of: marker.annotation))
+                    .position(marker.center)
+                }
+
+                // Clicked annotation: colour, note, delete.
+                if let frame = overlay.annotationFrame, let annotation = editor.selectedAnnotation {
+                    AnnotationBar(editor: editor, annotation: annotation)
+                        .fixedSize()
+                        .position(barPosition(for: frame, in: geometry.size))
                         .transition(.opacity)
                 }
 
@@ -191,5 +212,96 @@ private struct LoupeLens: View {
         #else
         return loupe.image
         #endif
+    }
+}
+
+/// Shown above a clicked annotation: its colour, its note, and delete.
+private struct AnnotationBar: View {
+    @ObservedObject var editor: EditorState
+    let annotation: PDFAnnotation
+
+    var body: some View {
+        let _ = editor.revision // refresh after colour or note changes
+        let hasNote = !editor.note(of: annotation).isEmpty
+        HStack(spacing: 2) {
+            ColorDots(selection: MarkupColor.nearest(to: annotation.color), size: 14) { color in
+                editor.edit(annotation, actionName: "Change Color") {
+                    $0.color = color.platformColor.withAlphaComponent($0.color.alphaValue)
+                }
+            }
+            .padding(.horizontal, 4)
+
+            Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+
+            Button {
+                editor.noteEditingAnnotation = annotation
+            } label: {
+                Image(systemName: hasNote ? "note.text" : "note.text.badge.plus")
+            }
+            .buttonStyle(.chrome)
+            .help(hasNote ? "Edit Note" : "Add Note")
+
+            Button {
+                editor.delete(annotation)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.chrome)
+            .help("Delete \(annotation.displayName)")
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bar))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.separator))
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+    }
+}
+
+/// A small post-it: a square note with a folded corner, in the annotation's colour.
+struct PostItIcon: View {
+    let color: Color
+    var size: CGFloat = 18
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            PostItShape()
+                .fill(color.opacity(0.9))
+                .overlay(PostItShape().stroke(Color.black.opacity(0.25), lineWidth: 0.5))
+            // Folded corner.
+            Path { p in
+                let fold = size * 0.3
+                p.move(to: CGPoint(x: size - fold, y: size))
+                p.addLine(to: CGPoint(x: size - fold, y: size - fold))
+                p.addLine(to: CGPoint(x: size, y: size - fold))
+                p.closeSubpath()
+            }
+            .fill(Color.black.opacity(0.18))
+            // Two "lines of writing".
+            VStack(alignment: .leading, spacing: size * 0.14) {
+                Capsule().frame(width: size * 0.55, height: 1.2)
+                Capsule().frame(width: size * 0.4, height: 1.2)
+            }
+            .foregroundStyle(Color.black.opacity(0.35))
+            .frame(width: size, height: size, alignment: .topLeading)
+            .padding(.top, size * 0.28)
+            .padding(.leading, size * 0.2)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A square with its bottom-right corner cut off (the fold).
+private struct PostItShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let fold = rect.width * 0.3
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - fold))
+        p.addLine(to: CGPoint(x: rect.maxX - fold, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
     }
 }

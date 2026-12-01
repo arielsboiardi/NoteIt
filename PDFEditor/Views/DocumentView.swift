@@ -51,16 +51,16 @@ struct DocumentView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if editor.showsInspector && !isCompact {
-                    Separator(vertical: true)
-                    InspectorPanel(editor: editor)
-                        .frame(width: 260)
-                }
             }
         }
         .background(Theme.canvas)
         .animation(.easeOut(duration: 0.15), value: editor.mode)
+        .sheet(item: Binding(
+            get: { editor.noteEditingAnnotation.map(AnnotationRef.init) },
+            set: { editor.noteEditingAnnotation = $0?.annotation }
+        )) { ref in
+            NoteEditor(editor: editor, annotation: ref.annotation)
+        }
         #if os(macOS)
         .frame(minWidth: 860, minHeight: 520)
         #else
@@ -68,9 +68,12 @@ struct DocumentView: View {
             SidebarView(editor: editor) { editor.showsSidebar = false }
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: compactBinding(\.showsInspector)) {
-            InspectorPanel(editor: editor)
-                .presentationDetents([.medium, .large])
+        .sheet(isPresented: $editor.showsDocumentInfo) {
+            NavigationStack {
+                DocumentInfoView(editor: editor)
+                    .navigationTitle("Document Info")
+                    .toolbar { Button("Done") { editor.showsDocumentInfo = false } }
+            }
         }
         #endif
     }
@@ -140,3 +143,9 @@ struct DocumentScreen: View {
     }
 }
 #endif
+
+/// Makes an annotation usable with `.sheet(item:)`.
+private struct AnnotationRef: Identifiable {
+    let annotation: PDFAnnotation
+    var id: ObjectIdentifier { ObjectIdentifier(annotation) }
+}

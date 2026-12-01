@@ -39,13 +39,15 @@ struct TopBar: View {
                 .buttonStyle(.chrome)
                 .help("Search")
 
+                #if os(iOS)
                 Button {
-                    editor.showsInspector.toggle()
+                    editor.showsDocumentInfo = true
                 } label: {
-                    Image(systemName: "sidebar.right")
+                    Image(systemName: "info.circle")
                 }
-                .buttonStyle(.chrome(active: editor.showsInspector))
-                .help("Properties")
+                .buttonStyle(.chrome)
+                .help("Document Info")
+                #endif
             }
 
             ModeSwitch(editor: editor)

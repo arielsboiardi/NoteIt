@@ -115,7 +115,6 @@ final class EditorState: ObservableObject {
     #else
     @Published var showsSidebar = false
     #endif
-    @Published var showsInspector = false
     @Published var showsPageOverview = false
     @Published var sidebarTab: SidebarTab = .thumbnails
 
@@ -129,12 +128,14 @@ final class EditorState: ObservableObject {
     @Published var searchText = ""
     @Published private(set) var searchResults: [PDFSelection] = []
     @Published var focusSearchToken = 0
-    @Published var focusNoteToken = 0
+    /// The annotation whose note is open in the note editor sheet.
+    @Published var noteEditingAnnotation: PDFAnnotation?
+    /// iOS: the Document Info sheet (on the Mac it's a window).
+    @Published var showsDocumentInfo = false
 
     @Published var selectedAnnotation: PDFAnnotation? {
         didSet {
             guard selectedAnnotation !== oldValue else { return }
-            if selectedAnnotation != nil { showsInspector = true }
             refreshOverlays()
         }
     }
@@ -374,6 +375,32 @@ final class EditorState: ObservableObject {
             textFrame = lines.dropFirst().reduce(first) { $0.union($1) }
         }
         overlay.update(annotation: annotationFrame, text: textFrame, lines: lines, link: linkState)
+        overlay.updateNotes(noteMarkers(in: view))
+    }
+
+    /// Post-it markers beside the page for annotations that carry a note (sticky notes
+    /// already show their own icon on the page). Only visible pages are considered.
+    private func noteMarkers(in view: AnnotatingPDFView) -> [NoteMarker] {
+        let size: CGFloat = 18, gap: CGFloat = 4
+        var markers: [NoteMarker] = []
+        for page in view.visiblePages {
+            let pageFrame = view.swiftUIRect(fromPage: page.bounds(for: view.displayBox), on: page)
+            let noted = page.annotations
+                .filter { $0.isUserAnnotation && $0.subtypeName != "Text" && !note(of: $0).isEmpty }
+                .map { (annotation: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
+                .sorted { $0.frame.minY < $1.frame.minY }
+            // Just outside the page's right edge, at the annotation's top; kept inside the
+            // view, and stacked so markers on the same line don't overlap.
+            let x = min(pageFrame.maxX + 8 + size / 2, view.bounds.width - size / 2 - 4)
+            var nextFreeY = -CGFloat.infinity
+            for item in noted {
+                let y = max(item.frame.minY + size / 2, nextFreeY)
+                markers.append(NoteMarker(annotation: item.annotation,
+                                          center: CGPoint(x: x, y: y), size: size))
+                nextFreeY = y + size + gap
+            }
+        }
+        return markers
     }
 
     /// Applies a markup to the current text selection (floating bar, menus).
@@ -406,7 +433,7 @@ final class EditorState: ObservableObject {
         let note = AnnotationFactory.note(at: point, color: style(for: .note).platformColor)
         add([(page, note)], actionName: "Add Note")
         selectedAnnotation = note
-        focusNoteToken += 1
+        noteEditingAnnotation = note
     }
 
     func addInk(points: [CGPoint], on page: PDFPage) {
@@ -440,6 +467,26 @@ final class EditorState: ObservableObject {
         }
         undoManager?.setActionName(actionName)
         didChange(pages: items.map(\.0))
+    }
+
+    // MARK: - Notes
+
+    func note(of annotation: PDFAnnotation) -> String {
+        annotation.contents?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    func setNote(_ text: String, of annotation: PDFAnnotation) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        edit(annotation, actionName: trimmed.isEmpty ? "Delete Note" : "Edit Note") {
+            $0.contents = trimmed.isEmpty ? nil : text
+        }
+    }
+
+    /// A sticky note left empty when its editor closes (e.g. placed, then cancelled) is removed.
+    func noteEditorClosed(for annotation: PDFAnnotation) {
+        if annotation.subtypeName == "Text", note(of: annotation).isEmpty, annotation.page != nil {
+            delete(annotation)
+        }
     }
 
     func delete(_ annotation: PDFAnnotation) {
@@ -619,6 +666,12 @@ final class OverlayState: ObservableObject {
     /// One band per selected line, drawn instead of PDFKit's per-character selection.
     @Published private(set) var selectionLines: [CGRect] = []
     @Published private(set) var linkPreview: LinkPreviewState?
+    /// Post-its beside the page for annotations with notes.
+    @Published private(set) var noteMarkers: [NoteMarker] = []
+
+    func updateNotes(_ markers: [NoteMarker]) {
+        if markers != noteMarkers { noteMarkers = markers }
+    }
     var showsTextBar = false
 
     /// The magnifying lens, if shown.
@@ -633,6 +686,21 @@ final class OverlayState: ObservableObject {
         if textSelectionFrame != text { textSelectionFrame = text }
         if selectionLines != lines { selectionLines = lines }
         if linkPreview != link { linkPreview = link }
+    }
+}
+
+/// A post-it beside the page for an annotation that has a note.
+struct NoteMarker: Identifiable, Equatable {
+    let annotation: PDFAnnotation
+    /// In the PDF view's SwiftUI coordinates.
+    let center: CGPoint
+    let size: CGFloat
+
+    var id: ObjectIdentifier { ObjectIdentifier(annotation) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.annotation === rhs.annotation && lhs.center == rhs.center
+            && lhs.annotation.color == rhs.annotation.color
     }
 }
 

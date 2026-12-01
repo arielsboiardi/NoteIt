@@ -27,8 +27,6 @@ struct AnnotationCommands: Commands {
         CommandGroup(after: .sidebar) {
             Button("Toggle Sidebar") { editor?.showsSidebar.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-            Button("Toggle Properties") { editor?.showsInspector.toggle() }
-                .keyboardShortcut("i", modifiers: [.command, .option])
             Button("Page Overview") { editor?.showsPageOverview.toggle() }
                 .keyboardShortcut("g", modifiers: [.command, .option])
             #if os(macOS)

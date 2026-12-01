@@ -38,10 +38,10 @@ struct ThumbnailCell: View {
                 Text(label)
                 if annotationCount > 0 {
                     Image(systemName: "highlighter")
-                        .font(.system(size: 9))
+                        .font(.system(size: 10))
                 }
             }
-            .font(.system(size: 11).monospacedDigit())
+            .font(.system(size: 12).monospacedDigit())
             .foregroundStyle(isSelected ? Color.accentColor : .secondary)
         }
         .task(id: revision) {

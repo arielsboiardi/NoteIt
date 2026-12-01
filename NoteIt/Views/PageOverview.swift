@@ -65,7 +65,7 @@ struct PageOverview: View {
     private var header: some View {
         HStack(spacing: 4) {
             Text(selection.isEmpty ? "\(editor.pageCount) pages" : "\(selection.count) of \(editor.pageCount) selected")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
             Spacer()
             Button { editor.rotatePages(sorted, by: -90) } label: {

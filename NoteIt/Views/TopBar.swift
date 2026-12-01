@@ -153,10 +153,10 @@ private struct ModeButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+            .font(.system(size: 13, weight: selected ? .semibold : .regular))
             .foregroundStyle(selected ? Color.primary : Color.secondary)
-            .padding(.horizontal, selected ? 8 : 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, selected ? 9 : 15)
+            .padding(.vertical, 5)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.6 : 1)
     }
@@ -169,8 +169,8 @@ private struct ViewTools: View {
     @AppStorage(ReadingSettings.handSelectsTextKey) private var handSelectsText = true
 
     var body: some View {
-        HStack(spacing: 1) {
-            Button { editor.toggle(.select) } label: { Image(systemName: "cursorarrow").frame(width: 18) }
+        HStack(spacing: 3) {
+            Button { editor.toggle(.select) } label: { Image(systemName: "cursorarrow").frame(width: 20) }
                 .buttonStyle(.chrome(active: editor.tool == .select))
                 .help("Select: select text and annotations")
 
@@ -228,16 +228,16 @@ private struct SplitToolButton<MenuContent: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: action) { Image(systemName: systemImage).frame(width: 18) }
+            Button(action: action) { Image(systemName: systemImage).frame(width: 20) }
                 .buttonStyle(.chrome(active: isActive))
                 .help(help)
             Menu {
                 menu()
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .bold))
+                    .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 8, height: 18)
+                    .frame(width: 9, height: 20)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -254,9 +254,9 @@ private struct AnnotateTools: View {
     @State private var showsStyle = false
 
     var body: some View {
-        HStack(spacing: 1) {
+        HStack(spacing: 3) {
             ForEach(AnnotationTool.annotateTools) { tool in
-                Button { editor.toggle(tool) } label: { Image(systemName: tool.systemImage).frame(width: 18) }
+                Button { editor.toggle(tool) } label: { Image(systemName: tool.systemImage).frame(width: 20) }
                     .buttonStyle(.chrome(active: editor.tool == tool))
                     .help(tool.shortcut.map { "\(tool.title) (⌃⌘\($0.character))" } ?? tool.title)
             }
@@ -265,8 +265,8 @@ private struct AnnotateTools: View {
                 Circle()
                     .fill(Color(style.color))
                     .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
-                    .frame(width: 13, height: 13)
-                    .frame(width: 18)
+                    .frame(width: 14, height: 14)
+                    .frame(width: 20)
             }
             .buttonStyle(.chrome(active: showsStyle))
             .help("Colour and thickness")
@@ -289,7 +289,7 @@ private struct StylePopover: View {
         let style = editor.style(for: tool)
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel("\(tool.title) colour")
-            ColorDots(selection: style.color, size: 16) { color in
+            ColorDots(selection: style.color, size: 18) { color in
                 var updated = style
                 updated.color = color
                 editor.setStyle(updated, for: tool)
@@ -305,7 +305,7 @@ private struct StylePopover: View {
                         } label: {
                             Circle().fill(Color.primary)
                                 .frame(width: 3 + width, height: 3 + width)
-                                .frame(width: 22, height: 22)
+                                .frame(width: 24, height: 24)
                         }
                         .buttonStyle(.chrome(active: style.width == width))
                         .help("\(Int(width)) pt")
@@ -328,9 +328,9 @@ private struct PageField: View {
             TextField("", text: $text)
                 .textFieldStyle(.plain)
                 .multilineTextAlignment(.center)
-                .font(.system(size: 12).monospacedDigit())
-                .frame(width: 34)
-                .padding(.vertical, 2)
+                .font(.system(size: 13).monospacedDigit())
+                .frame(width: 38)
+                .padding(.vertical, 3)
                 .background(RoundedRectangle(cornerRadius: 4).fill(Theme.field))
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.separator))
                 .onSubmit {
@@ -378,8 +378,8 @@ private struct ZoomControl: View {
                 }
             } label: {
                 Text("\(editor.zoomPercent)%")
-                    .font(.system(size: 12).monospacedDigit())
-                    .frame(minWidth: 40)
+                    .font(.system(size: 13).monospacedDigit())
+                    .frame(minWidth: 44)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)

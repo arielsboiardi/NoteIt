@@ -25,7 +25,7 @@ struct NoteCard: View {
         let _ = editor.revision // colour changes
         VStack(alignment: .leading, spacing: 0) {
             TextEditor(text: $text)
-                .font(.system(size: 13))
+                .font(.system(size: 14.5))
                 .foregroundStyle(Color.black)
                 .scrollContentBackground(.hidden)
                 .focused($focused)
@@ -58,7 +58,7 @@ struct NoteCard: View {
                     editor.noteEditingAnnotation = nil
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 17))
+                        .font(.system(size: 18.5))
                         .foregroundStyle(Color(red: 0.9, green: 0.3, blue: 0.3))
                 }
                 .buttonStyle(.plain)

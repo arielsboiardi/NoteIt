@@ -140,7 +140,7 @@ private struct SelectionBar: View {
                 } label: {
                     Circle()
                         .fill(color.color)
-                        .frame(width: 14, height: 14)
+                        .frame(width: 15, height: 15)
                         .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
                 }
                 .buttonStyle(.chrome)
@@ -189,7 +189,7 @@ private struct LinkPreviewCard: View {
                         .frame(width: content.size.width, height: content.size.height)
                     Separator()
                     Text(content.caption)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 8)
@@ -199,7 +199,7 @@ private struct LinkPreviewCard: View {
                 .frame(width: content.size.width)
             } else {
                 Label(content.caption, systemImage: "link")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 10)
@@ -255,7 +255,7 @@ private struct AnnotationBar: View {
         let _ = editor.revision // refresh after colour or note changes
         let hasNote = !editor.note(of: annotation).isEmpty
         HStack(spacing: 2) {
-            ColorDots(selection: annotation.color, size: 14) { color in
+            ColorDots(selection: annotation.color, size: 15) { color in
                 editor.edit(annotation, actionName: "Change Color") {
                     $0.color = color.withAlphaComponent($0.color.alphaValue)
                 }

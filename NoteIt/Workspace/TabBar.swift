@@ -32,7 +32,7 @@ struct TabBar: View {
                 workspace.showOpenPanel()
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
             }
             .buttonStyle(.chrome)
             .help("Open… (⌘O)")
@@ -58,7 +58,7 @@ private struct HomeTab: View {
     var body: some View {
         Button(action: select) {
             Image(systemName: "house")
-                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                 .frame(width: 34, height: TabBar.height - 10)
                 .background(TabShape(isSelected: isSelected, hovering: hovering))
@@ -80,10 +80,10 @@ private struct DocumentTab: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "doc.richtext")
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Text(document.title)
-                .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                .font(.system(size: 13, weight: isSelected ? .medium : .regular))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -119,7 +119,7 @@ private struct DocumentTab: View {
                 .help("Close Tab (⌘W)")
             } else if document.saveError != nil {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9))
+                    .font(.system(size: 10))
                     .foregroundStyle(.orange)
             } else if document.hasUnsavedChanges {
                 Circle().fill(Color.secondary).frame(width: 6, height: 6)

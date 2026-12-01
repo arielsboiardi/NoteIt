@@ -79,7 +79,7 @@ struct SectionLabel: View {
 
     var body: some View {
         Text(title.uppercased())
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
     }
 }
@@ -106,12 +106,12 @@ struct ChromeButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 13))
+                .font(.system(size: 14.5))
                 .foregroundStyle(isActive ? Color.accentColor : Color.primary)
                 .opacity(isEnabled ? 1 : 0.35)
                 .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 5).fill(fill))
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(fill))
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
         }

@@ -21,7 +21,7 @@ struct SidebarView: View {
                     .help(tab.title)
                 }
             }
-            .padding(6)
+            .padding(7)
 
             Separator()
 
@@ -135,7 +135,7 @@ private struct OutlineRow: View {
             HStack(spacing: 4) {
                 if node.numberOfChildren > 0 {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                         .frame(width: 12)
                         .contentShape(Rectangle())
@@ -144,12 +144,12 @@ private struct OutlineRow: View {
                     Spacer().frame(width: 12)
                 }
                 Text(node.label ?? "Untitled")
-                    .font(.system(size: 12))
+                    .font(.system(size: 13))
                     .lineLimit(2)
                 Spacer(minLength: 0)
                 if let page = node.destination?.page {
                     Text("\(editor.document.index(for: page) + 1)")
-                        .font(.system(size: 11).monospacedDigit())
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -234,12 +234,12 @@ private struct AnnotationRow: View {
                     AreaPreview(annotation: item.annotation)
                 } else {
                     Label(item.annotation.displayName, systemImage: item.annotation.systemImage)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 if !item.text.isEmpty {
                     Text(item.text)
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .lineLimit(4)
                 }
                 CommentField(editor: editor, annotation: item.annotation, isSelected: isSelected)
@@ -373,10 +373,10 @@ private struct SearchPanel: View {
                     .buttonStyle(.plain)
                 }
             }
-            .font(.system(size: 12))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.field))
+            .font(.system(size: 13))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.field))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.separator))
             .padding(10)
 
@@ -421,10 +421,10 @@ private struct SearchResultRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Page \(pageNumber)")
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Text(context)
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -460,12 +460,12 @@ struct EmptyPanel: View {
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: systemImage)
-                .font(.system(size: 26, weight: .light))
+                .font(.system(size: 28.5, weight: .light))
                 .foregroundStyle(.tertiary)
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14.5, weight: .semibold))
             Text(message)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }

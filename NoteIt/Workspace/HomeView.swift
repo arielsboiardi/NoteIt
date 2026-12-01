@@ -29,7 +29,7 @@ struct HomeView: View {
     private var header: some View {
         HStack(spacing: 12) {
             Text("Recent")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14.5, weight: .semibold))
             Spacer()
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -127,7 +127,7 @@ private struct RecentFileCell: View {
                         .aspectRatio(0.75, contentMode: .fit)
                         .overlay {
                             Image(systemName: isMissing ? "questionmark.folder" : "doc.richtext")
-                                .font(.system(size: 28, weight: .light))
+                                .font(.system(size: 31, weight: .light))
                                 .foregroundStyle(.tertiary)
                         }
                 }
@@ -139,11 +139,11 @@ private struct RecentFileCell: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(2)
                 Text(isMissing ? "Not found · \(entry.folder)"
                      : "\(entry.folder) · opened \(entry.lastOpened.formatted(.relative(presentation: .named)))")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

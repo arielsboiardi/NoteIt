@@ -1,4 +1,4 @@
-# PDF Editor
+# Note it (注)
 
 An open-source PDF reader and annotator for macOS, iPadOS and iOS — no subscription, no cloud, your documents never leave your device.
 

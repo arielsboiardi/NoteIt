@@ -7,7 +7,7 @@ struct PDFEditorApp: App {
 
     var body: some Scene {
         // One window with tabs: Home plus a tab per open PDF.
-        Window("PDF Editor", id: AppDelegate.mainWindowID) {
+        Window("Note it", id: AppDelegate.mainWindowID) {
             MainWindowView(workspace: .shared)
         }
         .windowStyle(.hiddenTitleBar)

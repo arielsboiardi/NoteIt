@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-/// PDF Editor → Settings… (⌘,)
+/// Note it → Settings… (⌘,)
 struct SettingsView: View {
     @AppStorage(ReadingSettings.handSelectsTextKey) private var handSelectsText = true
 

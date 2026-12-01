@@ -1,0 +1,126 @@
+import SwiftUI
+import PDFKit
+
+/// The top-level mode, like PDF Expert's View / Annotate switch.
+enum EditorMode: String, CaseIterable, Identifiable {
+    case read, annotate
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .read: "View"
+        case .annotate: "Annotate"
+        }
+    }
+}
+
+enum AnnotationTool: String, CaseIterable, Identifiable {
+    case select, hand, highlight, underline, strikeOut, ink, note
+
+    var id: String { rawValue }
+
+    /// The tools shown in the Annotate pill, in order.
+    static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note]
+    /// The pointer tools shown in the View pill.
+    static let viewTools: [AnnotationTool] = [.select, .hand]
+
+    /// Pointer tools for reading (as opposed to tools that create annotations).
+    var isViewTool: Bool { self == .select || self == .hand }
+
+    var title: String {
+        switch self {
+        case .select: "Select"
+        case .hand: "Hand"
+        case .highlight: "Highlight"
+        case .underline: "Underline"
+        case .strikeOut: "Strikethrough"
+        case .ink: "Pen"
+        case .note: "Note"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .select: "cursorarrow"
+        case .hand: "hand.raised"
+        case .highlight: "highlighter"
+        case .underline: "underline"
+        case .strikeOut: "strikethrough"
+        case .ink: "pencil.tip"
+        case .note: "note.text"
+        }
+    }
+
+    /// The PDF annotation subtype for text-markup tools.
+    var markupSubtype: PDFAnnotationSubtype? {
+        switch self {
+        case .highlight: .highlight
+        case .underline: .underline
+        case .strikeOut: .strikeOut
+        default: nil
+        }
+    }
+
+    var isTextMarkup: Bool { markupSubtype != nil }
+    var usesWidth: Bool { self == .ink }
+    /// PDFKit doesn't save annotation opacity (/CA), so it isn't offered yet.
+    /// Highlights don't need it: readers blend them with the text underneath.
+    var usesOpacity: Bool { false }
+
+    var shortcut: KeyEquivalent? {
+        switch self {
+        case .select, .hand: nil
+        case .highlight: "1"
+        case .underline: "2"
+        case .strikeOut: "3"
+        case .ink: "4"
+        case .note: "5"
+        }
+    }
+
+    var defaultStyle: ToolStyle {
+        switch self {
+        case .highlight: ToolStyle(color: .yellow, opacity: 1, width: 1)
+        case .underline: ToolStyle(color: .blue, opacity: 1, width: 1)
+        case .strikeOut: ToolStyle(color: .red, opacity: 1, width: 1)
+        case .ink: ToolStyle(color: .blue, opacity: 1, width: 2)
+        case .note, .select, .hand: ToolStyle(color: .yellow, opacity: 1, width: 1)
+        }
+    }
+}
+
+/// Colour, opacity and line width for a tool. Each tool remembers its own.
+struct ToolStyle: Equatable {
+    var color: MarkupColor
+    var opacity: Double
+    var width: CGFloat
+
+    var platformColor: PlatformColor { color.platformColor.withAlphaComponent(opacity) }
+}
+
+enum MarkupColor: String, CaseIterable, Identifiable {
+    case yellow, green, blue, pink, red, black
+
+    var id: String { rawValue }
+
+    var title: String { rawValue.capitalized }
+
+    var platformColor: PlatformColor {
+        switch self {
+        case .yellow: PlatformColor(red: 1.00, green: 0.82, blue: 0.10, alpha: 1)
+        case .green: PlatformColor(red: 0.30, green: 0.80, blue: 0.35, alpha: 1)
+        case .blue: PlatformColor(red: 0.20, green: 0.52, blue: 0.98, alpha: 1)
+        case .pink: PlatformColor(red: 0.98, green: 0.40, blue: 0.72, alpha: 1)
+        case .red: PlatformColor(red: 0.92, green: 0.22, blue: 0.20, alpha: 1)
+        case .black: PlatformColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1)
+        }
+    }
+
+    var color: Color { Color(platformColor) }
+
+    /// The palette colour matching `color`, ignoring opacity.
+    static func nearest(to color: PlatformColor) -> MarkupColor? {
+        allCases.first { $0.platformColor.isApproximately(color) }
+    }
+}

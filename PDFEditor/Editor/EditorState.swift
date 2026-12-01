@@ -1,0 +1,658 @@
+import SwiftUI
+import PDFKit
+import Combine
+
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case thumbnails, outline, annotations, search
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .thumbnails: "Pages"
+        case .outline: "Outline"
+        case .annotations: "Annotations"
+        case .search: "Search"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .thumbnails: "rectangle.grid.1x2"
+        case .outline: "list.bullet.indent"
+        case .annotations: "highlighter"
+        case .search: "magnifyingglass"
+        }
+    }
+}
+
+/// Per-window editing state: mode, tools, panels, search, and every change to the document.
+///
+/// All document changes go through this type so they are undoable and mark the
+/// document as edited.
+final class EditorState: ObservableObject {
+    let document: PDFDocument
+    /// Frames drawn over the page (selection outline, floating markup bar).
+    /// Kept separate so scrolling doesn't re-render the whole window.
+    let overlay = OverlayState()
+
+    // MARK: Mode and tools
+
+    @Published var mode: EditorMode = .read {
+        didSet {
+            guard mode != oldValue else { return }
+            switch mode {
+            case .read: tool = lastViewTool
+            case .annotate: if tool.isViewTool { tool = .select }
+            }
+        }
+    }
+
+    /// The View tool to return to when leaving Annotate mode.
+    private var lastViewTool: AnnotationTool = .select
+
+    /// A magnifying lens that follows the pointer (Mac).
+    @Published var showsLoupe = false {
+        didSet { if !showsLoupe { overlay.updateLoupe(nil) } else { pdfView?.refreshLoupe() } }
+    }
+
+    @Published var loupeShape: LoupeShape =
+        LoupeShape(rawValue: UserDefaults.standard.string(forKey: ReadingSettings.loupeShapeKey) ?? "") ?? .circle {
+        didSet {
+            UserDefaults.standard.set(loupeShape.rawValue, forKey: ReadingSettings.loupeShapeKey)
+            pdfView?.refreshLoupe()
+        }
+    }
+
+    @Published var loupeMagnification: Double = {
+        let saved = UserDefaults.standard.double(forKey: ReadingSettings.loupeMagnificationKey)
+        return saved > 0 ? saved : 2
+    }() {
+        didSet {
+            UserDefaults.standard.set(loupeMagnification, forKey: ReadingSettings.loupeMagnificationKey)
+            pdfView?.refreshLoupe()
+        }
+    }
+
+    /// Page colours for reading: normal, dark, sepia, solarized (Mac).
+    @Published var pageAppearance: PageAppearance =
+        PageAppearance(rawValue: UserDefaults.standard.string(forKey: ReadingSettings.pageAppearanceKey) ?? "") ?? .normal {
+        didSet {
+            UserDefaults.standard.set(pageAppearance.rawValue, forKey: ReadingSettings.pageAppearanceKey)
+            if pageAppearance != .normal {
+                UserDefaults.standard.set(pageAppearance.rawValue, forKey: ReadingSettings.lastPageAppearanceKey)
+            }
+            pdfView?.applyPageAppearance(pageAppearance)
+        }
+    }
+
+    /// The page-colours button: switches between Normal and the last style used.
+    func togglePageAppearance() {
+        if pageAppearance != .normal {
+            pageAppearance = .normal
+        } else {
+            let last = UserDefaults.standard.string(forKey: ReadingSettings.lastPageAppearanceKey)
+            pageAppearance = PageAppearance(rawValue: last ?? "") ?? .dark
+        }
+    }
+
+    @Published var tool: AnnotationTool = .select {
+        didSet {
+            guard tool != oldValue else { return }
+            if tool != .select { selectedAnnotation = nil }
+            if tool.isViewTool { lastViewTool = tool }
+            pdfView?.toolDidChange()
+        }
+    }
+
+    @Published private var styles: [AnnotationTool: ToolStyle] =
+        Dictionary(uniqueKeysWithValues: AnnotationTool.allCases.map { ($0, $0.defaultStyle) })
+
+    // MARK: Panels
+
+    #if os(macOS)
+    @Published var showsSidebar = true
+    #else
+    @Published var showsSidebar = false
+    #endif
+    @Published var showsInspector = false
+    @Published var showsPageOverview = false
+    @Published var sidebarTab: SidebarTab = .thumbnails
+
+    // MARK: Document state
+
+    /// Bumped on every document change so lists and thumbnails refresh.
+    @Published private(set) var revision = 0
+    @Published private(set) var currentPageIndex = 0
+    @Published private(set) var zoomPercent = 100
+
+    @Published var searchText = ""
+    @Published private(set) var searchResults: [PDFSelection] = []
+    @Published var focusSearchToken = 0
+    @Published var focusNoteToken = 0
+
+    @Published var selectedAnnotation: PDFAnnotation? {
+        didSet {
+            guard selectedAnnotation !== oldValue else { return }
+            if selectedAnnotation != nil { showsInspector = true }
+            refreshOverlays()
+        }
+    }
+
+    /// The PDF view showing this document. Owned here (not by SwiftUI) so it survives
+    /// SwiftUI rebuilding the window: every navigation, search and zoom goes to the
+    /// view that's actually on screen, and scroll position and zoom are kept.
+    private(set) var pdfView: AnnotatingPDFView?
+    var undoManager: UndoManager?
+    /// Called after every change to the document (including undo and redo), e.g. to autosave.
+    var onChange: (() -> Void)?
+
+    private var cancellables: Set<AnyCancellable> = []
+    private var liveEdit: (annotation: PDFAnnotation, before: AnnotationSnapshot)?
+
+    private lazy var linkPreviewer = LinkPreviewer(document: document)
+    private var previewLink: (link: PDFAnnotation, content: LinkPreviewContent)?
+
+    init(document: PDFDocument) {
+        self.document = document
+    }
+
+    // MARK: - View hookup
+
+    /// The document's PDF view, created on first use.
+    func hostedPDFView() -> AnnotatingPDFView {
+        if let view = pdfView { return view }
+        let view = AnnotatingPDFView()
+        view.document = document
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.displaysPageBreaks = true
+        view.autoScales = true
+        view.editor = self
+        attach(view)
+        view.applyPageAppearance(pageAppearance)
+        return view
+    }
+
+    private func attach(_ view: AnnotatingPDFView) {
+        pdfView = view
+        cancellables.removeAll()
+        let center = NotificationCenter.default
+
+        center.publisher(for: .PDFViewPageChanged, object: view)
+            .sink { [weak self] _ in self?.syncCurrentPage() }
+            .store(in: &cancellables)
+        center.publisher(for: .PDFViewScaleChanged, object: view)
+            .sink { [weak self] _ in self?.syncZoom(); self?.refreshOverlays() }
+            .store(in: &cancellables)
+        center.publisher(for: .PDFViewSelectionChanged, object: view)
+            .sink { [weak self] _ in self?.selectionDidChange() }
+            .store(in: &cancellables)
+
+        // Keep overlays glued to the page while scrolling.
+        #if os(macOS)
+        if let clip = view.documentView?.enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            center.publisher(for: NSView.boundsDidChangeNotification, object: clip)
+                .sink { [weak self] _ in self?.didScroll() }
+                .store(in: &cancellables)
+        }
+        #else
+        if let scroll = view.internalScrollView {
+            scroll.publisher(for: \.contentOffset)
+                .sink { [weak self] _ in self?.didScroll() }
+                .store(in: &cancellables)
+        }
+        #endif
+
+        syncCurrentPage()
+        syncZoom()
+    }
+
+    private func syncCurrentPage() {
+        guard let page = pdfView?.currentPage else { return }
+        let index = document.index(for: page)
+        if index != currentPageIndex { currentPageIndex = index }
+    }
+
+    private func syncZoom() {
+        guard let view = pdfView else { return }
+        let percent = Int((view.scaleFactor * 100).rounded())
+        if percent != zoomPercent { zoomPercent = percent }
+    }
+
+    // MARK: - Tools
+
+    func style(for tool: AnnotationTool) -> ToolStyle { styles[tool] ?? tool.defaultStyle }
+
+    func setStyle(_ style: ToolStyle, for tool: AnnotationTool) { styles[tool] = style }
+
+    /// Picks a tool. Picking the active annotation tool again puts it down;
+    /// picking a View tool switches to View mode.
+    func toggle(_ newTool: AnnotationTool) {
+        if newTool.isViewTool {
+            mode = .read
+            tool = newTool
+            return
+        }
+        mode = .annotate
+        tool = (tool == newTool) ? .select : newTool
+    }
+
+    // MARK: - Navigation
+
+    var pageCount: Int { document.pageCount }
+
+    func go(toPage index: Int) {
+        guard let page = document.page(at: index) else { return }
+        pdfView?.go(to: page)
+    }
+
+    func reveal(_ annotation: PDFAnnotation) {
+        guard let page = annotation.page else { return }
+        pdfView?.go(to: annotation.bounds.insetBy(dx: -40, dy: -80), on: page)
+        selectedAnnotation = annotation
+    }
+
+    func zoom(by factor: CGFloat) {
+        guard let view = pdfView else { return }
+        setZoom(view.scaleFactor * factor)
+    }
+
+    func setZoom(_ scale: CGFloat) {
+        guard let view = pdfView else { return }
+        view.autoScales = false
+        view.scaleFactor = min(max(scale, view.minScaleFactor), view.maxScaleFactor)
+    }
+
+    func zoomToFit() {
+        pdfView?.autoScales = true
+    }
+
+    // MARK: - Search
+
+    func runSearch() {
+        document.cancelFindString()
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2 else {
+            searchResults = []
+            pdfView?.highlightedSelections = nil
+            return
+        }
+        let results = document.findString(query, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        results.forEach { $0.color = PlatformColor.systemYellow.withAlphaComponent(0.5) }
+        searchResults = results
+        pdfView?.highlightedSelections = results
+    }
+
+    func show(_ result: PDFSelection) {
+        pdfView?.setCurrentSelection(result, animate: true)
+        pdfView?.go(to: result)
+    }
+
+    func beginSearch() {
+        showsSidebar = true
+        sidebarTab = .search
+        focusSearchToken += 1
+    }
+
+    // MARK: - Text selection and overlays
+
+    private func selectionDidChange() {
+        // PDFKit paints selections character by character, which leaves gaps where a
+        // PDF reports empty character boxes (common around ligatures like "fi").
+        // We hide its fill and draw whole-line bands in the overlay instead.
+        if let selection = pdfView?.currentSelection, selection.color != .clear {
+            selection.color = .clear
+        }
+        let text = pdfView?.currentSelection?.string ?? ""
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            overlay.showsTextBar = false
+        }
+        refreshOverlays()
+    }
+
+    /// Called when the user finishes selecting text with the Select tool.
+    func textSelectionFinished() {
+        let text = pdfView?.currentSelection?.string ?? ""
+        overlay.showsTextBar = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        refreshOverlays()
+    }
+
+    func hideTextBar() {
+        overlay.showsTextBar = false
+        refreshOverlays()
+    }
+
+    // MARK: - Link previews
+
+    func showLinkPreview(for link: PDFAnnotation) {
+        guard let content = linkPreviewer.content(for: link) else { return }
+        previewLink = (link, content)
+        refreshOverlays()
+    }
+
+    func hideLinkPreview() {
+        guard previewLink != nil else { return }
+        previewLink = nil
+        refreshOverlays()
+    }
+
+    private func didScroll() {
+        pdfView?.refreshLoupe()
+        if previewLink != nil {
+            pdfView?.cancelLinkHover()
+            previewLink = nil
+        }
+        refreshOverlays()
+    }
+
+    func refreshOverlays() {
+        guard let view = pdfView else { return overlay.update(annotation: nil, text: nil, lines: [], link: nil) }
+
+        var linkState: LinkPreviewState?
+        if let (link, content) = previewLink, let page = link.page {
+            linkState = LinkPreviewState(content: content, anchor: view.swiftUIRect(fromPage: link.bounds, on: page))
+        }
+
+        var annotationFrame: CGRect?
+        if let annotation = selectedAnnotation, let page = annotation.page {
+            annotationFrame = view.swiftUIRect(fromPage: annotation.bounds, on: page)
+        }
+
+        var lines: [CGRect] = []
+        if let selection = view.currentSelection,
+           !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            for page in selection.pages {
+                let rects = AnnotationFactory.selectionBands(TextLineGeometry.lineRects(for: selection, on: page))
+                lines += rects.map { view.swiftUIRect(fromPage: $0, on: page) }
+            }
+        }
+
+        var textFrame: CGRect?
+        if overlay.showsTextBar, let first = lines.first {
+            textFrame = lines.dropFirst().reduce(first) { $0.union($1) }
+        }
+        overlay.update(annotation: annotationFrame, text: textFrame, lines: lines, link: linkState)
+    }
+
+    /// Applies a markup to the current text selection (floating bar, menus).
+    func markupSelection(_ markupTool: AnnotationTool, color: MarkupColor? = nil) {
+        guard let selection = pdfView?.currentSelection,
+              let text = selection.string,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        applyMarkup(markupTool, to: selection, color: color)
+        pdfView?.clearSelection()
+        hideTextBar()
+    }
+
+    func copySelection() {
+        guard let text = pdfView?.currentSelection?.string else { return }
+        copyToPasteboard(text)
+        hideTextBar()
+    }
+
+    // MARK: - Creating annotations
+
+    func applyMarkup(_ markupTool: AnnotationTool, to selection: PDFSelection, color: MarkupColor? = nil) {
+        guard let subtype = markupTool.markupSubtype else { return }
+        var style = style(for: markupTool)
+        if let color { style.color = color }
+        let items = AnnotationFactory.markup(subtype, for: selection, color: style.platformColor)
+        add(items, actionName: markupTool.title)
+    }
+
+    func addNote(at point: CGPoint, on page: PDFPage) {
+        let note = AnnotationFactory.note(at: point, color: style(for: .note).platformColor)
+        add([(page, note)], actionName: "Add Note")
+        selectedAnnotation = note
+        focusNoteToken += 1
+    }
+
+    func addInk(points: [CGPoint], on page: PDFPage) {
+        let style = style(for: .ink)
+        guard points.count > 1,
+              let ink = AnnotationFactory.ink(points: points, color: style.platformColor, width: style.width)
+        else { return }
+        add([(page, ink)], actionName: "Draw")
+    }
+
+    // MARK: - Undoable annotation changes
+
+    func add(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
+        guard !items.isEmpty else { return }
+        for (page, annotation) in items { page.addAnnotation(annotation) }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.remove(items, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        didChange(pages: items.map(\.0))
+    }
+
+    func remove(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
+        guard !items.isEmpty else { return }
+        for (page, annotation) in items { page.removeAnnotation(annotation) }
+        if let selected = selectedAnnotation, items.contains(where: { $0.1 === selected }) {
+            selectedAnnotation = nil
+        }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.add(items, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        didChange(pages: items.map(\.0))
+    }
+
+    func delete(_ annotation: PDFAnnotation) {
+        guard let page = annotation.page else { return }
+        remove([(page, annotation)], actionName: "Delete \(annotation.displayName)")
+    }
+
+    /// A one-shot, undoable property change.
+    func edit(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
+        let before = AnnotationSnapshot(annotation)
+        change(annotation)
+        annotation.modificationDate = Date()
+        guard before != AnnotationSnapshot(annotation) else { return }
+        registerRestore(before, of: annotation, actionName: actionName)
+    }
+
+    /// Continuous changes (dragging, sliders): one undo step for the whole gesture.
+    func beginLiveEdit(_ annotation: PDFAnnotation) {
+        liveEdit = (annotation, AnnotationSnapshot(annotation))
+    }
+
+    func liveEdit(_ annotation: PDFAnnotation, change: (PDFAnnotation) -> Void) {
+        change(annotation)
+        if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
+        refreshOverlays()
+    }
+
+    func endLiveEdit(actionName: String) {
+        guard let (annotation, before) = liveEdit else { return }
+        liveEdit = nil
+        guard before != AnnotationSnapshot(annotation) else { return }
+        annotation.modificationDate = Date()
+        registerRestore(before, of: annotation, actionName: actionName)
+    }
+
+    private func restore(_ snapshot: AnnotationSnapshot, of annotation: PDFAnnotation, actionName: String) {
+        let current = AnnotationSnapshot(annotation)
+        snapshot.apply(to: annotation)
+        registerRestore(current, of: annotation, actionName: actionName)
+    }
+
+    private func registerRestore(_ snapshot: AnnotationSnapshot, of annotation: PDFAnnotation, actionName: String) {
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.restore(snapshot, of: annotation, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        didChange(pages: [annotation.page].compactMap { $0 })
+    }
+
+    private func didChange(pages: [PDFPage]) {
+        var seen: Set<ObjectIdentifier> = []
+        for page in pages where seen.insert(ObjectIdentifier(page)).inserted {
+            pdfView?.annotationsChanged(on: page)
+        }
+        revision += 1
+        onChange?()
+        refreshOverlays()
+    }
+
+    // MARK: - Undoable page changes
+
+    func rotatePages(_ indices: [Int], by degrees: Int) {
+        let pages = indices.compactMap { document.page(at: $0) }
+        guard !pages.isEmpty else { return }
+        for page in pages { page.rotation = ((page.rotation + degrees) % 360 + 360) % 360 }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.rotatePages(indices, by: -degrees)
+        }
+        undoManager?.setActionName(pages.count == 1 ? "Rotate Page" : "Rotate Pages")
+        pagesDidChange()
+    }
+
+    func deletePages(_ indices: [Int]) {
+        let sorted = Array(Set(indices)).sorted()
+        guard !sorted.isEmpty, sorted.count < document.pageCount else { return }
+        let removed = sorted.compactMap { index in document.page(at: index).map { (index, $0) } }
+        for (index, _) in removed.reversed() { document.removePage(at: index) }
+        selectedAnnotation = nil
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.insertPages(removed)
+        }
+        undoManager?.setActionName(removed.count == 1 ? "Delete Page" : "Delete Pages")
+        pagesDidChange()
+    }
+
+    private func insertPages(_ items: [(Int, PDFPage)]) {
+        for (index, page) in items.sorted(by: { $0.0 < $1.0 }) { document.insert(page, at: index) }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.deletePages(items.map(\.0))
+        }
+        undoManager?.setActionName(items.count == 1 ? "Delete Page" : "Delete Pages")
+        pagesDidChange()
+    }
+
+    private func pagesDidChange() {
+        pdfView?.layoutDocumentView()
+        revision += 1
+        onChange?()
+        syncCurrentPage()
+        refreshOverlays()
+    }
+
+    // MARK: - Listing
+
+    struct AnnotationItem: Identifiable {
+        let annotation: PDFAnnotation
+        let pageIndex: Int
+        let text: String
+        var id: ObjectIdentifier { ObjectIdentifier(annotation) }
+    }
+
+    /// User annotations grouped by page, in reading order.
+    func annotationsByPage() -> [(pageIndex: Int, items: [AnnotationItem])] {
+        var groups: [(Int, [AnnotationItem])] = []
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            let items = page.annotations
+                .filter(\.isUserAnnotation)
+                .sorted { $0.bounds.maxY > $1.bounds.maxY }
+                .map { annotation in
+                    AnnotationItem(annotation: annotation, pageIndex: index, text: Self.text(for: annotation, on: page))
+                }
+            if !items.isEmpty { groups.append((index, items)) }
+        }
+        return groups
+    }
+
+    var annotationCount: Int {
+        (0..<document.pageCount).reduce(0) { count, index in
+            count + (document.page(at: index)?.annotations.filter(\.isUserAnnotation).count ?? 0)
+        }
+    }
+
+    static func text(for annotation: PDFAnnotation, on page: PDFPage) -> String {
+        if annotation.isTextMarkup {
+            // Read each marked line separately, so text outside the marked
+            // part of the first and last lines isn't included.
+            return annotation.lineRects
+                .compactMap { rect -> String? in
+                    let inset = rect.insetBy(dx: 0, dy: rect.height * 0.25)
+                    return page.selection(for: inset)?.string?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
+        return annotation.contents ?? ""
+    }
+}
+
+/// The editable properties of an annotation, for undo.
+struct AnnotationSnapshot: Equatable {
+    let bounds: CGRect
+    let color: PlatformColor
+    let contents: String?
+    let lineWidth: CGFloat
+
+    init(_ annotation: PDFAnnotation) {
+        bounds = annotation.bounds
+        color = annotation.color
+        contents = annotation.contents
+        lineWidth = annotation.lineWidth
+    }
+
+    func apply(to annotation: PDFAnnotation) {
+        annotation.bounds = bounds
+        annotation.color = color
+        annotation.contents = contents
+        if annotation.supportsWidth { annotation.setLineWidth(lineWidth) }
+    }
+}
+
+/// Positions (in the PDF view's SwiftUI coordinates) of things drawn over the page.
+final class OverlayState: ObservableObject {
+    @Published private(set) var annotationFrame: CGRect?
+    @Published private(set) var textSelectionFrame: CGRect?
+    /// One band per selected line, drawn instead of PDFKit's per-character selection.
+    @Published private(set) var selectionLines: [CGRect] = []
+    @Published private(set) var linkPreview: LinkPreviewState?
+    var showsTextBar = false
+
+    /// The magnifying lens, if shown.
+    @Published private(set) var loupe: LoupeState?
+
+    func updateLoupe(_ newValue: LoupeState?) {
+        if loupe != nil || newValue != nil { loupe = newValue }
+    }
+
+    func update(annotation: CGRect?, text: CGRect?, lines: [CGRect], link: LinkPreviewState?) {
+        if annotationFrame != annotation { annotationFrame = annotation }
+        if textSelectionFrame != text { textSelectionFrame = text }
+        if selectionLines != lines { selectionLines = lines }
+        if linkPreview != link { linkPreview = link }
+    }
+}
+
+/// The loupe: a magnified render of the page around the pointer.
+struct LoupeState {
+    let image: CGImage
+    /// Pointer position, in the PDF view's SwiftUI coordinates.
+    let center: CGPoint
+    let size: CGSize
+    let cornerRadius: CGFloat
+    /// The lens is rendered separately from the page view, so it's recoloured to match.
+    let appearance: PageAppearance
+}
+
+/// A link preview and where its link is on screen.
+struct LinkPreviewState: Equatable {
+    let content: LinkPreviewContent
+    let anchor: CGRect
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.content.id == rhs.content.id && lhs.anchor == rhs.anchor
+    }
+}

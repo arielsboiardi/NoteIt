@@ -91,7 +91,7 @@ private struct DocumentTab: View {
             closeButton
         }
         .padding(.leading, 10)
-        .padding(.trailing, 5)
+        .padding(.trailing, 6)
         .frame(minWidth: 100, maxWidth: 220, minHeight: TabBar.height - 10, maxHeight: TabBar.height - 10)
         .background(TabShape(isSelected: isSelected, hovering: hovering))
         .contentShape(Rectangle())
@@ -111,11 +111,9 @@ private struct DocumentTab: View {
             if hovering || isSelected && !document.hasUnsavedChanges && document.saveError == nil {
                 Button(action: close) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .frame(width: 16, height: 16)
+                        .font(.system(size: 9, weight: .bold))
                 }
-                .buttonStyle(.chrome)
-                .padding(-4)
+                .buttonStyle(TabCloseButtonStyle())
                 .help("Close Tab (⌘W)")
             } else if document.saveError != nil {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -125,11 +123,38 @@ private struct DocumentTab: View {
                 Circle().fill(Color.secondary).frame(width: 6, height: 6)
             }
         }
-        .frame(width: 16, height: 16)
+        .frame(width: TabCloseButtonStyle.size, height: TabCloseButtonStyle.size)
     }
 }
 
-/// Selected tabs are raised to the colour of the bar below them; others show on hover.
+/// The tab's ×: its hover and press highlight is exactly the button's own square, so it
+/// stays inside the tab (the toolbar's chrome style pads outwards and spilled over the edge).
+private struct TabCloseButtonStyle: ButtonStyle {
+    static let size: CGFloat = 18
+
+    func makeBody(configuration: Configuration) -> some View {
+        CloseButtonBody(configuration: configuration)
+    }
+
+    private struct CloseButtonBody: View {
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(Color.primary)
+                .frame(width: TabCloseButtonStyle.size, height: TabCloseButtonStyle.size)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(configuration.isPressed ? Theme.pressed : hovering ? Theme.hover : .clear)
+                )
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// The selected tab is a small island on the canvas; others show on hover.
 private struct TabShape: View {
     let isSelected: Bool
     let hovering: Bool

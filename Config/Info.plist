@@ -17,6 +17,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleName</key>
+	<string>Note it</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 </dict>

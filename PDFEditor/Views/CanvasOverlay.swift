@@ -40,24 +40,32 @@ struct CanvasOverlay: View {
                         .transition(.opacity)
                 }
 
-                // Post-its beside the page for annotations with a note.
+                // Post-its beside the text for annotations with a note.
                 ForEach(overlay.noteMarkers) { marker in
                     Button {
                         editor.noteEditingAnnotation = marker.annotation
                     } label: {
-                        PostItIcon(color: Color(marker.annotation.color.withAlphaComponent(1)), size: marker.size)
+                        PostItIcon(color: Color(marker.annotation.color.withAlphaComponent(1)), size: marker.size.width)
                     }
                     .buttonStyle(.plain)
                     .help(editor.note(of: marker.annotation))
                     .position(marker.center)
                 }
 
-                // Clicked annotation: colour, note, delete.
-                if let frame = overlay.annotationFrame, let annotation = editor.selectedAnnotation {
+                // Clicked annotation: colour, note, delete (not while its note is open).
+                if let frame = overlay.annotationFrame, let annotation = editor.selectedAnnotation,
+                   overlay.noteCardAnchor == nil {
                     AnnotationBar(editor: editor, annotation: annotation)
                         .fixedSize()
                         .position(barPosition(for: frame, in: geometry.size))
                         .transition(.opacity)
+                }
+
+                // The open note: a post-it card next to its marker.
+                if let anchor = overlay.noteCardAnchor, let annotation = editor.noteEditingAnnotation {
+                    NoteCard(editor: editor, annotation: annotation)
+                        .id(ObjectIdentifier(annotation))
+                        .position(cardPosition(next: anchor, in: geometry.size))
                 }
 
                 if let frame = overlay.textSelectionFrame {
@@ -71,6 +79,16 @@ struct CanvasOverlay: View {
         }
         // Keep the lens and previews inside the page area, off the toolbars.
         .clipped()
+    }
+
+    /// To the right of the marker, top-aligned with it; kept inside the view.
+    private func cardPosition(next anchor: CGRect, in size: CGSize) -> CGPoint {
+        let card = NoteCard.size, margin: CGFloat = 8
+        var x = anchor.maxX + 6 + card.width / 2
+        if x + card.width / 2 > size.width - margin { x = anchor.minX - 6 - card.width / 2 }
+        x = min(max(x, card.width / 2 + margin), size.width - card.width / 2 - margin)
+        let y = min(max(anchor.minY + card.height / 2, card.height / 2 + margin), size.height - card.height / 2 - margin)
+        return CGPoint(x: x, y: y)
     }
 
     /// Below the link, or above it if there's no room; kept inside the view.

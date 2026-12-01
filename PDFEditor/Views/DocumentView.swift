@@ -55,12 +55,7 @@ struct DocumentView: View {
         }
         .background(Theme.canvas)
         .animation(.easeOut(duration: 0.15), value: editor.mode)
-        .sheet(item: Binding(
-            get: { editor.noteEditingAnnotation.map(AnnotationRef.init) },
-            set: { editor.noteEditingAnnotation = $0?.annotation }
-        )) { ref in
-            NoteEditor(editor: editor, annotation: ref.annotation)
-        }
+
         #if os(macOS)
         .frame(minWidth: 860, minHeight: 520)
         #else
@@ -143,9 +138,3 @@ struct DocumentScreen: View {
     }
 }
 #endif
-
-/// Makes an annotation usable with `.sheet(item:)`.
-private struct AnnotationRef: Identifiable {
-    let annotation: PDFAnnotation
-    var id: ObjectIdentifier { ObjectIdentifier(annotation) }
-}

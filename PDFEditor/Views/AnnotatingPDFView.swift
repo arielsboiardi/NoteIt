@@ -60,6 +60,8 @@ final class AnnotatingPDFView: PDFView {
     @discardableResult
     func handlePress(at viewPoint: CGPoint) -> Bool {
         guard let editor else { return false }
+        // Clicking anywhere on the page closes an open note card (it saves itself).
+        editor.noteEditingAnnotation = nil
         switch tool {
         case .note:
             guard let page = page(for: viewPoint, nearest: false) else { return false }
@@ -77,6 +79,8 @@ final class AnnotatingPDFView: PDFView {
             }
             editor.selectedAnnotation = annotation
             clearSelection()
+            // A sticky note opens straight away.
+            if annotation.subtypeName == "Text" { editor.noteEditingAnnotation = annotation }
             if annotation.isMovable, let page = annotation.page {
                 move = (annotation, page, convert(viewPoint, to: page), annotation.bounds)
                 editor.beginLiveEdit(annotation)

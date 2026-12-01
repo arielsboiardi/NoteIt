@@ -128,8 +128,10 @@ final class EditorState: ObservableObject {
     @Published var searchText = ""
     @Published private(set) var searchResults: [PDFSelection] = []
     @Published var focusSearchToken = 0
-    /// The annotation whose note is open in the note editor sheet.
-    @Published var noteEditingAnnotation: PDFAnnotation?
+    /// The annotation whose note card is open.
+    @Published var noteEditingAnnotation: PDFAnnotation? {
+        didSet { if noteEditingAnnotation !== oldValue { refreshOverlays() } }
+    }
     /// iOS: the Document Info sheet (on the Mac it's a window).
     @Published var showsDocumentInfo = false
 
@@ -375,38 +377,79 @@ final class EditorState: ObservableObject {
             textFrame = lines.dropFirst().reduce(first) { $0.union($1) }
         }
         overlay.update(annotation: annotationFrame, text: textFrame, lines: lines, link: linkState)
-        overlay.updateNotes(noteMarkers(in: view))
+        let markers = noteMarkers(in: view)
+        overlay.updateNotes(markers)
+        overlay.updateNoteCard(noteCardAnchor(in: view, markers: markers))
     }
 
-    /// Post-it markers beside the page for annotations that carry a note (sticky notes
-    /// already show their own icon on the page). Each goes in the margin on the side of
-    /// the page nearer to its annotation. Only visible pages are considered.
+    /// Note markers for annotations that carry a note (sticky notes already show their
+    /// own icon on the page): in the page margin on the side nearer the annotation, level
+    /// with its first line. Only visible pages are considered.
     private func noteMarkers(in view: AnnotatingPDFView) -> [NoteMarker] {
-        let size: CGFloat = 18, gap: CGFloat = 4, margin: CGFloat = 8
         var markers: [NoteMarker] = []
         for page in view.visiblePages {
-            let pageFrame = view.swiftUIRect(fromPage: page.bounds(for: view.displayBox), on: page)
             let noted = page.annotations
                 .filter { $0.isUserAnnotation && $0.subtypeName != "Text" && !note(of: $0).isEmpty }
-                .map { (annotation: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
-                .sorted { $0.frame.minY < $1.frame.minY }
-
-            // Just outside the page edge, kept inside the view (when the page fills the
-            // view there's no margin, so the post-it sits on the page's edge).
-            let leftX = max(pageFrame.minX - margin - size / 2, size / 2 + 4)
-            let rightX = min(pageFrame.maxX + margin + size / 2, view.bounds.width - size / 2 - 4)
-
-            // Each side stacks its own post-its so those on the same line don't overlap.
-            var nextFreeY: [Bool: CGFloat] = [true: -.infinity, false: -.infinity]
+                .map { (annotation: $0, center: markerCenter(for: $0, on: page, in: view)) }
+                .sorted { $0.center.y < $1.center.y }
+            // Each side stacks markers that would overlap (several notes on one line).
+            var nextFreeY: [CGFloat: CGFloat] = [:]
             for item in noted {
-                let onLeft = item.frame.midX < pageFrame.midX
-                let y = max(item.frame.minY + size / 2, nextFreeY[onLeft]!)
-                markers.append(NoteMarker(annotation: item.annotation,
-                                          center: CGPoint(x: onLeft ? leftX : rightX, y: y), size: size))
-                nextFreeY[onLeft] = y + size + gap
+                let y = max(item.center.y, nextFreeY[item.center.x] ?? -.infinity)
+                markers.append(NoteMarker(annotation: item.annotation, center: CGPoint(x: item.center.x, y: y),
+                                          size: NoteMarker.size))
+                nextFreeY[item.center.x] = y + NoteMarker.size.height + 4
             }
         }
         return markers
+    }
+
+    /// What the open note card is attached to: the annotation's post-it (or where it
+    /// would be, for a note not written yet); a sticky note's own icon.
+    private func noteCardAnchor(in view: AnnotatingPDFView, markers: [NoteMarker]) -> CGRect? {
+        guard let annotation = noteEditingAnnotation, let page = annotation.page else { return nil }
+        if annotation.subtypeName == "Text" {
+            return view.swiftUIRect(fromPage: annotation.bounds, on: page)
+        }
+        let size = NoteMarker.size
+        let center = markers.first { $0.annotation === annotation }?.center
+            ?? markerCenter(for: annotation, on: page, in: view)
+        return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// Where an annotation's note marker goes: in the page margin beside the text, on the
+    /// side nearer the annotation, level with its first line; never off the page.
+    func markerCenter(for annotation: PDFAnnotation, on page: PDFPage, in view: AnnotatingPDFView) -> CGPoint {
+        let size = NoteMarker.size
+        let firstLine = annotation.lineRects.max { $0.maxY < $1.maxY } ?? annotation.bounds
+        let line = view.swiftUIRect(fromPage: firstLine, on: page)
+        let box = page.bounds(for: view.displayBox)
+        let pageFrame = view.swiftUIRect(fromPage: box, on: page)
+        let edges = textEdges(of: page)
+        let text = view.swiftUIRect(fromPage: CGRect(x: edges.left, y: firstLine.minY,
+                                                     width: edges.right - edges.left, height: 1), on: page)
+        let onLeft = annotation.bounds.midX < box.midX
+        let x = onLeft
+            ? max(text.minX - 10 - size.width / 2, pageFrame.minX + size.width / 2 + 4)
+            : min(text.maxX + 10 + size.width / 2, pageFrame.maxX - size.width / 2 - 4)
+        return CGPoint(x: x, y: line.midY)
+    }
+
+    /// The left and right edges of a page's text (line numbers included), cached per page.
+    private var textEdgeCache: [ObjectIdentifier: (left: CGFloat, right: CGFloat)] = [:]
+
+    private func textEdges(of page: PDFPage) -> (left: CGFloat, right: CGFloat) {
+        let key = ObjectIdentifier(page)
+        if let cached = textEdgeCache[key] { return cached }
+        let box = page.bounds(for: .cropBox)
+        let lines = (page.selection(for: box)?.selectionsByLine() ?? [])
+            .map { $0.bounds(for: page) }
+            .filter { $0.width > 0.5 && $0.height > 0.5 }
+        // Default: an inch in from each side, if the page has no text.
+        let edges = (left: lines.map(\.minX).min() ?? box.minX + 72,
+                     right: lines.map(\.maxX).max() ?? box.maxX - 72)
+        textEdgeCache[key] = edges
+        return edges
     }
 
     /// Applies a markup to the current text selection (floating bar, menus).
@@ -672,8 +715,14 @@ final class OverlayState: ObservableObject {
     /// One band per selected line, drawn instead of PDFKit's per-character selection.
     @Published private(set) var selectionLines: [CGRect] = []
     @Published private(set) var linkPreview: LinkPreviewState?
-    /// Post-its beside the page for annotations with notes.
+    /// Markers beside the text for annotations with notes.
     @Published private(set) var noteMarkers: [NoteMarker] = []
+    /// What the open note card is attached to, if a card is open.
+    @Published private(set) var noteCardAnchor: CGRect?
+
+    func updateNoteCard(_ anchor: CGRect?) {
+        if anchor != noteCardAnchor { noteCardAnchor = anchor }
+    }
 
     func updateNotes(_ markers: [NoteMarker]) {
         if markers != noteMarkers { noteMarkers = markers }
@@ -700,7 +749,9 @@ struct NoteMarker: Identifiable, Equatable {
     let annotation: PDFAnnotation
     /// In the PDF view's SwiftUI coordinates.
     let center: CGPoint
-    let size: CGFloat
+    let size: CGSize
+
+    static let size = CGSize(width: 18, height: 18)
 
     var id: ObjectIdentifier { ObjectIdentifier(annotation) }
 

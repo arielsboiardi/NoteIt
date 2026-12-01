@@ -581,6 +581,7 @@ final class EditorState: ObservableObject {
     func edit(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
         let before = AnnotationSnapshot(annotation)
         change(annotation)
+        annotation.refreshAppearance()
         annotation.modificationDate = Date()
         guard before != AnnotationSnapshot(annotation) else { return }
         registerRestore(before, of: annotation, actionName: actionName)
@@ -593,6 +594,7 @@ final class EditorState: ObservableObject {
 
     func liveEdit(_ annotation: PDFAnnotation, change: (PDFAnnotation) -> Void) {
         change(annotation)
+        annotation.refreshAppearance()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
         refreshOverlays()
     }
@@ -740,6 +742,7 @@ struct AnnotationSnapshot: Equatable {
         annotation.color = color
         annotation.contents = contents
         if annotation.supportsWidth { annotation.setLineWidth(lineWidth) }
+        annotation.refreshAppearance()
     }
 }
 

@@ -120,6 +120,17 @@ extension PDFAnnotation {
 
     var lineWidth: CGFloat { border?.lineWidth ?? 1 }
 
+    /// Makes PDFKit redraw an area from its current bounds, colour and width.
+    ///
+    /// An area loaded from a file keeps the picture saved with it (its /AP appearance
+    /// stream), and PDFKit squeezes that picture into new bounds instead of redrawing,
+    /// so a resized area showed up small and off-centre. Without the saved picture,
+    /// PDFKit draws it afresh (and saves a new one).
+    func refreshAppearance() {
+        guard isArea else { return }
+        removeValue(forAnnotationKey: .appearanceDictionary)
+    }
+
     func setLineWidth(_ width: CGFloat) {
         let newBorder = PDFBorder()
         newBorder.lineWidth = width

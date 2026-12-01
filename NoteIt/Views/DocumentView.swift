@@ -230,8 +230,9 @@ struct DocumentView: View {
 }
 
 private enum SidebarSize {
-    static let standard: CGFloat = 256
     static let minimum: CGFloat = 196
+    /// Opens at its narrowest.
+    static let standard: CGFloat = minimum
     static let maximum: CGFloat = 520
     static let collapseBelow: CGFloat = 130
     /// The narrowest page column the sidebar may leave: room for the tightest toolbar.

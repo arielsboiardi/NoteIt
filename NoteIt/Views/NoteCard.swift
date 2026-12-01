@@ -42,9 +42,9 @@ struct NoteCard: View {
                 .help("Colour")
 
                 if showsColors {
-                    ColorDots(selection: MarkupColor.nearest(to: annotation.color), size: 13) { color in
+                    ColorDots(selection: annotation.color, size: 13) { color in
                         editor.edit(annotation, actionName: "Change Color") {
-                            $0.color = color.platformColor.withAlphaComponent($0.color.alphaValue)
+                            $0.color = color.withAlphaComponent($0.color.alphaValue)
                         }
                     }
                     .transition(.opacity)

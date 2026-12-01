@@ -210,7 +210,7 @@ private struct AnnotateTools: View {
 
             Button { showsStyle.toggle() } label: {
                 Circle()
-                    .fill(style.color.color)
+                    .fill(Color(style.color))
                     .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
                     .frame(width: 13, height: 13)
                     .frame(width: 18)

@@ -86,27 +86,34 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     var defaultStyle: ToolStyle {
         switch self {
-        case .highlight: ToolStyle(color: .yellow, opacity: 1, width: 1)
-        case .underline: ToolStyle(color: .blue, opacity: 1, width: 1)
-        case .strikeOut: ToolStyle(color: .red, opacity: 1, width: 1)
-        case .ink: ToolStyle(color: .blue, opacity: 1, width: 2)
-        case .area: ToolStyle(color: .red, opacity: 1, width: 2)
-        case .note, .select, .hand: ToolStyle(color: .yellow, opacity: 1, width: 1)
+        case .highlight: ToolStyle(.yellow, width: 1)
+        case .underline: ToolStyle(.blue, width: 1)
+        case .strikeOut: ToolStyle(.red, width: 1)
+        case .ink: ToolStyle(.blue, width: 2)
+        case .area: ToolStyle(.red, width: 2)
+        case .note, .select, .hand: ToolStyle(.yellow, width: 1)
         }
     }
 }
 
 /// Colour, opacity and line width for a tool. Each tool remembers its own.
 struct ToolStyle: Equatable {
-    var color: MarkupColor
-    var opacity: Double
+    /// A palette colour or any colour picked with the colour picker.
+    var color: PlatformColor
+    var opacity: Double = 1
     var width: CGFloat
 
-    var platformColor: PlatformColor { color.platformColor.withAlphaComponent(opacity) }
+    init(_ preset: MarkupColor, width: CGFloat) {
+        color = preset.platformColor
+        self.width = width
+    }
+
+    var platformColor: PlatformColor { color.withAlphaComponent(opacity) }
 }
 
+/// Preset colours offered as dots; any other colour comes from the colour picker.
 enum MarkupColor: String, CaseIterable, Identifiable {
-    case yellow, green, blue, pink, red, black
+    case yellow, green, blue, pink, red
 
     var id: String { rawValue }
 
@@ -119,7 +126,6 @@ enum MarkupColor: String, CaseIterable, Identifiable {
         case .blue: PlatformColor(red: 0.20, green: 0.52, blue: 0.98, alpha: 1)
         case .pink: PlatformColor(red: 0.98, green: 0.40, blue: 0.72, alpha: 1)
         case .red: PlatformColor(red: 0.92, green: 0.22, blue: 0.20, alpha: 1)
-        case .black: PlatformColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1)
         }
     }
 

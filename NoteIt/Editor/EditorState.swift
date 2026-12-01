@@ -499,7 +499,7 @@ final class EditorState: ObservableObject {
     func applyMarkup(_ markupTool: AnnotationTool, to selection: PDFSelection, color: MarkupColor? = nil) {
         guard let subtype = markupTool.markupSubtype else { return }
         var style = style(for: markupTool)
-        if let color { style.color = color }
+        if let color { style.color = color.platformColor }
         let items = AnnotationFactory.markup(subtype, for: selection, color: style.platformColor)
         add(items, actionName: markupTool.title)
     }

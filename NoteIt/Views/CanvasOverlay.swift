@@ -257,9 +257,9 @@ private struct AnnotationBar: View {
         let _ = editor.revision // refresh after colour or note changes
         let hasNote = !editor.note(of: annotation).isEmpty
         HStack(spacing: 2) {
-            ColorDots(selection: MarkupColor.nearest(to: annotation.color), size: 14) { color in
+            ColorDots(selection: annotation.color, size: 14) { color in
                 editor.edit(annotation, actionName: "Change Color") {
-                    $0.color = color.platformColor.withAlphaComponent($0.color.alphaValue)
+                    $0.color = color.withAlphaComponent($0.color.alphaValue)
                 }
             }
             .padding(.horizontal, 4)

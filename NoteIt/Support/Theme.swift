@@ -87,17 +87,20 @@ extension ButtonStyle where Self == ChromeButtonStyle {
     static func chrome(active: Bool) -> ChromeButtonStyle { ChromeButtonStyle(isActive: active) }
 }
 
-/// A row of colour swatches.
+/// The preset colours as dots, then a colour well for any other colour.
+/// `selection` is ringed: its dot, or the well when it isn't a preset.
 struct ColorDots: View {
-    let selection: MarkupColor?
+    let selection: PlatformColor?
     var size: CGFloat = 16
-    let onSelect: (MarkupColor) -> Void
+    let onSelect: (PlatformColor) -> Void
+
+    private var selectedPreset: MarkupColor? { selection.flatMap(MarkupColor.nearest(to:)) }
 
     var body: some View {
         HStack(spacing: size * 0.55) {
             ForEach(MarkupColor.allCases) { color in
                 Button {
-                    onSelect(color)
+                    onSelect(color.platformColor)
                 } label: {
                     Circle()
                         .fill(color.color)
@@ -107,7 +110,7 @@ struct ColorDots: View {
                         .overlay {
                             Circle()
                                 .stroke(Color.accentColor, lineWidth: 2)
-                                .opacity(selection == color ? 1 : 0)
+                                .opacity(selectedPreset == color ? 1 : 0)
                         }
                         .contentShape(Circle())
                 }
@@ -115,6 +118,58 @@ struct ColorDots: View {
                 .help(color.title)
                 .accessibilityLabel(color.title)
             }
+            CustomColorWell(selection: selection, isSelected: selection != nil && selectedPreset == nil,
+                            size: size, onSelect: onSelect)
         }
+    }
+}
+
+/// The system colour picker, for colours outside the presets.
+///
+/// The picker reports every step while you drag in it; the colour is applied once it
+/// settles, so a change is one undo step rather than dozens.
+private struct CustomColorWell: View {
+    let selection: PlatformColor?
+    let isSelected: Bool
+    let size: CGFloat
+    let onSelect: (PlatformColor) -> Void
+
+    @State private var picked: Color?
+    @State private var pending: DispatchWorkItem?
+
+    var body: some View {
+        ColorPicker("Other Colour", selection: Binding(
+            get: { picked ?? selection.map { Color($0) } ?? .gray },
+            set: { color in
+                picked = color
+                pending?.cancel()
+                let work = DispatchWorkItem {
+                    picked = nil
+                    onSelect(Self.rgb(color))
+                }
+                pending = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+            }
+        ), supportsOpacity: false)
+        .labelsHidden()
+        .frame(minHeight: size + 6)
+        .padding(.horizontal, 2)
+        .overlay {
+            Capsule()
+                .stroke(Color.accentColor, lineWidth: 2)
+                .opacity(isSelected ? 1 : 0)
+                .allowsHitTesting(false)
+        }
+        .help("Other colour…")
+    }
+
+    /// PDF annotations store RGB; picked colours can be in other colour spaces.
+    private static func rgb(_ color: Color) -> PlatformColor {
+        let platform = PlatformColor(color)
+        #if os(macOS)
+        return platform.usingColorSpace(.sRGB) ?? platform
+        #else
+        return platform
+        #endif
     }
 }

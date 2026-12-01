@@ -17,6 +17,11 @@ struct PDFEditorApp: App {
             AnnotationCommands()
         }
 
+        Window("Document Info", id: AppDelegate.documentInfoWindowID) {
+            DocumentInfoWindow(workspace: .shared)
+        }
+        .windowResizability(.contentSize)
+
         Settings {
             SettingsView()
         }
@@ -36,6 +41,7 @@ struct PDFEditorApp: App {
 #if os(macOS)
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let mainWindowID = "main"
+    static let documentInfoWindowID = "document-info"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Workspace.shared.restoreSession()
@@ -81,6 +87,9 @@ struct WorkspaceCommands: Commands {
                 .keyboardShortcut("w")
             Button("Save") { workspace.activeDocument?.save() }
                 .keyboardShortcut("s")
+            Divider()
+            Button("Document Info…") { openWindow(id: AppDelegate.documentInfoWindowID) }
+                .keyboardShortcut("i")
         }
 
         // Each tab has its own undo history. Text fields keep their own undo.

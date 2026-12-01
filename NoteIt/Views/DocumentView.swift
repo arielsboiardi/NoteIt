@@ -36,8 +36,10 @@ struct DocumentView: View {
 
     private var editorBody: some View {
         VStack(spacing: 0) {
+            #if os(macOS)
             TopBar(editor: editor)
             Separator()
+            #endif
 
             HStack(spacing: 0) {
                 // The page overview is already a view of all pages, so it takes the full width.
@@ -52,11 +54,23 @@ struct DocumentView: View {
 
                 ZStack {
                     PDFKitView(editor: editor)
+                        #if os(iOS)
+                        .overlay(PageAppearanceOverlay(appearance: editor.pageAppearance))
+                        #endif
                         .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor))
                     if editor.showsPageOverview {
                         PageOverview(editor: editor)
                     }
                 }
+                #if os(iOS)
+                .overlay(alignment: .bottom) {
+                    if editor.mode == .annotate && !editor.showsPageOverview {
+                        AnnotatePalette(editor: editor)
+                            .padding(.bottom, 20)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                #endif
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -66,6 +80,8 @@ struct DocumentView: View {
         #if os(macOS)
         .frame(minWidth: 860, minHeight: 520)
         #else
+        .toolbar { TouchToolbar(editor: editor) }
+        .animation(.snappy(duration: 0.3), value: editor.mode)
         .sheet(isPresented: compactBinding(\.showsSidebar)) {
             SidebarView(editor: editor) { editor.showsSidebar = false }
                 .presentationDetents([.medium, .large])

@@ -721,11 +721,13 @@ final class AnnotatingPDFView: PDFView {
         configureGestures()
     }
 
-    /// Hover previews, the loupe and colour inversion are Mac-only for now.
+    /// Hover previews and the loupe are Mac-only for now.
     func cancelLinkHover() {}
     func refreshLoupe() {}
-    func applyPageAppearance(_ appearance: PageAppearance) {}
     func hideBuiltInNoteBubbles() {}
+
+    /// Page colours are drawn by `PageAppearanceOverlay` (SwiftUI) on iOS.
+    func applyPageAppearance(_ appearance: PageAppearance) {}
 
     /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
     private func configureGestures() {

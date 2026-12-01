@@ -1,0 +1,136 @@
+import PDFKit
+
+/// Builds standard PDF annotations, so they show up in Preview, Acrobat and other readers.
+enum AnnotationFactory {
+
+    /// One markup annotation per page, covering every selected line on that page.
+    ///
+    /// Each line becomes a quad inside the same annotation (as Acrobat and others do),
+    /// so a multi-line highlight is selected, listed and deleted as a single item.
+    static func markup(
+        _ subtype: PDFAnnotationSubtype,
+        for selection: PDFSelection,
+        color: PlatformColor
+    ) -> [(PDFPage, PDFAnnotation)] {
+        var result: [(PDFPage, PDFAnnotation)] = []
+
+        for page in selection.pages {
+            let rects = TextLineGeometry.lineRects(for: selection, on: page)
+            guard let first = rects.first else { continue }
+            let bounds = rects.dropFirst().reduce(first) { $0.union($1) }
+
+            let annotation = PDFAnnotation(bounds: bounds, forType: subtype, withProperties: nil)
+            annotation.color = color
+            // Quad points are relative to the annotation's origin, four per line:
+            // upper-left, upper-right, lower-left, lower-right.
+            annotation.quadrilateralPoints = rects.flatMap { r -> [NSValue] in
+                let r = r.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+                return [
+                    NSValue(pdfPoint: CGPoint(x: r.minX, y: r.maxY)),
+                    NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.maxY)),
+                    NSValue(pdfPoint: CGPoint(x: r.minX, y: r.minY)),
+                    NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.minY)),
+                ]
+            }
+            annotation.modificationDate = Date()
+            result.append((page, annotation))
+        }
+        return result
+    }
+
+    /// Joins pieces of the same visual line.
+    ///
+    /// PDFKit can split one line into several pieces with gaps between them, when the PDF's
+    /// text layer has missing or misplaced characters (e.g. a ligature like "fi" with no
+    /// text behind it). Pieces that sit on the same line and are close together are merged;
+    /// pieces far apart (such as text in another column) stay separate.
+    static func mergeLineRects(_ rects: [CGRect]) -> [CGRect] {
+        var merged: [CGRect] = []
+        for rect in rects where rect.width > 0.5 && rect.height > 0.5 {
+            if let index = merged.firstIndex(where: { sameLine($0, rect) }) {
+                merged[index] = merged[index].union(rect)
+            } else {
+                merged.append(rect)
+            }
+        }
+        return merged
+    }
+
+    /// Selection bands that look like one block, as in Preview: each line's band is
+    /// stretched to meet the next line's halfway across the gap between them, and the
+    /// first and last lines get the same amount of extra height. Lines in another column
+    /// (no horizontal overlap) or far apart aren't joined.
+    static func selectionBands(_ lines: [CGRect]) -> [CGRect] {
+        // Top to bottom (page space: larger y is higher).
+        var bands = lines.sorted { $0.midY > $1.midY }
+        guard !bands.isEmpty else { return bands }
+        var halfGaps: [CGFloat] = []
+        for i in bands.indices.dropLast() {
+            let upper = bands[i], lower = bands[i + 1]
+            let gap = upper.minY - lower.maxY
+            let overlapsHorizontally = min(upper.maxX, lower.maxX) > max(upper.minX, lower.minX)
+            guard overlapsHorizontally, gap > 0, gap < max(upper.height, lower.height) else { continue }
+            let middle = (upper.minY + lower.maxY) / 2
+            bands[i] = CGRect(x: upper.minX, y: middle, width: upper.width, height: upper.maxY - middle)
+            bands[i + 1] = CGRect(x: lower.minX, y: lower.minY, width: lower.width, height: middle - lower.minY)
+            halfGaps.append(gap / 2)
+        }
+        // Outer edges: the typical half-gap, or a little padding for a single line.
+        let pad = halfGaps.isEmpty ? (bands[0].height * 0.12) : halfGaps.sorted()[halfGaps.count / 2]
+        let last = bands.count - 1
+        bands[0] = CGRect(x: bands[0].minX, y: bands[0].minY, width: bands[0].width, height: bands[0].height + pad)
+        bands[last] = CGRect(x: bands[last].minX, y: bands[last].minY - pad,
+                             width: bands[last].width, height: bands[last].height + pad)
+        return bands
+    }
+
+    private static func sameLine(_ a: CGRect, _ b: CGRect) -> Bool {
+        let overlap = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+        guard overlap > 0.5 * min(a.height, b.height) else { return false }
+        let gap = max(a.minX, b.minX) - min(a.maxX, b.maxX)
+        return gap < 1.2 * max(a.height, b.height)
+    }
+
+    /// A sticky note centred on `point` (page coordinates).
+    static func note(at point: CGPoint, color: PlatformColor) -> PDFAnnotation {
+        let size: CGFloat = 22
+        let bounds = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
+        let annotation = PDFAnnotation(bounds: bounds, forType: .text, withProperties: nil)
+        annotation.iconType = .note
+        annotation.color = color
+        annotation.contents = ""
+        annotation.modificationDate = Date()
+        return annotation
+    }
+
+    /// A freehand stroke through `points` (page coordinates).
+    static func ink(points: [CGPoint], color: PlatformColor, width: CGFloat) -> PDFAnnotation? {
+        guard let first = points.first else { return nil }
+
+        var minX = first.x, minY = first.y, maxX = first.x, maxY = first.y
+        for p in points {
+            minX = min(minX, p.x); minY = min(minY, p.y)
+            maxX = max(maxX, p.x); maxY = max(maxY, p.y)
+        }
+        let pad = width * 2
+        let bounds = CGRect(x: minX - pad, y: minY - pad,
+                            width: maxX - minX + pad * 2, height: maxY - minY + pad * 2)
+
+        // Ink paths are expressed relative to the annotation's origin.
+        let path = PlatformBezierPath()
+        path.move(to: CGPoint(x: first.x - bounds.minX, y: first.y - bounds.minY))
+        for p in points.dropFirst() {
+            path.addLine(to: CGPoint(x: p.x - bounds.minX, y: p.y - bounds.minY))
+        }
+        path.lineWidth = width
+
+        let annotation = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+        let border = PDFBorder()
+        border.lineWidth = width
+        annotation.border = border
+        annotation.color = color
+        annotation.add(path)
+        annotation.modificationDate = Date()
+        return annotation
+    }
+}

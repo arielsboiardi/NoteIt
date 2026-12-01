@@ -379,9 +379,10 @@ final class EditorState: ObservableObject {
     }
 
     /// Post-it markers beside the page for annotations that carry a note (sticky notes
-    /// already show their own icon on the page). Only visible pages are considered.
+    /// already show their own icon on the page). Each goes in the margin on the side of
+    /// the page nearer to its annotation. Only visible pages are considered.
     private func noteMarkers(in view: AnnotatingPDFView) -> [NoteMarker] {
-        let size: CGFloat = 18, gap: CGFloat = 4
+        let size: CGFloat = 18, gap: CGFloat = 4, margin: CGFloat = 8
         var markers: [NoteMarker] = []
         for page in view.visiblePages {
             let pageFrame = view.swiftUIRect(fromPage: page.bounds(for: view.displayBox), on: page)
@@ -389,15 +390,20 @@ final class EditorState: ObservableObject {
                 .filter { $0.isUserAnnotation && $0.subtypeName != "Text" && !note(of: $0).isEmpty }
                 .map { (annotation: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
                 .sorted { $0.frame.minY < $1.frame.minY }
-            // Just outside the page's right edge, at the annotation's top; kept inside the
-            // view, and stacked so markers on the same line don't overlap.
-            let x = min(pageFrame.maxX + 8 + size / 2, view.bounds.width - size / 2 - 4)
-            var nextFreeY = -CGFloat.infinity
+
+            // Just outside the page edge, kept inside the view (when the page fills the
+            // view there's no margin, so the post-it sits on the page's edge).
+            let leftX = max(pageFrame.minX - margin - size / 2, size / 2 + 4)
+            let rightX = min(pageFrame.maxX + margin + size / 2, view.bounds.width - size / 2 - 4)
+
+            // Each side stacks its own post-its so those on the same line don't overlap.
+            var nextFreeY: [Bool: CGFloat] = [true: -.infinity, false: -.infinity]
             for item in noted {
-                let y = max(item.frame.minY + size / 2, nextFreeY)
+                let onLeft = item.frame.midX < pageFrame.midX
+                let y = max(item.frame.minY + size / 2, nextFreeY[onLeft]!)
                 markers.append(NoteMarker(annotation: item.annotation,
-                                          center: CGPoint(x: x, y: y), size: size))
-                nextFreeY = y + size + gap
+                                          center: CGPoint(x: onLeft ? leftX : rightX, y: y), size: size))
+                nextFreeY[onLeft] = y + size + gap
             }
         }
         return markers

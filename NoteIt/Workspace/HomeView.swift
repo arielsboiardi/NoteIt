@@ -104,6 +104,8 @@ struct HomeView: View {
                 }
                 .padding(24)
             }
+            // Keep scrolled cards out of the tab strip above (the window draws under its title bar).
+            .clipped()
         }
     }
 }

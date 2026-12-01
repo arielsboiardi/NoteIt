@@ -20,6 +20,9 @@ struct MainWindowView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Backgrounds and scrolled content would otherwise spread up into the title
+            // bar area (the window draws under it) and cover the tabs.
+            .clipped()
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowConfigurator())

@@ -1,0 +1,85 @@
+import SwiftUI
+
+/// Shape of the loupe's magnified area.
+enum LoupeShape: String, CaseIterable, Identifiable {
+    case circle, square, strip
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .circle: "Circle"
+        case .square: "Square"
+        case .strip: "Reading Strip"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .circle: "circle"
+        case .square: "square"
+        case .strip: "rectangle"
+        }
+    }
+
+    /// On-screen size of the lens, in points.
+    var size: CGSize {
+        switch self {
+        case .circle: CGSize(width: 190, height: 190)
+        case .square: CGSize(width: 200, height: 200)
+        case .strip: CGSize(width: 460, height: 110) // a couple of lines of text
+        }
+    }
+
+    var cornerRadius: CGFloat {
+        switch self {
+        case .circle: size.width / 2
+        case .square: 14
+        case .strip: 10
+        }
+    }
+}
+
+/// How pages are coloured for reading.
+enum PageAppearance: String, CaseIterable, Identifiable {
+    case normal, dark, sepia, solarizedLight, solarizedDark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .normal: "Normal"
+        case .dark: "Dark (Inverted)"
+        case .sepia: "Sepia"
+        case .solarizedLight: "Solarized Light"
+        case .solarizedDark: "Solarized Dark"
+        }
+    }
+
+    /// Colours of the page (paper) and its text in this appearance, for the menu swatches.
+    var swatch: (paper: Color, ink: Color) {
+        switch self {
+        case .normal: (.white, .black)
+        case .dark: (Color(white: 0.12), Color(white: 0.88))
+        case .sepia: (Color(red: 0.96, green: 0.91, blue: 0.80), Color(red: 0.33, green: 0.25, blue: 0.16))
+        case .solarizedLight: (Color(red: 0.99, green: 0.96, blue: 0.89), Color(red: 0.40, green: 0.48, blue: 0.51))
+        case .solarizedDark: (Color(red: 0.00, green: 0.17, blue: 0.21), Color(red: 0.51, green: 0.58, blue: 0.59))
+        }
+    }
+}
+
+/// Reading preferences shared by all windows and remembered between launches.
+enum ReadingSettings {
+    static let handSelectsTextKey = "handSelectsText"
+    static let loupeShapeKey = "loupeShape"
+    static let loupeMagnificationKey = "loupeMagnification"
+    static let pageAppearanceKey = "pageAppearance"
+    static let lastPageAppearanceKey = "lastPageAppearance"
+
+    static let magnifications: [Double] = [1.5, 2, 3, 4]
+
+    /// Hand tool: select text when over text, move the page elsewhere (default), or always move.
+    static var handSelectsText: Bool {
+        UserDefaults.standard.object(forKey: handSelectsTextKey) as? Bool ?? true
+    }
+}

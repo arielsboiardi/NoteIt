@@ -1,0 +1,640 @@
+import PDFKit
+
+#if os(macOS)
+import AppKit
+import CoreImage
+#else
+import UIKit
+#endif
+
+/// `PDFView` with the app's annotation tools wired into mouse, touch and Pencil input.
+///
+/// - Select: click an annotation to select it; drag notes and drawings to move them.
+///   Selecting text shows the floating markup bar (Mac).
+/// - Highlight / Underline / Strikethrough: select text and the markup is applied when
+///   the drag ends (on iOS: drag one finger across the text; two fingers scroll).
+/// - Pen: drag to draw. Note: click to place a note.
+final class AnnotatingPDFView: PDFView {
+    weak var editor: EditorState?
+
+    private var lastTool: AnnotationTool = .select
+
+    private var inkPage: PDFPage?
+    private var inkPoints: [CGPoint] = []
+    private var inkPreview: PDFAnnotation?
+
+    private var move: (annotation: PDFAnnotation, page: PDFPage, start: CGPoint, origin: CGRect)?
+
+    var tool: AnnotationTool { editor?.tool ?? .select }
+
+    // MARK: - Geometry
+
+    /// Converts a rect in page space to this view's top-left-origin coordinates (as SwiftUI uses).
+    func swiftUIRect(fromPage rect: CGRect, on page: PDFPage) -> CGRect {
+        let r = convert(rect, from: page)
+        #if os(macOS)
+        if isFlipped { return r }
+        return CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height)
+        #else
+        return r
+        #endif
+    }
+
+    /// The topmost user annotation under a point (view coordinates).
+    func userAnnotation(at viewPoint: CGPoint) -> PDFAnnotation? {
+        guard let page = page(for: viewPoint, nearest: false) else { return nil }
+        let point = convert(viewPoint, to: page)
+        return page.annotations.reversed().first { $0.isUserAnnotation && $0.hitTest(point) }
+    }
+
+    /// The link under a point (view coordinates), if any.
+    func linkAnnotation(at viewPoint: CGPoint) -> PDFAnnotation? {
+        guard let page = page(for: viewPoint, nearest: false) else { return nil }
+        let point = convert(viewPoint, to: page)
+        return page.annotations.reversed().first { $0.subtypeName == "Link" && $0.bounds.contains(point) }
+    }
+
+    // MARK: - Shared input handling (view coordinates)
+
+    /// Handles the start of a click/tap/drag. Returns true if it was consumed.
+    @discardableResult
+    func handlePress(at viewPoint: CGPoint) -> Bool {
+        guard let editor else { return false }
+        switch tool {
+        case .note:
+            guard let page = page(for: viewPoint, nearest: false) else { return false }
+            editor.addNote(at: convert(viewPoint, to: page), on: page)
+            return true
+        case .select:
+            // Links win over annotations drawn on top of them: let PDFView follow the link.
+            if linkAnnotation(at: viewPoint) != nil {
+                editor.selectedAnnotation = nil
+                return false
+            }
+            guard let annotation = userAnnotation(at: viewPoint) else {
+                editor.selectedAnnotation = nil
+                return false
+            }
+            editor.selectedAnnotation = annotation
+            clearSelection()
+            if annotation.isMovable, let page = annotation.page {
+                move = (annotation, page, convert(viewPoint, to: page), annotation.bounds)
+                editor.beginLiveEdit(annotation)
+            }
+            return true
+        default:
+            editor.selectedAnnotation = nil
+            return false
+        }
+    }
+
+    @discardableResult
+    func continueMove(to viewPoint: CGPoint) -> Bool {
+        guard let move, let editor else { return false }
+        let point = convert(viewPoint, to: move.page)
+        let dx = point.x - move.start.x, dy = point.y - move.start.y
+        editor.liveEdit(move.annotation) { $0.bounds = move.origin.offsetBy(dx: dx, dy: dy) }
+        return true
+    }
+
+    @discardableResult
+    func endMove() -> Bool {
+        guard move != nil else { return false }
+        move = nil
+        editor?.endLiveEdit(actionName: "Move")
+        return true
+    }
+
+    func beginInk(at viewPoint: CGPoint) {
+        guard let page = page(for: viewPoint, nearest: true) else { return }
+        inkPage = page
+        inkPoints = [convert(viewPoint, to: page)]
+    }
+
+    func continueInk(to viewPoint: CGPoint) {
+        guard let page = inkPage, let editor else { return }
+        let point = convert(viewPoint, to: page)
+        if let last = inkPoints.last, hypot(point.x - last.x, point.y - last.y) < 0.75 { return }
+        inkPoints.append(point)
+
+        // Live preview: a temporary annotation that isn't registered for undo.
+        let style = editor.style(for: .ink)
+        if let preview = inkPreview { page.removeAnnotation(preview) }
+        inkPreview = AnnotationFactory.ink(points: inkPoints, color: style.platformColor, width: style.width)
+        if let preview = inkPreview { page.addAnnotation(preview) }
+    }
+
+    func endInk(commit: Bool = true) {
+        if let page = inkPage {
+            if let preview = inkPreview { page.removeAnnotation(preview) }
+            if commit { editor?.addInk(points: inkPoints, on: page) }
+        }
+        inkPage = nil
+        inkPoints = []
+        inkPreview = nil
+    }
+
+    func applyMarkupToSelection(_ markupTool: AnnotationTool) {
+        guard let selection = currentSelection,
+              let text = selection.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        editor?.applyMarkup(markupTool, to: selection)
+        clearSelection()
+    }
+
+    // MARK: - macOS
+
+    #if os(macOS)
+    private var isInking = false
+    /// Last mouse location (window coordinates) while dragging the page with the hand.
+    private var panLocation: NSPoint?
+
+    // MARK: Hand tool
+    //
+    // With the Select tool the pointer is a hand everywhere except over text and links:
+    // over text it selects, elsewhere (margins, images, blank space) dragging moves the page.
+
+    private func isOverText(_ viewPoint: CGPoint) -> Bool {
+        guard let page = page(for: viewPoint, nearest: false) else { return false }
+        let point = convert(viewPoint, to: page)
+        let index = page.characterIndex(at: point)
+        guard index >= 0 else { return false }
+        return page.characterBounds(at: index).insetBy(dx: -2, dy: -3).contains(point)
+    }
+
+    private func isOverLink(_ viewPoint: CGPoint) -> Bool {
+        linkAnnotation(at: viewPoint) != nil
+    }
+
+    // MARK: Link previews
+
+    private var hoveredLink: PDFAnnotation?
+    private var previewWork: DispatchWorkItem?
+
+    /// Shows a preview of the link's target after the pointer rests on it briefly.
+    private func updateLinkHover(at viewPoint: CGPoint) {
+        let link = linkAnnotation(at: viewPoint)
+        guard link !== hoveredLink else { return }
+        cancelLinkHover()
+        editor?.hideLinkPreview()
+        guard let link else { return }
+        hoveredLink = link
+        let work = DispatchWorkItem { [weak self] in self?.editor?.showLinkPreview(for: link) }
+        previewWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    func cancelLinkHover() {
+        previewWork?.cancel()
+        previewWork = nil
+        hoveredLink = nil
+    }
+
+    /// Reports the pointer leaving this view (for the loupe), whatever PDFKit tracks itself.
+    private var exitTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area = exitTrackingArea { removeTrackingArea(area) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: ["loupe": true])
+        addTrackingArea(area)
+        exitTrackingArea = area
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        cancelLinkHover()
+        editor?.hideLinkPreview()
+        loupeLocation = nil
+        editor?.overlay.updateLoupe(nil)
+    }
+
+    // MARK: Loupe
+
+    /// Last pointer position (view coordinates), to keep the loupe current while scrolling.
+    private var loupeLocation: CGPoint?
+
+    private func updateLoupe(at viewPoint: CGPoint) {
+        guard let editor else { return }
+        guard editor.showsLoupe, let page = page(for: viewPoint, nearest: false) else {
+            loupeLocation = nil
+            editor.overlay.updateLoupe(nil)
+            return
+        }
+        loupeLocation = viewPoint
+        // The page area under the lens, shown `loupeMagnification` times larger than on screen.
+        let shape = editor.loupeShape
+        let lens = shape.size
+        let magnification = scaleFactor * CGFloat(editor.loupeMagnification)
+        let center = convert(viewPoint, to: page)
+        let region = CGRect(x: center.x - lens.width / magnification / 2,
+                            y: center.y - lens.height / magnification / 2,
+                            width: lens.width / magnification, height: lens.height / magnification)
+        let backing = window?.backingScaleFactor ?? 2
+        guard let image = PageRenderer.image(
+            of: page, region: region,
+            pixelSize: CGSize(width: lens.width * backing, height: lens.height * backing)
+        ) else { return editor.overlay.updateLoupe(nil) }
+        let anchor = swiftUIRect(fromPage: CGRect(origin: center, size: .zero), on: page).origin
+        editor.overlay.updateLoupe(LoupeState(
+            image: image, center: anchor, size: lens, cornerRadius: shape.cornerRadius,
+            appearance: editor.pageAppearance))
+    }
+
+    /// Re-renders the loupe after scrolling or zooming, at the last pointer position.
+    func refreshLoupe() {
+        guard let location = loupeLocation else { return }
+        updateLoupe(at: location)
+    }
+
+    // MARK: Page colours
+
+    /// Recolours pages with Core Image filters on the view (the PDF itself is unchanged).
+    func applyPageAppearance(_ appearance: PageAppearance) {
+        wantsLayer = true
+        layerUsesCoreImageFilters = true
+        contentFilters = PageAppearanceFilters.filters(for: appearance)
+        // The grey around pages goes through the same filters; pick an input that
+        // comes out as a fitting background.
+        backgroundColor = PageAppearanceFilters.backgroundInput(for: appearance)
+    }
+
+    private func scrollBy(dx: CGFloat, dy: CGFloat) {
+        guard let scrollView = documentView?.enclosingScrollView else { return }
+        let clip = scrollView.contentView
+        // PDFView zooms by magnifying the scroll view, so the clip view's bounds are in
+        // unzoomed units: convert the on-screen distance first.
+        let unitsPerPoint = clip.frame.width > 0 ? clip.bounds.width / clip.frame.width : 1
+        var origin = clip.bounds.origin
+        origin.x -= dx * unitsPerPoint
+        origin.y += (clip.isFlipped ? dy : -dy) * unitsPerPoint
+        let target = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size))
+        clip.scroll(to: target.origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    func toolDidChange() {
+        guard tool != lastTool else { return }
+        lastTool = tool
+        if tool != .select {
+            clearSelection()
+            editor?.hideTextBar()
+        }
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        editor?.hideTextBar()
+        cancelLinkHover()
+        editor?.hideLinkPreview()
+        let point = convert(event.locationInWindow, from: nil)
+        if tool == .ink {
+            isInking = true
+            beginInk(at: point)
+            return
+        }
+        if event.clickCount == 1, handlePress(at: point) { return }
+        // Arrow only selects. Hand moves the page; over text it selects text if the
+        // "Hand selects text" setting is on (the default).
+        let pans = tool == .hand && !isOverLink(point)
+            && !(ReadingSettings.handSelectsText && isOverText(point))
+        if event.clickCount == 1, pans {
+            clearSelection()
+            panLocation = event.locationInWindow
+            NSCursor.closedHand.set()
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let last = panLocation {
+            let location = event.locationInWindow
+            scrollBy(dx: location.x - last.x, dy: location.y - last.y)
+            panLocation = location
+            NSCursor.closedHand.set()
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        if isInking { return continueInk(to: point) }
+        if continueMove(to: point) { return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if panLocation != nil {
+            panLocation = nil
+            NSCursor.openHand.set()
+            return
+        }
+        if isInking {
+            isInking = false
+            endInk()
+            return
+        }
+        if endMove() { return }
+        super.mouseUp(with: event)
+        if tool.isTextMarkup {
+            applyMarkupToSelection(tool)
+        } else if tool.isViewTool {
+            editor?.textSelectionFinished()
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        updateLinkHover(at: point)
+        updateLoupe(at: point)
+        switch tool {
+        case .hand:
+            if isOverLink(point) {
+                NSCursor.pointingHand.set()
+            } else if ReadingSettings.handSelectsText && isOverText(point) {
+                NSCursor.iBeam.set()
+            } else {
+                NSCursor.openHand.set()
+            }
+        case .ink, .note:
+            NSCursor.crosshair.set()
+        case .highlight, .underline, .strikeOut:
+            NSCursor.iBeam.set()
+        case .select:
+            if isOverLink(point) {
+                NSCursor.pointingHand.set()
+            } else if let annotation = userAnnotation(at: point) {
+                (annotation.isMovable ? NSCursor.openHand : NSCursor.pointingHand).set()
+            } else if isOverText(point) {
+                NSCursor.iBeam.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
+    }
+
+    // MARK: Zoom with the scroll wheel
+
+    /// Control- or Command-scroll zooms, keeping the point under the pointer in place.
+    ///
+    /// Scroll events go to PDFKit's inner scroll view, which consumes them, so overriding
+    /// `scrollWheel` here never sees them. Instead a local event monitor looks at scroll
+    /// events before they're dispatched and turns modifier-scroll over this view into zoom.
+    private var scrollZoomMonitor: Any?
+    /// Esc turns the loupe off, wherever keyboard focus is in the window.
+    private var loupeEscapeMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for monitor in [scrollZoomMonitor, loupeEscapeMonitor].compactMap({ $0 }) {
+            NSEvent.removeMonitor(monitor)
+        }
+        scrollZoomMonitor = nil
+        loupeEscapeMonitor = nil
+        guard window != nil else { return }
+        loupeEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 53, event.window === self.window,
+                  !self.isHiddenOrHasHiddenAncestor, let editor = self.editor, editor.showsLoupe else { return event }
+            editor.showsLoupe = false
+            return nil
+        }
+        scrollZoomMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, let window = self.window, !self.isHiddenOrHasHiddenAncestor else { return event }
+            // Events without a window carry screen coordinates.
+            let windowPoint: CGPoint
+            if event.window === window {
+                windowPoint = event.locationInWindow
+            } else if event.window == nil {
+                windowPoint = window.convertPoint(fromScreen: event.locationInWindow)
+            } else {
+                return event
+            }
+            let point = self.convert(windowPoint, from: nil)
+            guard self.bounds.contains(point) else { return event }
+            return self.zoomIfModified(event, at: point) ? nil : event
+        }
+    }
+
+    deinit {
+        for monitor in [scrollZoomMonitor, loupeEscapeMonitor].compactMap({ $0 }) {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    /// Zooms for a Control/⌘ scroll at `point` (view coordinates). Returns whether it did.
+    func zoomIfModified(_ event: NSEvent, at point: CGPoint) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers.contains(.control) || modifiers.contains(.command) else { return false }
+        let delta = event.scrollingDeltaY
+        guard delta != 0 else { return true }
+        // Trackpads send many small, precise deltas; mouse wheels send a few line steps.
+        let factor = exp(delta * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1))
+        zoom(by: factor, keeping: point)
+        return true
+    }
+
+    /// Changes the zoom so the page point under `viewPoint` stays under it.
+    func zoom(by factor: CGFloat, keeping viewPoint: CGPoint) {
+        let newScale = min(max(scaleFactor * factor, minScaleFactor), maxScaleFactor)
+        guard newScale != scaleFactor else { return }
+        let page = self.page(for: viewPoint, nearest: true)
+        let pagePoint = page.map { convert(viewPoint, to: $0) }
+
+        autoScales = false
+        scaleFactor = newScale
+        layoutDocumentView()
+
+        guard let page, let pagePoint else { return }
+        let moved = convert(pagePoint, from: page)
+        // scrollBy works like dragging the content (in window orientation).
+        let dx = viewPoint.x - moved.x
+        let dy = isFlipped ? moved.y - viewPoint.y : viewPoint.y - moved.y
+        scrollBy(dx: dx, dy: dy)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard let editor else { return super.keyDown(with: event) }
+        switch event.keyCode {
+        case 51, 117: // delete, forward delete
+            if let annotation = editor.selectedAnnotation {
+                editor.delete(annotation)
+                return
+            }
+        case 53: // escape
+            if editor.selectedAnnotation != nil {
+                editor.selectedAnnotation = nil
+                return
+            }
+            if editor.tool != .select {
+                editor.tool = .select
+                return
+            }
+        default:
+            break
+        }
+        super.keyDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        var extra: [NSMenuItem] = []
+
+        let point = convert(event.locationInWindow, from: nil)
+        if let annotation = userAnnotation(at: point) {
+            extra.append(MenuAction.item("Delete \(annotation.displayName)") { [weak self] in
+                self?.editor?.delete(annotation)
+            })
+        }
+
+        if let text = currentSelection?.string, !text.isEmpty {
+            for markup in [AnnotationTool.highlight, .underline, .strikeOut] {
+                extra.append(MenuAction.item(markup.title) { [weak self] in
+                    self?.editor?.markupSelection(markup)
+                })
+            }
+        }
+
+        if !extra.isEmpty {
+            extra.append(.separator())
+            for (offset, item) in extra.enumerated() { menu.insertItem(item, at: offset) }
+        }
+        return menu
+    }
+    #endif
+
+    // MARK: - iOS / iPadOS
+
+    #if os(iOS)
+    private lazy var drawPan: UIPanGestureRecognizer = {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDrawPan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.isEnabled = false
+        return pan
+    }()
+
+    private lazy var tap: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTapGesture(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = tapDelegate
+        return tap
+    }()
+
+    private let tapDelegate = SimultaneousGestureDelegate()
+    private var sweepStart: (page: PDFPage, point: CGPoint)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, drawPan.view == nil else { return }
+        addGestureRecognizer(drawPan)
+        addGestureRecognizer(tap)
+        lastTool = .select
+        configureGestures()
+    }
+
+    var internalScrollView: UIScrollView? {
+        func find(in view: UIView) -> UIScrollView? {
+            for sub in view.subviews {
+                if let scroll = sub as? UIScrollView { return scroll }
+                if let found = find(in: sub) { return found }
+            }
+            return nil
+        }
+        return find(in: self)
+    }
+
+    func toolDidChange() {
+        guard tool != lastTool else { return }
+        lastTool = tool
+        if tool != .select { clearSelection() }
+        configureGestures()
+    }
+
+    /// Hover previews, the loupe and colour inversion are Mac-only for now.
+    func cancelLinkHover() {}
+    func refreshLoupe() {}
+    func applyPageAppearance(_ appearance: PageAppearance) {}
+
+    /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
+    private func configureGestures() {
+        let drawing = tool == .ink || tool.isTextMarkup
+        drawPan.isEnabled = drawing
+        internalScrollView?.panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
+    }
+
+    @objc private func handleTapGesture(_ gesture: UITapGestureRecognizer) {
+        handlePress(at: gesture.location(in: self))
+        endMove() // moving by touch isn't supported yet
+    }
+
+    @objc private func handleDrawPan(_ gesture: UIPanGestureRecognizer) {
+        let location = gesture.location(in: self)
+        if tool == .ink {
+            switch gesture.state {
+            case .began: beginInk(at: location)
+            case .changed: continueInk(to: location)
+            case .ended: endInk()
+            default: endInk(commit: false)
+            }
+            return
+        }
+
+        // Text-markup sweep, like dragging a highlighter across the line.
+        switch gesture.state {
+        case .began:
+            if let page = page(for: location, nearest: true) {
+                sweepStart = (page, convert(location, to: page))
+            }
+        case .changed:
+            guard let start = sweepStart, let page = page(for: location, nearest: true) else { return }
+            let point = convert(location, to: page)
+            currentSelection = document?.selection(from: start.page, at: start.point, to: page, at: point)
+        case .ended:
+            applyMarkupToSelection(tool)
+            sweepStart = nil
+        default:
+            clearSelection()
+            sweepStart = nil
+        }
+    }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard let text = currentSelection?.string, !text.isEmpty else { return }
+        let actions = [AnnotationTool.highlight, .underline, .strikeOut].map { markup in
+            UIAction(title: markup.title, image: UIImage(systemName: markup.systemImage)) { [weak self] _ in
+                self?.editor?.markupSelection(markup)
+            }
+        }
+        builder.insertChild(UIMenu(options: .displayInline, children: actions), atStartOfMenu: .standardEdit)
+    }
+    #endif
+}
+
+#if os(iOS)
+/// Lets our tap recognizer run alongside PDFKit's own gestures.
+private final class SimultaneousGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+#endif
+
+#if os(macOS)
+/// Closure-backed menu items for context menus.
+private final class MenuAction: NSObject {
+    private let handler: () -> Void
+    private init(_ handler: @escaping () -> Void) { self.handler = handler }
+
+    @objc private func runHandler() { handler() }
+
+    static func item(_ title: String, handler: @escaping () -> Void) -> NSMenuItem {
+        let action = MenuAction(handler)
+        let item = NSMenuItem(title: title, action: #selector(runHandler), keyEquivalent: "")
+        item.target = action
+        item.representedObject = action // keeps the target alive
+        return item
+    }
+}
+#endif

@@ -34,7 +34,7 @@ Item {
         id: card
         anchors.fill: parent
         radius: 14
-        color: Theme.island
+        color: Qt.alpha(Theme.island, Theme.islandOpacity)
         border.color: Theme.islandEdge
         border.width: 0.5
         clip: true

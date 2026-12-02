@@ -35,7 +35,7 @@ Rectangle {
     signal menuRequested(Item button)
 
     implicitHeight: showsMenuBar ? menuRowHeight + tabHeight + 2 : 52
-    color: Qt.rgba(Theme.tabStrip.r, Theme.tabStrip.g, Theme.tabStrip.b, 0.85)
+    color: Qt.alpha(Theme.tabStrip, Theme.tabBarOpacity)
 
     // Where the frame is set up, the system moves and maximises the window itself.
     DragHandler {

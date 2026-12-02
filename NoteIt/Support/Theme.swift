@@ -3,7 +3,7 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Opaque chrome (the only blur is a soft fade under the Mac toolbar). On the Mac the canvas fills the window and the
+/// Opaque chrome (the only blur is a soft fade under the Mac toolbar: `BarFade`). On the Mac the canvas fills the window and the
 /// controls float on it as rounded "islands" that cast a soft shadow.
 enum Theme {
     #if os(macOS)
@@ -11,14 +11,33 @@ enum Theme {
     static let strip = Color(nsColor: .controlBackgroundColor)
     static let canvas = Color(nsColor: .underPageBackgroundColor)
     static let field = Color(nsColor: .textBackgroundColor)
-    /// The surface of floating controls: white, or a grey a step lighter than the dark canvas.
+    /// The surface of floating controls: a near-white with a faint cool tint, so it still
+    /// reads as a surface over a white page, or a grey a step lighter than the dark canvas.
     static let island = Color(nsColor: NSColor(name: "NoteItIsland") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.2, alpha: 1) : .white
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0.2, alpha: 1)
+            : NSColor(srgbRed: 0.955, green: 0.96, blue: 0.97, alpha: 1)
     })
     static let islandShadow = Color(nsColor: NSColor(name: "NoteItIslandShadow") { appearance in
-        NSColor(white: 0, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.45 : 0.1)
+        NSColor(white: 0, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.45 : 0.16)
+    })
+    /// The island's hairline edge: what separates a light island from a white page.
+    static let islandEdge = Color(nsColor: NSColor(name: "NoteItIslandEdge") { appearance in
+        NSColor(white: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : 0,
+                alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.08 : 0.16)
     })
     static let panel = island
+    /// The title bar behind the tabs: a shade darker than the canvas, which the selected
+    /// tab shares.
+    static let tabStrip = Color(nsColor: NSColor(name: "NoteItTabStrip") { appearance in
+        var color = NSColor.gray
+        appearance.performAsCurrentDrawingAppearance {
+            let canvas = NSColor.underPageBackgroundColor.usingColorSpace(.sRGB) ?? .gray
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            color = canvas.blended(withFraction: dark ? 0.3 : 0.07, of: .black) ?? canvas
+        }
+        return color
+    })
     #else
     static let bar = Color(uiColor: .systemBackground)
     static let strip = Color(uiColor: .secondarySystemBackground)
@@ -27,7 +46,10 @@ enum Theme {
     static let field = Color(uiColor: .secondarySystemBackground)
     static let island = Color(uiColor: .secondarySystemGroupedBackground)
     static let islandShadow = Color(uiColor: UIColor { traits in
-        UIColor(white: 0, alpha: traits.userInterfaceStyle == .dark ? 0.45 : 0.1)
+        UIColor(white: 0, alpha: traits.userInterfaceStyle == .dark ? 0.45 : 0.16)
+    })
+    static let islandEdge = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.16)
     })
     #endif
 
@@ -39,25 +61,55 @@ enum Theme {
     static let islandRadius: CGFloat = 12
     /// Space between islands and the window edges, and between neighbouring islands.
     static let islandMargin: CGFloat = 14
+    /// How opaque an island's colour is over the blur behind it: 1 is solid, lower lets
+    /// more of the page (in its page colours) tint through.
+    static let islandOpacity: Double = 0.77
+    /// The same for the Mac tab bar, over the pages scrolling up under it.
+    static let tabStripOpacity: Double = 0.85
+}
+
+/// An island's surface without its shape or shadow: a blur of what's behind it, under the
+/// island colour at `Theme.islandOpacity`, so the page tints through faintly.
+struct IslandSurface: View {
+    var body: some View {
+        ZStack {
+            // The most transparent system blur: the "background" materials (under-page,
+            // window) are tuned to look nearly solid and let almost nothing through.
+            Rectangle().fill(.ultraThinMaterial)
+            Theme.island.opacity(Theme.islandOpacity)
+        }
+    }
 }
 
 extension View {
-    /// Puts the view on a floating island: an opaque rounded card with a hairline edge,
-    /// a tight contact shadow and a wider soft one.
+    /// Puts the view on a floating island: a rounded card in the island colour, slightly
+    /// see-through over a blur of the page behind it, with a hairline edge, a tight contact
+    /// shadow and a wider soft one.
     /// `elevated: false` keeps only the contact shadow, for small islands inside the
     /// title strip (the selected tab), where a wide shadow reads as a smudge.
     func island(cornerRadius: CGFloat = Theme.islandRadius, elevated: Bool = true) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        // The shadows go on the background shape only, so scrolling content inside
-        // (the sidebar) isn't re-shadowed every frame.
         return self
             .clipShape(shape)
-            .background(
-                shape.fill(Theme.island)
+            .background {
+                IslandSurface().clipShape(shape)
+            }
+            // The shadows are cast by a solid copy of the card, cut out where the card is,
+            // so the see-through surface isn't darkened from below. They sit on the
+            // background only, so scrolling content inside isn't re-shadowed every frame.
+            .background {
+                shape.fill(Color.black)
                     .shadow(color: Theme.islandShadow.opacity(0.6), radius: 1, y: 0.5)
-                    .shadow(color: elevated ? Theme.islandShadow : .clear, radius: 10, y: 4)
-            )
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    .shadow(color: elevated ? Theme.islandShadow : .clear, radius: 12, y: 5)
+                    .mask {
+                        ZStack {
+                            Rectangle().padding(-40)
+                            shape.blendMode(.destinationOut)
+                        }
+                        .compositingGroup()
+                    }
+            }
+            .overlay(shape.strokeBorder(Theme.islandEdge, lineWidth: 0.5))
     }
 }
 

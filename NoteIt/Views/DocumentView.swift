@@ -2,8 +2,15 @@ import SwiftUI
 import PDFKit
 
 /// One document's editing UI: bars, sidebar, the PDF, page overview and properties panel.
+extension EnvironmentValues {
+    /// How much of the top of the view is covered by window chrome (the Mac tab bar):
+    /// pages scroll up under it, but the toolbar and sidebar start below it.
+    @Entry var windowTopInset: CGFloat = 0
+}
+
 struct DocumentView: View {
     @ObservedObject var editor: EditorState
+    @Environment(\.windowTopInset) private var windowTopInset
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -40,18 +47,8 @@ struct DocumentView: View {
         HStack(spacing: 0) {
             // The page overview is already a view of all pages, so it takes the full width.
             if showsSidebarColumn {
-                #if os(macOS)
-                // A full-height island beside the toolbar; the gap to its right is the resize handle.
-                SidebarView(editor: editor)
-                    .frame(width: shownSidebarWidth)
-                    .island(cornerRadius: 14)
-                    .opacity(willCollapse ? 0.45 : 1)
-                    .padding(.leading, Theme.islandMargin)
-                    .padding(.top, TopBar.topPadding)
-                    .padding(.bottom, Theme.islandMargin)
-                sidebarResizeHandle
-                    .frame(width: Theme.islandMargin)
-                #else
+                // On the Mac the sidebar floats over the pages instead (`floatingSidebar`).
+                #if os(iOS)
                 SidebarView(editor: editor)
                     .frame(width: shownSidebarWidth)
                     .opacity(willCollapse ? 0.45 : 1)
@@ -64,11 +61,15 @@ struct DocumentView: View {
             // On the Mac the toolbar floats over the pages, which scroll up underneath it.
             ZStack(alignment: .top) {
                 ZStack {
-                    PDFKitView(editor: editor, topInset: floatingBarHeight)
+                    PDFKitView(editor: editor, topInset: floatingBarHeight, leftInset: floatingSidebarWidth)
                         #if os(iOS)
                         .overlay(PageAppearanceOverlay(appearance: editor.pageAppearance))
-                        #endif
                         .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor))
+                        #else
+                        // Selection, annotation outlines and the loupe stay with the page,
+                        // under the floating sidebar and toolbar.
+                        .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor, parts: .pageMarks))
+                        #endif
                     if editor.showsPageOverview {
                         PageOverview(editor: editor, topInset: floatingBarHeight)
                     }
@@ -85,12 +86,33 @@ struct DocumentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 #if os(macOS)
-                barFade
+                Group {
+                    switch BarFadeSettings.style {
+                    case .none: EmptyView()
+                    case .tabEdge: TabEdgeFade(appearance: editor.pageAppearance)
+                    case .full: BarFade(appearance: editor.pageAppearance)
+                    }
+                }
+                .padding(.top, windowTopInset)
                 TopBar(editor: editor)
-                    .padding(.leading, showsSidebarColumn ? 0 : Theme.islandMargin)
+                    .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
                     .padding(.trailing, Theme.islandMargin)
+                    .padding(.top, windowTopInset)
                 #endif
             }
+            #if os(macOS)
+            .overlay(alignment: .leading) {
+                if showsSidebarColumn { floatingSidebar }
+            }
+            // Link previews, bars and the note card go above the floating sidebar
+            // (and the toolbar), so one near the page's left edge isn't hidden under it. The
+            // PDF view fills this same area, so they stay lined up with the page.
+            .overlay {
+                if !editor.showsPageOverview {
+                    CanvasOverlay(overlay: editor.overlay, editor: editor, parts: .popups)
+                }
+            }
+            #endif
         }
         #if os(macOS)
         // The same colour as the PDF view's own background in every page-colour mode,
@@ -140,48 +162,38 @@ struct DocumentView: View {
     }
 
     #if os(macOS)
-    /// The canvas fading in over the top of the pages, so they melt away under the bar
-    /// instead of being cut off by the edge above it. It is the backdrop itself, masked,
-    /// so its colour matches in every page-colour mode.
-    private var barFade: some View {
-        ZStack {
-            // A light blur first, so text passing under the bar softens as well as fades.
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black, location: 0.6),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-            CanvasBackdrop(appearance: editor.pageAppearance)
-                .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black.opacity(0.85), location: 0.3),
-                        .init(color: .black.opacity(0.45), location: 0.65),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
+    /// The sidebar as a full-height pane floating over the left of the pages, beside the
+    /// toolbar: an island like the toolbar's, in the same colour. The gap to its right is
+    /// the resize handle.
+    private var floatingSidebar: some View {
+        HStack(spacing: 0) {
+            SidebarView(editor: editor)
+                .frame(width: shownSidebarWidth)
+                .island(cornerRadius: 14)
+                .opacity(willCollapse ? 0.45 : 1)
+                .padding(.leading, Theme.islandMargin)
+                .padding(.top, windowTopInset + TopBar.topPadding)
+                .padding(.bottom, Theme.islandMargin)
+            sidebarResizeHandle
+                .frame(width: Theme.islandMargin)
         }
-        .frame(height: TopBar.height + 18)
-        .allowsHitTesting(false)
     }
     #endif
+
+    /// How much of the pages' left side the floating sidebar covers (none when hidden,
+    /// and none on iOS, where the sidebar is a column of its own).
+    private var floatingSidebarWidth: CGFloat {
+        #if os(macOS)
+        showsSidebarColumn ? Theme.islandMargin + shownSidebarWidth + Theme.islandMargin : 0
+        #else
+        0
+        #endif
+    }
 
     /// The height of the toolbar that floats over the top of the pages (none on iOS).
     private var floatingBarHeight: CGFloat {
         #if os(macOS)
-        TopBar.height
+        windowTopInset + TopBar.height
         #else
         0
         #endif

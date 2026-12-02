@@ -5,21 +5,35 @@ import SwiftUI
 struct TabBar: View {
     @ObservedObject var workspace: Workspace
 
-    /// Matches the title bar height, so the window buttons sit centred in it.
-    static let height: CGFloat = 40
-    /// Room for the close / minimise / zoom buttons.
-    private let windowButtonsWidth: CGFloat = 78
+    /// Matches the height of a `.unified` title bar (set by `WindowConfigurator`), so the
+    /// window buttons sit centred in it. (macOS offers 40 pt with `.unifiedCompact`.)
+    static let height: CGFloat = 52
+    /// Tabs sit on the bottom edge of the bar, so the selected one joins the canvas below.
+    static let tabHeight: CGFloat = height - 8
+    /// Tab contents sit this far above the tab's bottom edge, so they line up with the
+    /// window buttons in the middle of the bar.
+    static let contentLift: CGFloat = height - tabHeight
+    /// The height a tab's contents are centred in.
+    static let contentHeight: CGFloat = tabHeight - contentLift
+    /// Room for the close / minimise / zoom buttons. In a `.unified` title bar they span
+    /// 19–79 pt from the window's left edge; this leaves a gap after them like the one
+    /// before, plus room for the selected tab's flare.
+    private let windowButtonsWidth: CGFloat = 104
 
     var body: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: windowButtonsWidth)
+        HStack(alignment: .bottom, spacing: 0) {
+            Color.clear.frame(width: windowButtonsWidth, height: 1)
 
             HomeTab(isSelected: workspace.selection == .home) {
                 workspace.selection = .home
             }
 
-            ForEach(workspace.documents) { document in
-                Separator(vertical: true).frame(height: 16)
+            ForEach(Array(workspace.documents.enumerated()), id: \.element.id) { index, document in
+                // No divider next to the selected tab: it flares into the canvas there.
+                Separator(vertical: true)
+                    .frame(height: 16)
+                    .padding(.bottom, Self.contentLift + (Self.contentHeight - 16) / 2)
+                    .opacity(isSelected(at: index) || isSelected(at: index - 1) ? 0 : 1)
                 DocumentTab(
                     document: document,
                     isSelected: workspace.selection == .document(document.id),
@@ -37,16 +51,30 @@ struct TabBar: View {
             .buttonStyle(.chrome)
             .help("Open… (⌘O)")
             .padding(.leading, 4)
+            .frame(height: Self.contentHeight)
+            .padding(.bottom, Self.contentLift)
 
             Spacer(minLength: 40)
         }
-        .frame(height: Self.height)
+        .frame(height: Self.height, alignment: .bottom)
         .background {
             // Empty areas move the window and double-click to zoom, like a title bar.
-            Theme.canvas
+            // A shade off the canvas, so the selected tab (in the canvas colour) stands
+            // out and runs into the page area below. Slightly see-through, over a blur
+            // of the pages scrolling up underneath, like the floating islands.
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Theme.tabStrip.opacity(Theme.tabStripOpacity)
+            }
                 .gesture(WindowDragGesture())
                 .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
         }
+    }
+
+    /// Whether the tab at `index` among the documents (-1 is Home) is selected.
+    private func isSelected(at index: Int) -> Bool {
+        guard index >= 0 else { return workspace.selection == .home }
+        return workspace.selection == .document(workspace.documents[index].id)
     }
 }
 
@@ -57,10 +85,11 @@ private struct HomeTab: View {
 
     var body: some View {
         Button(action: select) {
-            Image(systemName: "house")
+            Image(systemName: "books.vertical")
                 .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .frame(width: 34, height: TabBar.height - 10)
+                .frame(width: 44, height: TabBar.contentHeight)
+                .padding(.bottom, TabBar.contentLift)
                 .background(TabShape(isSelected: isSelected, hovering: hovering))
                 .contentShape(Rectangle())
         }
@@ -92,7 +121,8 @@ private struct DocumentTab: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .frame(minWidth: 100, maxWidth: 220, minHeight: TabBar.height - 10, maxHeight: TabBar.height - 10)
+        .frame(minWidth: 100, maxWidth: 220, minHeight: TabBar.contentHeight, maxHeight: TabBar.contentHeight)
+        .padding(.bottom, TabBar.contentLift)
         .background(TabShape(isSelected: isSelected, hovering: hovering))
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
@@ -154,26 +184,50 @@ private struct TabCloseButtonStyle: ButtonStyle {
     }
 }
 
-/// The selected tab is a small island on the canvas; others show on hover.
+/// The selected tab is cut from the canvas: the canvas colour, rounded at the top and
+/// flaring out at the bottom into the page area. Other tabs show the same shape, faintly,
+/// on hover.
 private struct TabShape: View {
     let isSelected: Bool
     let hovering: Bool
 
     var body: some View {
-        Group {
-            if isSelected {
-                Color.clear.island(cornerRadius: 7, elevated: false)
-            } else {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(hovering ? Theme.hover : .clear)
-            }
-        }
-        .padding(.horizontal, 2)
+        SelectedTabShape(flare: SelectedTabShape.flare)
+            .fill(isSelected ? Theme.canvas : hovering ? Theme.canvas.opacity(Self.hoverOpacity) : .clear)
+            // The flares reach past the tab's own frame.
+            .padding(.horizontal, -SelectedTabShape.flare)
+    }
+
+    /// How strongly a hovered tab shows the canvas colour (the selected tab is 1).
+    static let hoverOpacity: Double = 0.45
+}
+
+/// A browser-style tab: rounded top corners and concave bottom corners that curve out
+/// into the surface below, so the tab and the canvas read as one piece.
+private struct SelectedTabShape: Shape {
+    static let flare: CGFloat = 6
+    var flare: CGFloat
+    var radius: CGFloat = 8
+
+    func path(in rect: CGRect) -> Path {
+        let f = flare, r = radius
+        let left = rect.minX + f, right = rect.maxX - f
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: left, y: rect.maxY - f), control: CGPoint(x: left, y: rect.maxY))
+        path.addLine(to: CGPoint(x: left, y: rect.minY + r))
+        path.addQuadCurve(to: CGPoint(x: left + r, y: rect.minY), control: CGPoint(x: left, y: rect.minY))
+        path.addLine(to: CGPoint(x: right - r, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: right, y: rect.minY + r), control: CGPoint(x: right, y: rect.minY))
+        path.addLine(to: CGPoint(x: right, y: rect.maxY - f))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.maxY), control: CGPoint(x: right, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 
 /// Makes the title bar transparent and the content run underneath it, so the tab bar
-/// can sit in the title bar. A compact (empty) toolbar sets its height.
+/// can sit in the title bar. An empty `.unified` toolbar sets its height (52 pt).
 ///
 /// SwiftUI re-applies its own window styling after the window appears (and at other
 /// times), which can turn the title bar opaque again and hide the tabs underneath it.
@@ -214,7 +268,7 @@ struct WindowConfigurator: NSViewRepresentable {
                 window.toolbar = NSToolbar(identifier: "NoteItMainWindow")
             }
             if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
-            if window.toolbarStyle != .unifiedCompact { window.toolbarStyle = .unifiedCompact }
+            if window.toolbarStyle != .unified { window.toolbarStyle = .unified }
             window.tabbingMode = .disallowed
         }
     }

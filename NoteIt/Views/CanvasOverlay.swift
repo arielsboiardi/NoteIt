@@ -6,94 +6,126 @@ import CoreImage
 struct CanvasOverlay: View {
     @ObservedObject var overlay: OverlayState
     let editor: EditorState
+    /// Which parts to draw. The Mac draws page marks with the page (under the floating
+    /// sidebar) and popups in a separate copy above it.
+    var parts: Parts = .all
+
+    enum Parts {
+        /// Everything.
+        case all
+        /// Things that belong to the page: the text selection, the selected annotation's
+        /// outline and grips, note markers, and the loupe.
+        case pageMarks
+        /// Things that float above it: link previews, bars and the note card.
+        case popups
+    }
+
+    private var showsMarks: Bool { parts != .popups }
+    private var showsPopups: Bool { parts != .pageMarks }
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
-                ForEach(Array(overlay.selectionLines.enumerated()), id: \.offset) { _, line in
-                    Rectangle()
-                        .fill(Color.accentColor.opacity(0.28))
-                        .frame(width: line.width, height: line.height)
-                        .position(x: line.midX, y: line.midY)
+                if showsMarks {
+                    pageMarks
+                    lens
                 }
-                .allowsHitTesting(false)
-
-                if let frame = overlay.annotationFrame {
-                    RoundedRectangle(cornerRadius: 3)
-                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                        .frame(width: frame.width + 8, height: frame.height + 8)
-                        .position(x: frame.midX, y: frame.midY)
-                        .allowsHitTesting(false)
-                }
-
-                // Resize grips on a selected area (dragging them is handled by the PDF view).
-                if let frame = overlay.annotationFrame, editor.selectedAnnotation?.isArea == true {
-                    ForEach(ResizeHandle.allCases, id: \.self) { handle in
-                        // Page space has y up; the overlay has y down.
-                        let point = CGPoint(x: frame.midX + handle.x * frame.width / 2,
-                                            y: frame.midY - handle.y * frame.height / 2)
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.white)
-                            .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.accentColor, lineWidth: 1.5))
-                            .frame(width: 8, height: 8)
-                            .position(point)
-                    }
-                    .allowsHitTesting(false)
-                }
-
-                if let loupe = overlay.loupe {
-                    LoupeLens(loupe: loupe)
-                        .position(loupe.center)
-                        .allowsHitTesting(false)
-                }
-
-                if let preview = overlay.linkPreview {
-                    LinkPreviewCard(content: preview.content)
-                        .fixedSize()
-                        .position(previewPosition(for: preview, in: geometry.size))
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-
-                // Post-its beside the text for annotations with a note.
-                ForEach(overlay.noteMarkers) { marker in
-                    Button {
-                        editor.noteEditingAnnotation = marker.annotation
-                    } label: {
-                        PostItIcon(color: Color(marker.annotation.color.withAlphaComponent(1)), size: marker.size.width)
-                    }
-                    .buttonStyle(.plain)
-                    .help(editor.note(of: marker.annotation))
-                    .position(marker.center)
-                }
-
-                // Clicked annotation: colour, note, delete (not while its note is open).
-                if let frame = overlay.annotationFrame, let annotation = editor.selectedAnnotation,
-                   overlay.noteCardAnchor == nil {
-                    AnnotationBar(editor: editor, annotation: annotation)
-                        .fixedSize()
-                        .position(barPosition(for: frame, in: geometry.size))
-                        .transition(.opacity)
-                }
-
-                // The open note: a post-it card next to its marker.
-                if let anchor = overlay.noteCardAnchor, let annotation = editor.noteEditingAnnotation {
-                    NoteCard(editor: editor, annotation: annotation)
-                        .id(ObjectIdentifier(annotation))
-                        .position(cardPosition(next: anchor, in: geometry.size))
-                }
-
-                if let frame = overlay.textSelectionFrame {
-                    SelectionBar(editor: editor)
-                        .fixedSize()
-                        .position(barPosition(for: frame, in: geometry.size))
-                        .transition(.opacity)
-                }
+                if showsPopups { popups(in: geometry.size) }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
         }
         // Keep the lens and previews inside the page area, off the toolbars.
         .clipped()
+    }
+
+    @ViewBuilder
+    private var pageMarks: some View {
+        ForEach(Array(overlay.selectionLines.enumerated()), id: \.offset) { _, line in
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.28))
+                .frame(width: line.width, height: line.height)
+                .position(x: line.midX, y: line.midY)
+        }
+        .allowsHitTesting(false)
+
+        if let frame = overlay.annotationFrame {
+            RoundedRectangle(cornerRadius: 3)
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                .frame(width: frame.width + 8, height: frame.height + 8)
+                .position(x: frame.midX, y: frame.midY)
+                .allowsHitTesting(false)
+        }
+
+        // Resize grips on a selected area (dragging them is handled by the PDF view).
+        if let frame = overlay.annotationFrame, editor.selectedAnnotation?.isArea == true {
+            ForEach(ResizeHandle.allCases, id: \.self) { handle in
+                // Page space has y up; the overlay has y down.
+                let point = CGPoint(x: frame.midX + handle.x * frame.width / 2,
+                                    y: frame.midY - handle.y * frame.height / 2)
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.white)
+                    .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.accentColor, lineWidth: 1.5))
+                    .frame(width: 8, height: 8)
+                    .position(point)
+            }
+            .allowsHitTesting(false)
+        }
+
+        // Post-its beside the text for annotations with a note.
+        ForEach(overlay.noteMarkers) { marker in
+            Button {
+                editor.noteEditingAnnotation = marker.annotation
+            } label: {
+                PostItIcon(color: Color(marker.annotation.color.withAlphaComponent(1)), size: marker.size.width)
+            }
+            .buttonStyle(.plain)
+            .help(editor.note(of: marker.annotation))
+            .position(marker.center)
+        }
+    }
+
+    /// The loupe sits on the page, under the floating toolbar and sidebar.
+    @ViewBuilder
+    private var lens: some View {
+        if let loupe = overlay.loupe {
+            LoupeLens(loupe: loupe)
+                .position(loupe.center)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private func popups(in size: CGSize) -> some View {
+        if let preview = overlay.linkPreview {
+            LinkPreviewCard(content: preview.content)
+                .fixedSize()
+                .position(previewPosition(for: preview, in: size))
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
+
+        // Clicked annotation: colour, note, delete (not while its note is open).
+        if let frame = overlay.annotationFrame, let annotation = editor.selectedAnnotation,
+           overlay.noteCardAnchor == nil {
+            AnnotationBar(editor: editor, annotation: annotation)
+                .fixedSize()
+                .position(barPosition(for: frame, in: size))
+                .transition(.opacity)
+        }
+
+        // The open note: a post-it card next to its marker.
+        if let anchor = overlay.noteCardAnchor, let annotation = editor.noteEditingAnnotation {
+            NoteCard(editor: editor, annotation: annotation)
+                .id(ObjectIdentifier(annotation))
+                .position(cardPosition(next: anchor, in: size))
+        }
+
+        if let frame = overlay.textSelectionFrame {
+            SelectionBar(editor: editor)
+                .fixedSize()
+                .position(barPosition(for: frame, in: size))
+                .transition(.opacity)
+        }
     }
 
     /// To the right of the marker, top-aligned with it; kept inside the view.

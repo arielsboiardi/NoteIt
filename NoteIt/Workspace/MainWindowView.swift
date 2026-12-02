@@ -6,23 +6,25 @@ struct MainWindowView: View {
     @ObservedObject var workspace: Workspace
 
     var body: some View {
-        VStack(spacing: 0) {
-            TabBar(workspace: workspace)
-
+        // Documents run up under the tab bar, which is slightly see-through over them;
+        // Home starts below it.
+        ZStack(alignment: .top) {
             // Only the selected tab is built. Each document keeps its own PDF view
             // (with scroll position and zoom) and panel state in its EditorState.
             Group {
                 if let document = workspace.activeDocument {
                     DocumentView(editor: document.editor)
                         .id(document.id)
+                        .environment(\.windowTopInset, TabBar.height)
                 } else {
                     HomeView(workspace: workspace, recents: workspace.recents)
+                        .padding(.top, TabBar.height)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Backgrounds and scrolled content would otherwise spread up into the title
-            // bar area (the window draws under it) and cover the tabs.
             .clipped()
+
+            TabBar(workspace: workspace)
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowConfigurator())

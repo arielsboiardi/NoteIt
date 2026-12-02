@@ -35,7 +35,10 @@ struct SidebarView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // No background of its own on the Mac: the pane sits straight on the canvas.
+        #if os(iOS)
         .background(Theme.panel)
+        #endif
     }
 }
 
@@ -209,7 +212,13 @@ private struct AnnotationList: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
+                            #if os(macOS)
+                            // Pinned headers need a backdrop for rows to scroll under: the
+                            // panel's own surface.
+                            .background(IslandSurface())
+                            #else
                             .background(Theme.panel)
+                            #endif
                         }
                     }
                 }

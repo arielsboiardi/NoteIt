@@ -40,6 +40,12 @@ final class AnnotatingPDFView: PDFView {
         didSet { if topContentInset != oldValue { applyContentInsets() } }
     }
 
+    /// The width of the floating sidebar over the left of this view. Fit Width sizes pages
+    /// to the space beside it; zoomed in, they scroll sideways underneath it.
+    var leftContentInset: CGFloat = 0 {
+        didSet { if leftContentInset != oldValue { applyContentInsets() } }
+    }
+
     /// Space left between the bar and a page or target that is scrolled to.
     private let gapBelowBar: CGFloat = 8
 
@@ -113,8 +119,18 @@ final class AnnotatingPDFView: PDFView {
         // Let the canvas behind show around the pages (see `applyPageAppearance`).
         if scrollView.drawsBackground { scrollView.drawsBackground = false }
         if scrollView.contentView.drawsBackground { scrollView.contentView.drawsBackground = false }
-        guard scrollView.contentInsets.top != topContentInset else { return }
-        scrollView.contentInsets = NSEdgeInsets(top: topContentInset, left: 0, bottom: 0, right: 0)
+        let insets = scrollView.contentInsets
+        guard insets.top != topContentInset || insets.left != leftContentInset else { return }
+        scrollView.contentInsets = NSEdgeInsets(top: topContentInset, left: leftContentInset, bottom: 0, right: 0)
+        // Fit Width doesn't refit on an inset change alone (showing, hiding or resizing
+        // the sidebar): switch it off and on to fit the new space.
+        if autoScales {
+            autoScales = false
+            autoScales = true
+        }
+        // The refit scrolls without regard to the toolbar: keep the first page below it.
+        clearFirstPageIfAtTop()
+        DispatchQueue.main.async { [weak self] in self?.clearFirstPageIfAtTop() }
     }
     #endif
 

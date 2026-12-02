@@ -28,6 +28,8 @@ final class AnnotatingPDFView: PDFView {
 
     private var move: (annotation: PDFAnnotation, page: PDFPage, start: CGPoint, origin: CGRect)?
     private var resize: (annotation: PDFAnnotation, page: PDFPage, handle: ResizeHandle, start: CGPoint, origin: CGRect)?
+    /// Dragging one end of selected text markup: the other end stays at `anchor` (page space).
+    private var rangeEdit: (annotation: PDFAnnotation, page: PDFPage, end: MarkupEnd, anchor: CGPoint)?
 
     var tool: AnnotationTool { editor?.tool ?? .select }
 
@@ -309,6 +311,75 @@ final class AnnotatingPDFView: PDFView {
         return true
     }
 
+    // MARK: Changing the range of text markup
+
+    /// The range handle of the selected text markup under a point (view coordinates):
+    /// a bar at the start of its first line or the end of its last, with a knob beyond.
+    func markupEnd(at viewPoint: CGPoint) -> MarkupEnd? {
+        guard let annotation = editor?.selectedAnnotation, annotation.isTextMarkup,
+              let page = annotation.page else { return nil }
+        let lines = annotation.lineRects
+        guard let first = lines.first, let last = lines.last else { return nil }
+        let reach: CGFloat = 7 // view points
+        func distance(to x: CGFloat, along line: CGRect) -> CGFloat? {
+            let r = convert(line, from: page)
+            guard viewPoint.y >= r.minY - reach - 4, viewPoint.y <= r.maxY + reach + 4 else { return nil }
+            let d = abs(viewPoint.x - convert(CGPoint(x: x, y: line.midY), from: page).x)
+            return d <= reach ? d : nil
+        }
+        let start = distance(to: first.minX, along: first)
+        let end = distance(to: last.maxX, along: last)
+        switch (start, end) {
+        case let (s?, e?): return s < e ? .start : .end
+        case (_?, nil): return .start
+        case (nil, _?): return .end
+        default: return nil
+        }
+    }
+
+    /// Starts moving one end of the selected text markup if the press is on its handle.
+    func beginRangeEdit(at viewPoint: CGPoint) -> Bool {
+        guard let end = markupEnd(at: viewPoint), let editor,
+              let annotation = editor.selectedAnnotation, let page = annotation.page,
+              let first = annotation.lineRects.first, let last = annotation.lineRects.last else { return false }
+        editor.noteEditingAnnotation = nil
+        clearSelection()
+        // Just inside the other end, so its first or last character stays marked.
+        let anchor = end == .start
+            ? CGPoint(x: last.maxX - 0.5, y: last.midY)
+            : CGPoint(x: first.minX + 0.5, y: first.midY)
+        rangeEdit = (annotation, page, end, anchor)
+        editor.beginLiveEdit(annotation)
+        return true
+    }
+
+    /// Re-marks the text from the fixed end to the pointer, as a text selection would.
+    @discardableResult
+    func continueRangeEdit(to viewPoint: CGPoint) -> Bool {
+        guard let edit = rangeEdit, let editor else { return false }
+        let pageBounds = edit.page.bounds(for: displayBox)
+        var point = convert(viewPoint, to: edit.page)
+        point.x = min(max(point.x, pageBounds.minX), pageBounds.maxX)
+        point.y = min(max(point.y, pageBounds.minY), pageBounds.maxY)
+        let selection = edit.end == .start
+            ? edit.page.selection(from: point, to: edit.anchor)
+            : edit.page.selection(from: edit.anchor, to: point)
+        guard let selection,
+              !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+        let rects = TextLineGeometry.lineRects(for: selection, on: edit.page)
+        guard !rects.isEmpty else { return true }
+        editor.liveEdit(edit.annotation) { AnnotationFactory.setLines(rects, of: $0) }
+        return true
+    }
+
+    @discardableResult
+    func endRangeEdit() -> Bool {
+        guard rangeEdit != nil else { return false }
+        rangeEdit = nil
+        editor?.endLiveEdit(actionName: "Change Range")
+        return true
+    }
+
     func beginArea(at viewPoint: CGPoint) {
         guard let page = page(for: viewPoint, nearest: true) else { return }
         areaStart = (page, convert(viewPoint, to: page))
@@ -532,6 +603,7 @@ final class AnnotatingPDFView: PDFView {
             return
         }
         if tool == .area, beginResize(at: point) { return }
+        if beginRangeEdit(at: point) { return }
         if tool == .area {
             editor?.selectedAnnotation = nil
             editor?.noteEditingAnnotation = nil
@@ -587,6 +659,7 @@ final class AnnotatingPDFView: PDFView {
         let point = convert(event.locationInWindow, from: nil)
         if isInking { return continueInk(to: point) }
         if continueResize(to: point) { return }
+        if continueRangeEdit(to: point) { return }
         if isMarkingArea { return continueArea(to: point) }
         if continueMove(to: point) { return }
         super.mouseDragged(with: event)
@@ -613,7 +686,7 @@ final class AnnotatingPDFView: PDFView {
             endArea(at: convert(event.locationInWindow, from: nil))
             return
         }
-        if endMove() || endResize() { return }
+        if endMove() || endResize() || endRangeEdit() { return }
         super.mouseUp(with: event)
         if let press = markupPress {
             markupPress = nil
@@ -652,10 +725,12 @@ final class AnnotatingPDFView: PDFView {
         case .ink, .note:
             NSCursor.crosshair.set()
         case .highlight, .underline, .strikeOut:
-            NSCursor.iBeam.set()
+            (markupEnd(at: point) != nil ? NSCursor.resizeLeftRight : NSCursor.iBeam).set()
         case .select:
             if let handle = resizeHandle(at: point) {
                 handle.cursor.set()
+            } else if markupEnd(at: point) != nil {
+                NSCursor.resizeLeftRight.set()
             } else if isOverLink(point) {
                 NSCursor.pointingHand.set()
             } else if let annotation = userAnnotation(at: point) {
@@ -904,6 +979,13 @@ final class AnnotatingPDFView: PDFView {
             return
         }
 
+        // Dragging a range handle of the selected markup changes its range.
+        if gesture.state == .began, beginRangeEdit(at: location) { return }
+        if rangeEdit != nil {
+            if gesture.state == .changed { continueRangeEdit(to: location) } else { endRangeEdit() }
+            return
+        }
+
         // Text-markup sweep, like dragging a highlighter across the line.
         switch gesture.state {
         case .began:
@@ -963,6 +1045,11 @@ private final class MenuAction: NSObject {
     }
 }
 #endif
+
+/// Which end of a text markup's range a handle moves.
+enum MarkupEnd {
+    case start, end
+}
 
 /// The eight grips of a selected area: corners and edge midpoints.
 /// `x` and `y` say which sides it moves (-1 = left/bottom, 1 = right/top, 0 = neither), in page space.

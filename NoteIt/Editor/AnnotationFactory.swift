@@ -17,25 +17,65 @@ enum AnnotationFactory {
         for page in selection.pages {
             let rects = TextLineGeometry.lineRects(for: selection, on: page)
             guard let first = rects.first else { continue }
-            let bounds = rects.dropFirst().reduce(first) { $0.union($1) }
 
-            let annotation = PDFAnnotation(bounds: bounds, forType: subtype, withProperties: nil)
+            let annotation = PDFAnnotation(bounds: first, forType: subtype, withProperties: nil)
             annotation.color = color
-            // Quad points are relative to the annotation's origin, four per line:
-            // upper-left, upper-right, lower-left, lower-right.
-            annotation.quadrilateralPoints = rects.flatMap { r -> [NSValue] in
-                let r = r.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
-                return [
-                    NSValue(pdfPoint: CGPoint(x: r.minX, y: r.maxY)),
-                    NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.maxY)),
-                    NSValue(pdfPoint: CGPoint(x: r.minX, y: r.minY)),
-                    NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.minY)),
-                ]
-            }
+            setLines(rects, of: annotation)
             annotation.modificationDate = Date()
             result.append((page, annotation))
         }
         return result
+    }
+
+    /// Makes a text markup cover `rects` (one per line, page coordinates, in reading
+    /// order): its bounds enclose them and its quad points trace them.
+    static func setLines(_ rects: [CGRect], of annotation: PDFAnnotation) {
+        guard let first = rects.first else { return }
+        let bounds = rects.dropFirst().reduce(first) { $0.union($1) }
+        annotation.bounds = bounds
+        // Quad points are relative to the annotation's origin, four per line:
+        // upper-left, upper-right, lower-left, lower-right.
+        annotation.quadrilateralPoints = rects.flatMap { r -> [NSValue] in
+            let r = r.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+            return [
+                NSValue(pdfPoint: CGPoint(x: r.minX, y: r.maxY)),
+                NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.maxY)),
+                NSValue(pdfPoint: CGPoint(x: r.minX, y: r.minY)),
+                NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.minY)),
+            ]
+        }
+    }
+
+    /// Whether a new text markup should join `existing` rather than sit on top of it:
+    /// the same kind (highlight, underline...) and colour, with a line that overlaps or
+    /// touches one of the new mark's lines.
+    static func canMerge(_ existing: PDFAnnotation, with new: PDFAnnotation) -> Bool {
+        guard existing !== new, existing.isTextMarkup, existing.subtypeName == new.subtypeName,
+              sameColor(existing.color, new.color) else { return false }
+        let newLines = new.lineRects
+        return existing.lineRects.contains { line in
+            newLines.contains { other in
+                let overlap = min(line.maxY, other.maxY) - max(line.minY, other.minY)
+                let sameLine = overlap > 0.5 * min(line.height, other.height)
+                let gap = max(line.minX, other.minX) - min(line.maxX, other.maxX)
+                return sameLine && gap <= 2
+            }
+        }
+    }
+
+    private static func sameColor(_ a: PlatformColor, _ b: PlatformColor) -> Bool {
+        func rgba(_ color: PlatformColor) -> [CGFloat]? {
+            #if os(macOS)
+            guard let c = color.usingColorSpace(.sRGB) else { return nil }
+            return [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent]
+            #else
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+            return [r, g, b, a]
+            #endif
+        }
+        guard let x = rgba(a), let y = rgba(b) else { return false }
+        return zip(x, y).allSatisfy { abs($0 - $1) < 0.02 }
     }
 
     /// Joins pieces of the same visual line.

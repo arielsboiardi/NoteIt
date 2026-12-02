@@ -421,9 +421,17 @@ final class EditorState: ObservableObject {
         }
 
         var annotationFrame: CGRect?
+        var markupEnds: MarkupEnds?
         if let annotation = selectedAnnotation, let page = annotation.page {
             annotationFrame = view.swiftUIRect(fromPage: annotation.bounds, on: page)
+            // Handles at the start and end of selected text markup, to change its range.
+            let lines = annotation.lineRects
+            if annotation.isTextMarkup, let first = lines.first, let last = lines.last {
+                markupEnds = MarkupEnds(start: view.swiftUIRect(fromPage: first, on: page),
+                                        end: view.swiftUIRect(fromPage: last, on: page))
+            }
         }
+        overlay.updateMarkupEnds(markupEnds)
 
         var lines: [CGRect] = []
         if let selection = view.currentSelection,
@@ -539,7 +547,38 @@ final class EditorState: ObservableObject {
         var style = style(for: markupTool)
         if let color { style.color = color.platformColor }
         let items = AnnotationFactory.markup(subtype, for: selection, color: style.platformColor)
-        add(items, actionName: markupTool.title)
+        // Marks that overlap or touch one of the same kind and colour join it, so marking
+        // past the end of a highlight extends it instead of stacking a second one on top.
+        var added: [(PDFPage, PDFAnnotation)] = []
+        for (page, annotation) in items {
+            let joining = page.annotations.filter {
+                AnnotationFactory.canMerge($0, with: annotation)
+            }
+            guard let keeper = joining.first else {
+                added.append((page, annotation))
+                continue
+            }
+            // The new text plus every line of the marks it joins, as one selection.
+            let combined = selection.copy() as! PDFSelection
+            for existing in joining {
+                for line in existing.lineRects {
+                    if let piece = page.selection(for: line.insetBy(dx: 0.5, dy: line.height * 0.3)) {
+                        combined.add(piece)
+                    }
+                }
+            }
+            let rects = TextLineGeometry.lineRects(for: combined, on: page)
+            let notes = joining.map { note(of: $0) }.filter { !$0.isEmpty }
+            edit(keeper, actionName: markupTool.title) {
+                AnnotationFactory.setLines(rects, of: $0)
+                $0.contents = notes.isEmpty ? nil : notes.joined(separator: "\n\n")
+            }
+            let others = joining.dropFirst().map { (page, $0) }
+            if !others.isEmpty { remove(others, actionName: markupTool.title) }
+            if let view = pdfView { view.annotationsChanged(on: page) }
+        }
+        add(added, actionName: markupTool.title)
+        refreshOverlays()
     }
 
     func addNote(at point: CGPoint, on page: PDFPage) {
@@ -767,16 +806,20 @@ struct AnnotationSnapshot: Equatable {
     let color: PlatformColor
     let contents: String?
     let lineWidth: CGFloat
+    /// Text markup's quad points: the marked range.
+    let quadPoints: [CGPoint]?
 
     init(_ annotation: PDFAnnotation) {
         bounds = annotation.bounds
         color = annotation.color
         contents = annotation.contents
         lineWidth = annotation.lineWidth
+        quadPoints = annotation.isTextMarkup ? annotation.quadrilateralPoints?.map(\.pdfPoint) : nil
     }
 
     func apply(to annotation: PDFAnnotation) {
         annotation.bounds = bounds
+        if let quadPoints { annotation.quadrilateralPoints = quadPoints.map { NSValue(pdfPoint: $0) } }
         annotation.color = color
         annotation.contents = contents
         if annotation.supportsWidth { annotation.setLineWidth(lineWidth) }
@@ -795,6 +838,13 @@ final class OverlayState: ObservableObject {
     @Published private(set) var noteMarkers: [NoteMarker] = []
     /// What the open note card is attached to, if a card is open.
     @Published private(set) var noteCardAnchor: CGRect?
+
+    /// The first and last line of selected text markup, where its range handles sit.
+    @Published private(set) var markupEnds: MarkupEnds?
+
+    func updateMarkupEnds(_ ends: MarkupEnds?) {
+        if ends != markupEnds { markupEnds = ends }
+    }
 
     func updateNoteCard(_ anchor: CGRect?) {
         if anchor != noteCardAnchor { noteCardAnchor = anchor }
@@ -818,6 +868,12 @@ final class OverlayState: ObservableObject {
         if selectionLines != lines { selectionLines = lines }
         if linkPreview != link { linkPreview = link }
     }
+}
+
+/// The first and last marked line of selected text markup (overlay coordinates).
+struct MarkupEnds: Equatable {
+    let start: CGRect
+    let end: CGRect
 }
 
 /// A post-it beside the page for an annotation that has a note.

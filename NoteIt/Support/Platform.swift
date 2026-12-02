@@ -127,7 +127,9 @@ extension PDFAnnotation {
     /// so a resized area showed up small and off-centre. Without the saved picture,
     /// PDFKit draws it afresh (and saves a new one).
     func refreshAppearance() {
-        guard isArea else { return }
+        // Text markup loaded from a file has a saved picture too, which would keep showing
+        // the old range after its quads change.
+        guard isArea || isTextMarkup else { return }
         removeValue(forAnnotationKey: .appearanceDictionary)
     }
 

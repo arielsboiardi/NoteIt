@@ -71,6 +71,14 @@ struct CanvasOverlay: View {
             .allowsHitTesting(false)
         }
 
+        // Range handles on selected text markup, like a text selection's (dragging them is
+        // handled by the PDF view): a bar at the start with a knob above, and at the end
+        // with a knob below.
+        if let ends = overlay.markupEnds {
+            RangeHandle(line: ends.start, knobOnTop: true)
+            RangeHandle(line: ends.end, knobOnTop: false)
+        }
+
         // Post-its beside the text for annotations with a note.
         ForEach(overlay.noteMarkers) { marker in
             Button {
@@ -336,6 +344,31 @@ private struct AnnotationBar: View {
 }
 
 /// A small post-it: a square note with a folded corner, in the annotation's colour.
+/// One end of a text range: a thin bar the height of the line, with a round knob.
+private struct RangeHandle: View {
+    /// The line it ends, in overlay coordinates.
+    let line: CGRect
+    let knobOnTop: Bool
+
+    private let knob: CGFloat = 9
+
+    var body: some View {
+        let x = knobOnTop ? line.minX : line.maxX
+        ZStack {
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(width: 2, height: line.height + 2)
+                .position(x: x, y: line.midY)
+            Circle()
+                .fill(Color.accentColor)
+                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                .frame(width: knob, height: knob)
+                .position(x: x, y: knobOnTop ? line.minY - knob / 2 : line.maxY + knob / 2)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 struct PostItIcon: View {
     let color: Color
     var size: CGFloat = 18

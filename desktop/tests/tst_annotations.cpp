@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Annotations in the engine: creating, editing, undo and redo, and saving; every file
+// is reopened to check what was written.
+
+#include "PdfDocument.h"
+#include "engine/MuDocument.h"
+
+#include <QFile>
+#include <QGuiApplication>
+#include <QImage>
+#include <QTemporaryDir>
+#include <QtTest>
+
+namespace {
+
+const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
+const QColor kYellow = QColor::fromRgbF(1, 0.82f, 0.10f);
+const QColor kBlue = QColor::fromRgbF(0.20f, 0.52f, 0.98f);
+
+// Line 1 of text.pdf: baseline 187 points from the top, starting 72 from the left.
+const QRectF kLine1(72, 175, 200, 15);
+const QRectF kLine2(72, 192, 150, 15);
+
+bool near(qreal a, qreal b, qreal tolerance = 0.6) { return std::abs(a - b) <= tolerance; }
+
+bool near(const QRectF &a, const QRectF &b, qreal tolerance = 0.6)
+{
+    return near(a.left(), b.left(), tolerance) && near(a.top(), b.top(), tolerance)
+        && near(a.right(), b.right(), tolerance) && near(a.bottom(), b.bottom(), tolerance);
+}
+
+bool near(const QColor &a, const QColor &b)
+{
+    return near(a.redF(), b.redF(), 0.01) && near(a.greenF(), b.greenF(), 0.01)
+        && near(a.blueF(), b.blueF(), 0.01);
+}
+
+/// How many pixels in `rect` (points) differ from white, at 1 pixel per point.
+int inked(const QImage &image, const QRectF &rect)
+{
+    int count = 0;
+    const QRect r = rect.toAlignedRect().intersected(image.rect());
+    for (int y = r.top(); y <= r.bottom(); ++y)
+        for (int x = r.left(); x <= r.right(); ++x)
+            if (image.pixel(x, y) != qRgb(255, 255, 255))
+                ++count;
+    return count;
+}
+
+} // namespace
+
+class AnnotationsTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init();
+
+    void createsEachKind();
+    void savesAndReopens();
+    void savedFileHasNoAuthor();
+    void editsAnnotations();
+    void undoesAndRedoes();
+    void groupsChanges();
+    void tracksModified();
+    void redrawsChangedPages();
+    void lockedDocumentCantBeAnnotated();
+
+    // The document as QML sees it
+    void documentSavesByItself();
+    void documentSavesWhenClosed();
+    void documentGroupsDrags();
+
+private:
+    std::shared_ptr<MuDocument> openCopy();
+    std::shared_ptr<MuDocument> reopen();
+
+    QTemporaryDir m_dir;
+    QString m_path;
+};
+
+void AnnotationsTest::init()
+{
+    // Each test works on its own copy: the fixtures are never written.
+    QVERIFY(m_dir.isValid());
+    m_path = m_dir.filePath(QStringLiteral("%1.pdf").arg(QTest::currentTestFunction()));
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kText, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+}
+
+std::shared_ptr<MuDocument> AnnotationsTest::openCopy()
+{
+    QString error;
+    auto doc = MuDocument::open(m_path, &error);
+    if (!doc)
+        qWarning() << error;
+    return doc;
+}
+
+std::shared_ptr<MuDocument> AnnotationsTest::reopen()
+{
+    return openCopy();
+}
+
+void AnnotationsTest::createsEachKind()
+{
+    auto doc = openCopy();
+    QVERIFY(doc);
+    QVERIFY(doc->canAnnotate());
+    QVERIFY(doc->annotations(0).isEmpty());
+
+    const int highlight = doc->addMarkup(0, MuDocument::AnnotationKind::Highlight, {kLine1, kLine2}, kYellow);
+    const int underline = doc->addMarkup(0, MuDocument::AnnotationKind::Underline, {kLine1}, kBlue);
+    const int strike = doc->addMarkup(0, MuDocument::AnnotationKind::StrikeOut, {kLine2}, Qt::red);
+    const int note = doc->addNote(0, QPointF(400, 300), kYellow, QStringLiteral("A note"));
+    const int ink = doc->addInk(0, {{QPointF(100, 400), QPointF(150, 420), QPointF(200, 400)}}, kBlue, 2);
+    const int area = doc->addArea(0, QRectF(100, 500, 200, 100), Qt::red, 2);
+    for (int id : {highlight, underline, strike, note, ink, area})
+        QVERIFY(id > 0);
+
+    const auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 6);
+    QCOMPARE(list[0].kind, MuDocument::AnnotationKind::Highlight);
+    QCOMPARE(list[0].subtype, QStringLiteral("Highlight"));
+    QCOMPARE(list[0].lines.size(), 2);
+    QVERIFY(near(list[0].lines[0], kLine1));
+    QVERIFY(near(list[0].lines[1], kLine2));
+    QVERIFY(near(list[0].color, kYellow));
+    QCOMPARE(list[1].kind, MuDocument::AnnotationKind::Underline);
+    QCOMPARE(list[2].kind, MuDocument::AnnotationKind::StrikeOut);
+
+    QCOMPARE(list[3].kind, MuDocument::AnnotationKind::Note);
+    QCOMPARE(list[3].contents, QStringLiteral("A note"));
+    QVERIFY(near(list[3].rect, QRectF(390, 290, 20, 20)));
+
+    QCOMPARE(list[4].kind, MuDocument::AnnotationKind::Ink);
+    QCOMPARE(list[4].strokes.size(), 1);
+    QCOMPARE(list[4].strokes[0].size(), 3);
+    QVERIFY(near(list[4].strokes[0][1].x(), 150) && near(list[4].strokes[0][1].y(), 420));
+    QVERIFY(near(list[4].width, 2));
+
+    QCOMPARE(list[5].kind, MuDocument::AnnotationKind::Area);
+    QVERIFY(near(list[5].rect, QRectF(99, 499, 202, 102)));
+    QVERIFY(near(list[5].width, 2));
+    QVERIFY(list[5].modified.isValid());
+
+    // Other pages are untouched.
+    QVERIFY(doc->annotations(1).isEmpty());
+
+    // Saved and reopened, all six read back the same.
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    QCOMPARE(reopen()->annotations(0).size(), 6);
+    // To check the file in other readers: NOTEIT_KEEP_SAVED=<path> keeps a copy.
+    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED");
+    if (!keep.isEmpty()) {
+        QFile::remove(keep);
+        QVERIFY(QFile::copy(m_path, keep));
+    }
+    // Nothing is created from nothing.
+    QCOMPARE(doc->addMarkup(0, MuDocument::AnnotationKind::Highlight, {}, kYellow), 0);
+    QCOMPARE(doc->addInk(0, {{QPointF(1, 1)}}, kBlue, 2), 0);
+    QCOMPARE(doc->addNote(99, QPointF(1, 1), kYellow), 0);
+}
+
+void AnnotationsTest::savesAndReopens()
+{
+    {
+        auto doc = openCopy();
+        doc->addMarkup(0, MuDocument::AnnotationKind::Highlight, {kLine1}, kYellow);
+        doc->addNote(1, QPointF(300, 300), kBlue, QStringLiteral("Ünïcode ✓ 注"));
+        doc->addArea(1, QRectF(100, 500, 200, 100), Qt::red, 3);
+        QString error;
+        QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+        QVERIFY(!doc->isModified());
+        // Still usable after saving.
+        QVERIFY(doc->addMarkup(0, MuDocument::AnnotationKind::Underline, {kLine2}, kBlue) > 0);
+    }
+    auto doc = reopen();
+    QVERIFY(doc);
+    QCOMPARE(doc->pageCount(), 12);
+    const auto first = doc->annotations(0);
+    QCOMPARE(first.size(), 1);
+    QVERIFY(near(first[0].lines.value(0), kLine1));
+    QVERIFY(near(first[0].color, kYellow));
+    const auto second = doc->annotations(1);
+    QCOMPARE(second.size(), 2);
+    QCOMPARE(second[0].contents, QStringLiteral("Ünïcode ✓ 注"));
+    QVERIFY(near(second[1].width, 3));
+    // The text is still there.
+    QVERIFY(doc->hasTextAt(0, QPointF(80, 183)));
+}
+
+void AnnotationsTest::savedFileHasNoAuthor()
+{
+    auto doc = openCopy();
+    doc->addMarkup(0, MuDocument::AnnotationKind::Highlight, {kLine1}, kYellow);
+    doc->addNote(0, QPointF(300, 300), kBlue, QStringLiteral("x"));
+    QString error;
+    QVERIFY(doc->save(m_path, &error));
+    QFile file(m_path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray bytes = file.readAll();
+    // Only what isn't compressed can be checked here; NOTEIT_KEEP_SAVED (above) gives a
+    // file to check in other readers.
+    QVERIFY(!bytes.contains("/T ("));
+    QVERIFY(bytes.startsWith("%PDF-"));
+}
+
+void AnnotationsTest::editsAnnotations()
+{
+    auto doc = openCopy();
+    const int area = doc->addArea(0, QRectF(100, 500, 200, 100), Qt::red, 2);
+    const int ink = doc->addInk(0, {{QPointF(100, 400), QPointF(200, 400)}, {QPointF(100, 420), QPointF(200, 430)}}, kBlue, 2);
+    const int note = doc->addNote(0, QPointF(400, 300), kYellow);
+
+    QVERIFY(doc->setAnnotationColor(0, area, kBlue));
+    QVERIFY(doc->setAnnotationWidth(0, area, 6));
+    auto a = doc->annotations(0)[0];
+    QVERIFY(near(a.color, kBlue));
+    QVERIFY(near(a.width, 6));
+    // The line stays centred on the same box.
+    QVERIFY(near(a.rect, QRectF(97, 497, 206, 106)));
+
+    QVERIFY(doc->setAreaRect(0, area, QRectF(50, 50, 100, 80)));
+    QVERIFY(near(doc->annotations(0)[0].rect, QRectF(47, 47, 106, 86)));
+
+    QVERIFY(doc->moveAnnotation(0, ink, QPointF(10, -20)));
+    const auto moved = doc->annotations(0)[1];
+    QCOMPARE(moved.strokes.size(), 2);
+    QVERIFY(near(moved.strokes[0][0].x(), 110) && near(moved.strokes[0][0].y(), 380));
+    QVERIFY(near(moved.strokes[1][1].x(), 210) && near(moved.strokes[1][1].y(), 410));
+
+    QVERIFY(doc->moveAnnotation(0, note, QPointF(-100, 0)));
+    QVERIFY(near(doc->annotations(0)[2].rect, QRectF(290, 290, 20, 20)));
+    QVERIFY(doc->setAnnotationContents(0, note, QStringLiteral("Edited")));
+    QCOMPARE(doc->annotations(0)[2].contents, QStringLiteral("Edited"));
+
+    QVERIFY(doc->removeAnnotation(0, ink));
+    QCOMPARE(doc->annotations(0).size(), 2);
+    QVERIFY(!doc->removeAnnotation(0, ink));
+    QVERIFY(!doc->setAnnotationColor(1, area, kBlue)); // wrong page
+}
+
+void AnnotationsTest::undoesAndRedoes()
+{
+    auto doc = openCopy();
+    QVERIFY(!doc->canUndo());
+    const int id = doc->addArea(0, QRectF(100, 500, 200, 100), Qt::red, 2);
+    QVERIFY(doc->canUndo());
+    QCOMPARE(doc->undoName(), QStringLiteral("Mark Area"));
+    QVERIFY(doc->setAnnotationColor(0, id, kBlue));
+    QCOMPARE(doc->undoName(), QStringLiteral("Change Colour"));
+
+    QVERIFY(doc->undo());
+    QVERIFY(near(doc->annotations(0)[0].color, QColor(Qt::red)));
+    QCOMPARE(doc->redoName(), QStringLiteral("Change Colour"));
+    QVERIFY(doc->undo());
+    QVERIFY(doc->annotations(0).isEmpty());
+    QVERIFY(!doc->canUndo());
+    QVERIFY(doc->redo());
+    QCOMPARE(doc->annotations(0).size(), 1);
+    QVERIFY(doc->redo());
+    QVERIFY(near(doc->annotations(0)[0].color, kBlue));
+    QVERIFY(!doc->canRedo());
+
+    // A new edit after undoing drops the redo.
+    QVERIFY(doc->undo());
+    QVERIFY(doc->removeAnnotation(0, id));
+    QVERIFY(!doc->canRedo());
+    QVERIFY(doc->annotations(0).isEmpty());
+}
+
+void AnnotationsTest::groupsChanges()
+{
+    auto doc = openCopy();
+    const int id = doc->addInk(0, {{QPointF(100, 400), QPointF(200, 400)}}, kBlue, 2);
+    // A drag moves many times but undoes as one step.
+    doc->beginChanges(QStringLiteral("Move"));
+    for (int i = 0; i < 5; ++i)
+        QVERIFY(doc->moveAnnotation(0, id, QPointF(2, 0)));
+    doc->endChanges();
+    QVERIFY(near(doc->annotations(0)[0].strokes[0][0].x(), 110));
+    QCOMPARE(doc->undoName(), QStringLiteral("Move"));
+    QVERIFY(doc->undo());
+    QVERIFY(near(doc->annotations(0)[0].strokes[0][0].x(), 100));
+    QVERIFY(doc->undo());
+    QVERIFY(doc->annotations(0).isEmpty());
+}
+
+void AnnotationsTest::tracksModified()
+{
+    auto doc = openCopy();
+    QVERIFY(!doc->isModified());
+    doc->addNote(0, QPointF(300, 300), kYellow);
+    QVERIFY(doc->isModified());
+    QVERIFY(doc->undo());
+    QVERIFY(!doc->isModified());
+    QVERIFY(doc->redo());
+    QString error;
+    QVERIFY(doc->save(m_path, &error));
+    QVERIFY(!doc->isModified());
+    QVERIFY(doc->undo());
+    QVERIFY(doc->isModified());
+    QVERIFY(doc->redo());
+    QVERIFY(!doc->isModified());
+
+    // Undoing past the saved state and editing: that state can't be reached again.
+    QVERIFY(doc->undo());
+    doc->addArea(0, QRectF(10, 10, 50, 50), Qt::red, 2);
+    QVERIFY(doc->isModified());
+    QVERIFY(doc->undo());
+    QVERIFY(doc->isModified());
+}
+
+void AnnotationsTest::redrawsChangedPages()
+{
+    auto doc = openCopy();
+    const quint64 first = doc->pageRevision(0), second = doc->pageRevision(1);
+    QString error;
+    // Above the title box: blank on every page.
+    const QRectF box(100, 12, 300, 36);
+    QCOMPARE(inked(doc->render(0, 1, &error), box), 0);
+
+    const int id = doc->addArea(0, box, Qt::red, 4);
+    QVERIFY(doc->pageRevision(0) != first);
+    QCOMPARE(doc->pageRevision(1), second);
+    // The cached drawing is replaced: the new one shows the annotation.
+    QVERIFY(inked(doc->render(0, 1, &error), box.adjusted(-3, -3, 3, 3)) > 500);
+
+    const quint64 afterAdd = doc->pageRevision(0);
+    QVERIFY(doc->undo());
+    QVERIFY(doc->pageRevision(0) != afterAdd);
+    QVERIFY(doc->pageRevision(1) != second);
+    QCOMPARE(inked(doc->render(0, 1, &error), box.adjusted(-3, -3, 3, 3)), 0);
+    Q_UNUSED(id);
+}
+
+void AnnotationsTest::lockedDocumentCantBeAnnotated()
+{
+    QString error;
+    auto doc = MuDocument::open(QStringLiteral(NOTEIT_TEST_DATA "/locked.pdf"), &error);
+    QVERIFY(doc);
+    QVERIFY(!doc->canAnnotate());
+    QCOMPARE(doc->addNote(0, QPointF(10, 10), kYellow), 0);
+    QVERIFY(!doc->save(m_path, &error));
+}
+
+void AnnotationsTest::documentSavesByItself()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    QCOMPARE(doc.status(), PdfDocument::Ready);
+    QVERIFY(doc.canAnnotate());
+    QSignalSpy pages(&doc, &PdfDocument::pagesChanged);
+    const int revision = doc.revision();
+    const QString pageRevision = doc.pageRevision(2), otherRevision = doc.pageRevision(3);
+
+    const QVariantList lines{QVariantMap{{"x", 72}, {"y", 175}, {"width", 200}, {"height", 15}}};
+    const int id = doc.addMarkup(2, QStringLiteral("highlight"), lines, kYellow);
+    QVERIFY(id > 0);
+    QVERIFY(doc.revision() != revision);
+    QVERIFY(doc.pageRevision(2) != pageRevision);
+    QCOMPARE(doc.pageRevision(3), otherRevision);
+    QCOMPARE(pages.size(), 1);
+    QCOMPARE(pages[0][0].toInt(), 2);
+    QVERIFY(doc.isModified());
+    QCOMPARE(doc.undoName(), QStringLiteral("Highlight"));
+
+    const QVariantList list = doc.annotations(2);
+    QCOMPARE(list.size(), 1);
+    const QVariantMap a = list[0].toMap();
+    QCOMPARE(a["kind"].toString(), QStringLiteral("highlight"));
+    QCOMPARE(a["id"].toInt(), id);
+    QCOMPARE(a["lines"].toList().size(), 1);
+
+    // Saved shortly after, without being asked.
+    QTRY_VERIFY_WITH_TIMEOUT(!doc.isModified(), 5000);
+    QString error;
+    QCOMPARE(MuDocument::open(m_path, &error)->annotations(2).size(), 1);
+}
+
+void AnnotationsTest::documentSavesWhenClosed()
+{
+    {
+        PdfDocument doc;
+        doc.setSource(QUrl::fromLocalFile(m_path));
+        QVERIFY(doc.addNote(0, QPointF(300, 300), kYellow, QStringLiteral("Bye")) > 0);
+        QVERIFY(doc.isModified());
+    }
+    QString error;
+    const auto list = MuDocument::open(m_path, &error)->annotations(0);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list[0].contents, QStringLiteral("Bye"));
+}
+
+void AnnotationsTest::documentGroupsDrags()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const QVariantList stroke{QPointF(100, 400), QPointF(200, 400)};
+    const int id = doc.addInk(0, {QVariant(stroke)}, kBlue, 2);
+    QVERIFY(id > 0);
+    QVERIFY(doc.save());
+    QVERIFY(!doc.isModified());
+
+    QSignalSpy history(&doc, &PdfDocument::historyChanged);
+    doc.beginChanges(QStringLiteral("Move"));
+    QVERIFY(!doc.canUndo()); // not in the middle of a drag
+    for (int i = 0; i < 4; ++i)
+        QVERIFY(doc.moveAnnotation(0, id, 5, 5));
+    QCOMPARE(history.size(), 0);
+    doc.endChanges();
+    QCOMPARE(history.size(), 1);
+    QCOMPARE(doc.undoName(), QStringLiteral("Move"));
+    QVERIFY(doc.undo());
+    const QVariantList strokes = doc.annotations(0)[0].toMap()["strokes"].toList();
+    QVERIFY(near(strokes[0].toList()[0].toPointF().x(), 100));
+    QVERIFY(!doc.isModified()); // back where it was saved
+}
+
+QTEST_GUILESS_MAIN(AnnotationsTest)
+#include "tst_annotations.moc"

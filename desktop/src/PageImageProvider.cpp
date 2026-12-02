@@ -91,9 +91,9 @@ PageImageProvider::PageImageProvider()
 
 QQuickImageResponse *PageImageProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
-    // id: "<docId>/<page>[/<appearance>]", optionally followed by "?…": "?clip=x,y,w,h"
-    // draws only that part of the page (in points); anything else just makes a distinct
-    // cache key.
+    // id: "<docId>/<page>[/<appearance>[/<revision>]]", optionally followed by "?…":
+    // "?clip=x,y,w,h" draws only that part of the page (in points). The revision, and
+    // anything else after "?", only make a distinct cache key.
     const QString path = id.section(QLatin1Char('?'), 0, 0);
     const QString query = id.section(QLatin1Char('?'), 1);
     QRectF clip;

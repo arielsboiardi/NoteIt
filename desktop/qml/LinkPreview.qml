@@ -53,6 +53,7 @@ Item {
             smooth: true
             source: card.hasImage && card.document
                 ? "image://pages/" + card.document.docId + "/" + card.preview.page + "/" + AppSettings.pageAppearance
+                  + "/" + (card.document.revision, card.document.pageRevision(card.preview.page))
                   + "?clip=" + [card.preview.x, card.preview.y, card.preview.width, card.preview.height].join(",")
                 : ""
             sourceSize.width: card.hasImage ? Math.ceil(card.preview.displayWidth * Math.max(2, Screen.devicePixelRatio)) : 0

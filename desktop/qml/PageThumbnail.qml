@@ -44,7 +44,9 @@ Item {
                 anchors.fill: parent
                 asynchronous: true
                 source: "image://pages/" + thumbnail.document.docId + "/" + thumbnail.page + "/"
-                        + AppSettings.pageAppearance + "?thumb"
+                        + AppSettings.pageAppearance + "/"
+                        + (thumbnail.document.revision, thumbnail.document.pageRevision(thumbnail.page)) + "?thumb"
+                retainWhileLoading: true
                 // One size for the sidebar and the overview, so they share the cache.
                 sourceSize.width: 240
                 smooth: true

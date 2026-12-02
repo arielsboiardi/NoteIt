@@ -5,7 +5,11 @@
 #include "SearchModel.h"
 
 #include <QObject>
+#include <QColor>
+#include <QPointF>
+#include <QRectF>
 #include <QSizeF>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -34,6 +38,15 @@ class PdfDocument : public QObject
     Q_PROPERTY(QString filePath READ filePath NOTIFY sourceChanged)
     Q_PROPERTY(OutlineModel *outline READ outline CONSTANT)
     Q_PROPERTY(SearchModel *search READ search CONSTANT)
+
+    // Annotations (see "Annotations" below)
+    Q_PROPERTY(bool canAnnotate READ canAnnotate NOTIFY statusChanged)
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
+    Q_PROPERTY(QString undoName READ undoName NOTIFY historyChanged)
+    Q_PROPERTY(QString redoName READ redoName NOTIFY historyChanged)
+    Q_PROPERTY(bool modified READ isModified NOTIFY historyChanged)
 
 public:
     enum Status { Null, Ready, NeedsPassword, Error };
@@ -75,16 +88,73 @@ public:
     /// row { label, value }. Rows without a value are left out.
     Q_INVOKABLE QVariantList info() const;
 
+    // ---- Annotations ----
+    //
+    // Pages and annotations use points from the page's top-left corner. Annotations are
+    // identified by `id` within their page. Every change can be undone, and is saved to
+    // the file shortly after (and when the document closes).
+
+    bool canAnnotate() const;
+    /// Changes whenever a page's drawing changes. Page images add
+    /// pageRevision(page) to their URL, which bindings re-read when this changes.
+    int revision() const { return m_revision; }
+    Q_INVOKABLE QString pageRevision(int page) const;
+
+    /// The page's annotations, in drawing order: { id, kind ("highlight", "underline",
+    /// "strikeout", "note", "ink", "area" or "other"), subtype (the PDF's name),
+    /// x, y, width, height, lines: [rect], strokes: [[point]], color, lineWidth,
+    /// contents, modified (a date, or undefined) }.
+    Q_INVOKABLE QVariantList annotations(int page) const;
+
+    /// Each returns the new annotation's id, or 0 if nothing was made. `kind` is
+    /// "highlight", "underline" or "strikeout"; `lines` are rectangles, one per line.
+    Q_INVOKABLE int addMarkup(int page, const QString &kind, const QVariantList &lines, const QColor &color);
+    Q_INVOKABLE int addNote(int page, QPointF centre, const QColor &color, const QString &text = {});
+    /// `strokes`: a list of lists of points.
+    Q_INVOKABLE int addInk(int page, const QVariantList &strokes, const QColor &color, qreal lineWidth);
+    Q_INVOKABLE int addArea(int page, QRectF rect, const QColor &color, qreal lineWidth);
+
+    Q_INVOKABLE bool setAnnotationColor(int page, int id, const QColor &color);
+    Q_INVOKABLE bool setAnnotationLineWidth(int page, int id, qreal lineWidth);
+    Q_INVOKABLE bool setAnnotationContents(int page, int id, const QString &text);
+    Q_INVOKABLE bool moveAnnotation(int page, int id, qreal dx, qreal dy);
+    Q_INVOKABLE bool setAreaRect(int page, int id, QRectF rect);
+    Q_INVOKABLE bool removeAnnotation(int page, int id);
+
+    /// Changes between these two calls undo as one step called `name` (a drag, say).
+    Q_INVOKABLE void beginChanges(const QString &name);
+    Q_INVOKABLE void endChanges();
+
+    bool canUndo() const;
+    bool canRedo() const;
+    QString undoName() const;
+    QString redoName() const;
+    bool isModified() const;
+    Q_INVOKABLE bool undo();
+    Q_INVOKABLE bool redo();
+    /// Saves now (it happens on its own shortly after each change). Returns false and
+    /// emits saveFailed if the file can't be written.
+    Q_INVOKABLE bool save();
+
     /// The engine document, once it is ready (for C++ helpers like TextSelection).
     std::shared_ptr<MuDocument> engine() const { return m_status == Ready ? m_doc : nullptr; }
 
 signals:
     void sourceChanged();
     void statusChanged();
+    /// Pages were drawn differently: `page`, or every page when -1.
+    void pagesChanged(int page);
+    void revisionChanged();
+    /// `page`'s annotations changed, or every page's when -1.
+    void annotationsChanged(int page);
+    void historyChanged();
+    void saveFailed(const QString &error);
 
 private:
     void close();
     void setStatus(Status status, const QString &error = {});
+    /// After an edit of `page` (-1: any page) that succeeded.
+    void edited(int page);
 
     QUrl m_source;
     Status m_status = Null;
@@ -94,4 +164,7 @@ private:
     OutlineModel m_outline;
     SearchModel m_search;
     std::unique_ptr<LinkPreviewer> m_previewer;
+    int m_revision = 0;
+    int m_openChanges = 0;
+    QTimer m_autosave;
 };

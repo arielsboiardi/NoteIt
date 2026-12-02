@@ -152,7 +152,9 @@ ListView {
 
         property int page: 0
         readonly property size points: view.document.pageSize(page)
+        // The last part changes when the page is edited, so it is drawn again.
         readonly property string url: "image://pages/" + view.document.docId + "/" + page + "/" + AppSettings.pageAppearance
+                                      + "/" + (view.document.revision, view.document.pageRevision(page))
         readonly property var links: view.document.status === PdfDocument.Ready ? view.document.links(page) : []
 
         /// The index of the link at (x, y) in page points, or -1.
@@ -176,6 +178,7 @@ ListView {
             source: pageView.url + "?preview"
             sourceSize.width: 180
             smooth: true
+            retainWhileLoading: true
         }
 
         Image {
@@ -186,7 +189,9 @@ ListView {
             source: pageView.url
             sourceSize.width: Math.round(pageView.points.width * view.renderZoom * Screen.devicePixelRatio)
             smooth: true
-            visible: status === Image.Ready
+            // The last drawing stays up while the page is drawn again after a change.
+            retainWhileLoading: true
+            visible: status === Image.Ready || status === Image.Loading
         }
 
         Rectangle {
@@ -442,7 +447,8 @@ ListView {
                 asynchronous: true
                 smooth: true
                 source: loupe.at ? "image://pages/" + view.document.docId + "/" + loupe.at.page + "/"
-                                   + AppSettings.pageAppearance : ""
+                                   + AppSettings.pageAppearance + "/"
+                                   + (view.document.revision, view.document.pageRevision(loupe.at.page)) : ""
                 sourceSize.width: Math.min(8192, Math.round(loupe.points.width * loupe.scale * Screen.devicePixelRatio))
                 width: loupe.points.width * loupe.scale
                 height: loupe.points.height * loupe.scale

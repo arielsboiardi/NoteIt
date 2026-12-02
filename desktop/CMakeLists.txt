@@ -184,6 +184,15 @@ if(NOTEIT_BUILD_TESTS)
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;NOTEIT_PLATFORM=linux")
         endif()
     endforeach()
+
+    # The engine alone: no interface, so no platform variants.
+    qt_add_executable(tst_annotations tests/tst_annotations.cpp)
+    target_link_libraries(tst_annotations PRIVATE noteit_core Qt6::Test)
+    target_compile_definitions(tst_annotations PRIVATE
+        NOTEIT_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    set_target_properties(tst_annotations PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
+    add_test(NAME annotations COMMAND tst_annotations)
+    set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 include(GNUInstallDirs)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QColor>
+#include <QDateTime>
 #include <QImage>
 #include <QList>
 #include <QtNumeric>
@@ -117,6 +119,72 @@ public:
     /// The text inside `rect`.
     QString textInRect(int index, QRectF rect) const;
 
+    // ---- Annotations -------------------------------------------------------------
+    // Standard PDF annotations, as the Apple app writes them (see AnnotationFactory.swift).
+    // Every change is one undo step; changes are saved with save().
+
+    enum class AnnotationKind { Highlight, Underline, StrikeOut, Note, Ink, Area, Other };
+
+    struct Annotation
+    {
+        /// The annotation's PDF object number: stays the same through edits, undo and
+        /// saving, so the interface can keep hold of an annotation by it.
+        int id = 0;
+        AnnotationKind kind = AnnotationKind::Other;
+        QString subtype;               ///< the PDF subtype, e.g. "Highlight", "FreeText"
+        QRectF rect;
+        QList<QRectF> lines;           ///< text markup: the marked part of each line
+        QList<QList<QPointF>> strokes; ///< ink
+        QColor color;
+        qreal width = 0;               ///< border or pen width, in points
+        QString contents;              ///< a note's text, or a comment on any annotation
+        QDateTime modified;
+    };
+
+    /// Whether annotations can be added (PDFs only, not other formats MuPDF opens).
+    bool canAnnotate() const;
+    /// The page's annotations, in drawing order. Links, form fields and popups are left out.
+    QList<Annotation> annotations(int index) const;
+
+    /// Text markup over `lines` (one rectangle per line, as for a text selection).
+    /// These return the new annotation's id, or 0 on failure.
+    int addMarkup(int index, AnnotationKind kind, const QList<QRectF> &lines, const QColor &color);
+    /// A sticky note centred on `centre`.
+    int addNote(int index, QPointF centre, const QColor &color, const QString &text = {});
+    int addInk(int index, const QList<QList<QPointF>> &strokes, const QColor &color, qreal width);
+    /// An outlined rectangle; the line is centred on `rect`.
+    int addArea(int index, QRectF rect, const QColor &color, qreal width);
+
+    bool setAnnotationColor(int index, int id, const QColor &color);
+    bool setAnnotationWidth(int index, int id, qreal width);
+    bool setAnnotationContents(int index, int id, const QString &text);
+    /// Moves a note, ink or area annotation.
+    bool moveAnnotation(int index, int id, QPointF delta);
+    /// Resizes an area (the rectangle the line is centred on).
+    bool setAreaRect(int index, int id, QRectF rect);
+    bool removeAnnotation(int index, int id);
+
+    /// Groups the changes until endChanges() into one undo step named `name` (e.g. a
+    /// drag that moves an annotation in many small steps).
+    void beginChanges(const QString &name);
+    void endChanges();
+
+    bool canUndo() const;
+    bool canRedo() const;
+    /// The names of the steps undo() and redo() would take, e.g. "Highlight".
+    QString undoName() const;
+    QString redoName() const;
+    bool undo();
+    bool redo();
+
+    /// Counts changes to the page's annotations, for redrawing what changed.
+    quint64 pageRevision(int index) const;
+    /// Whether there are changes since opening or the last save.
+    bool isModified() const;
+    /// Writes the document to `path`, replacing the file safely (a full rewrite to a
+    /// temporary file, then renamed over it).
+    bool save(const QString &path, QString *error);
+
 private:
     MuDocument() = default;
     /// Reads the page count and sizes. Called once the document is unlocked.
@@ -149,5 +217,20 @@ private:
 
     /// Links per page, read on first use. Guarded by m_mutex.
     mutable std::map<int, QList<Link>> m_links;
+
+    // Editing, all under m_textMutex then m_mutex (they drop cached text and lists).
+    template<typename Edit>
+    bool editPage(int index, const char *name, Edit &&edit);
+    template<typename Edit>
+    bool editAnnotation(int index, int id, const char *name, Edit &&edit);
+    /// Drops what was drawn or read from page `index` (-1: every page).
+    void pageChanged(int index);
+    /// The position in the undo history, and the one at the last save (-1: none matches).
+    int undoPosition() const;
+    int m_savedPosition = 0;
+    int m_openChanges = 0;
+    QByteArray m_changesName;
+    std::map<int, quint64> m_pageRevisions;
+    quint64 m_allPagesRevision = 0;
     static constexpr std::size_t kMaxCachedTexts = 24;
 };

@@ -33,11 +33,8 @@ QtObject {
     readonly property color island: dark ? "#333333" : "#f3f5f7"
     /// How opaque the chrome over the pages is: pages scrolled under it show through
     /// faintly. Menus and popups stay opaque.
-    readonly property real islandOpacity: 0.9   // toolbar islands, sidebar
-    readonly property real tabBarOpacity: 0.97
-    /// The hairline around the selected tab, which keeps it apart from the strip when a
-    /// page showing through brings their colours together (dark mode, white pages).
-    readonly property color tabEdge: dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+    readonly property real islandOpacity: 0.92  // islands, sidebar
+    readonly property real tabBarOpacity: 0.97  // top menu bar
     readonly property color islandEdge: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.16)
     readonly property color islandShadow: dark ? Qt.rgba(0, 0, 0, 0.45) : Qt.rgba(0, 0, 0, 0.16)
     readonly property color paperEdge: dark ? Qt.rgba(0, 0, 0, 0.5) : Qt.rgba(0, 0, 0, 0.12)

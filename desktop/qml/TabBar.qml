@@ -254,10 +254,7 @@ Rectangle {
             anchors.fill: parent
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
-                // The outline runs up from the left flare, over the top and down to the
-                // right one; the bottom stays open onto the page area.
-                strokeWidth: tab.selected ? 1 : -1
-                strokeColor: Theme.tabEdge
+                strokeWidth: -1
                 fillColor: tab.selected ? tab.fill
                          : tab.hovered ? Qt.rgba(tab.fill.r, tab.fill.g, tab.fill.b, 0.45)
                          : "transparent"

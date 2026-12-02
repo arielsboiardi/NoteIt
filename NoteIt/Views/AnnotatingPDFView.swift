@@ -314,21 +314,33 @@ final class AnnotatingPDFView: PDFView {
     // MARK: Changing the range of text markup
 
     /// The range handle of the selected text markup under a point (view coordinates):
-    /// a bar at the start of its first line or the end of its last, with a knob beyond.
+    /// a bar at the start of its first line or the end of its last.
     func markupEnd(at viewPoint: CGPoint) -> MarkupEnd? {
         guard let annotation = editor?.selectedAnnotation, annotation.isTextMarkup,
               let page = annotation.page else { return nil }
         let lines = annotation.lineRects
         guard let first = lines.first, let last = lines.last else { return nil }
         let reach: CGFloat = 7 // view points
-        func distance(to x: CGFloat, along line: CGRect) -> CGFloat? {
+        // The handle's triangle sits outside the line: above it at the start, below at
+        // the end (view space has y up on the Mac and down on iOS).
+        let triangle = RangeHandleMetrics.triangleHeight + 2
+        func distance(to x: CGFloat, along line: CGRect, start: Bool) -> CGFloat? {
             let r = convert(line, from: page)
-            guard viewPoint.y >= r.minY - reach - 4, viewPoint.y <= r.maxY + reach + 4 else { return nil }
+            #if os(macOS)
+            let yUp = !isFlipped
+            #else
+            let yUp = false
+            #endif
+            // Above the text is higher y when y points up; the start's triangle is above.
+            let triangleAtHighY = start == yUp
+            let low = r.minY - (triangleAtHighY ? 3 : triangle)
+            let high = r.maxY + (triangleAtHighY ? triangle : 3)
+            guard viewPoint.y >= low, viewPoint.y <= high else { return nil }
             let d = abs(viewPoint.x - convert(CGPoint(x: x, y: line.midY), from: page).x)
             return d <= reach ? d : nil
         }
-        let start = distance(to: first.minX, along: first)
-        let end = distance(to: last.maxX, along: last)
+        let start = distance(to: first.minX, along: first, start: true)
+        let end = distance(to: last.maxX, along: last, start: false)
         switch (start, end) {
         case let (s?, e?): return s < e ? .start : .end
         case (_?, nil): return .start
@@ -1045,6 +1057,11 @@ private final class MenuAction: NSObject {
     }
 }
 #endif
+
+/// Sizes of the range handles drawn by `CanvasOverlay`, which hit-testing needs too.
+enum RangeHandleMetrics {
+    static let triangleHeight: CGFloat = 7
+}
 
 /// Which end of a text markup's range a handle moves.
 enum MarkupEnd {

@@ -71,12 +71,11 @@ struct CanvasOverlay: View {
             .allowsHitTesting(false)
         }
 
-        // Range handles on selected text markup, like a text selection's (dragging them is
-        // handled by the PDF view): a bar at the start with a knob above, and at the end
-        // with a knob below.
-        if let ends = overlay.markupEnds {
-            RangeHandle(line: ends.start, knobOnTop: true)
-            RangeHandle(line: ends.end, knobOnTop: false)
+        // Range handles on selected text markup (dragging them is handled by the PDF view):
+        // a bracket-like bar at the start and at the end.
+        if let ends = overlay.markupEnds, let color = editor.selectedAnnotation?.color {
+            RangeHandle(line: ends.start, isStart: true, color: color)
+            RangeHandle(line: ends.end, isStart: false, color: color)
         }
 
         // Post-its beside the text for annotations with a note.
@@ -344,28 +343,51 @@ private struct AnnotationBar: View {
 }
 
 /// A small post-it: a square note with a folded corner, in the annotation's colour.
-/// One end of a text range: a thin bar the height of the line, with a round knob.
+/// One end of a text range: a vertical line the height of the line of text, with a small
+/// triangle outside it pointing into the range: above the line at the start (▶), below
+/// it at the end (◀). Drawn in a deeper shade of the mark's own colour.
 private struct RangeHandle: View {
     /// The line it ends, in overlay coordinates.
     let line: CGRect
-    let knobOnTop: Bool
+    /// The start of the range (triangle on top, pointing right) or its end (triangle
+    /// below, pointing left).
+    let isStart: Bool
+    let color: PlatformColor
 
-    private let knob: CGFloat = 9
+    /// Triangle size: how far it reaches along the line, and its height.
+    static let triangle = CGSize(width: 6, height: RangeHandleMetrics.triangleHeight)
+    /// The line's thickness.
+    private let barWidth: CGFloat = 2
 
     var body: some View {
-        let x = knobOnTop ? line.minX : line.maxX
-        ZStack {
-            Capsule()
-                .fill(Color.accentColor)
-                .frame(width: 2, height: line.height + 2)
-                .position(x: x, y: line.midY)
-            Circle()
-                .fill(Color.accentColor)
-                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                .frame(width: knob, height: knob)
-                .position(x: x, y: knobOnTop ? line.minY - knob / 2 : line.maxY + knob / 2)
+        let x = isStart ? line.minX : line.maxX
+        let t = Self.triangle
+        Path { path in
+            // The vertical line, through the line of text.
+            path.addRect(CGRect(x: x - barWidth / 2, y: line.minY, width: barWidth, height: line.height))
+            // The triangle beyond it, its upright side continuing the line.
+            let base = x - (isStart ? barWidth / 2 : -barWidth / 2)
+            let (top, bottom) = isStart ? (line.minY - t.height, line.minY) : (line.maxY, line.maxY + t.height)
+            let tip = isStart ? base + t.width : base - t.width
+            path.move(to: CGPoint(x: base, y: top))
+            path.addLine(to: CGPoint(x: tip, y: (top + bottom) / 2))
+            path.addLine(to: CGPoint(x: base, y: bottom))
+            path.closeSubpath()
         }
+        .fill(Color(handleColor))
         .allowsHitTesting(false)
+    }
+
+    /// The mark's colour, opaque and a little darker so it shows over the mark itself.
+    private var handleColor: PlatformColor {
+        let opaque = color.withAlphaComponent(1)
+        #if os(macOS)
+        return opaque.blended(withFraction: 0.3, of: .black) ?? opaque
+        #else
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard opaque.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return opaque }
+        return PlatformColor(hue: h, saturation: s, brightness: b * 0.7, alpha: 1)
+        #endif
     }
 }
 

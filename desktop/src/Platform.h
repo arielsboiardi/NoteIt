@@ -17,12 +17,16 @@ class Platform : public QObject
     Q_PROPERTY(bool isMac READ isMac CONSTANT)
     /// "Finder" on macOS, "Explorer" on Windows, "File Manager" elsewhere.
     Q_PROPERTY(QString fileManagerName READ fileManagerName CONSTANT)
+    /// The style of the window buttons: "mac" (the system's, beside the tabs),
+    /// "windows" or "linux" (drawn by the app at the end of the tab bar).
+    Q_PROPERTY(QString windowButtons READ windowButtons CONSTANT)
 
 public:
     using QObject::QObject;
 
     static bool isMac();
     static QString fileManagerName();
+    static QString windowButtons();
 
     /// Opens the folder containing `path` in the file manager, selecting the file where
     /// the system supports it.

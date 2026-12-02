@@ -11,9 +11,14 @@ T.Menu {
     id: control
 
     readonly property real widestItem: {
+        // Through count and itemAt: contentChildren doesn't always notify when items
+        // are added (it stayed empty for the menus in the menu bar).
         let widest = 0
-        for (const item of contentChildren)
-            widest = Math.max(widest, item.implicitWidth || 0)
+        for (let i = 0; i < count; ++i) {
+            const item = itemAt(i)
+            if (item)
+                widest = Math.max(widest, item.implicitWidth || 0)
+        }
         return widest
     }
 

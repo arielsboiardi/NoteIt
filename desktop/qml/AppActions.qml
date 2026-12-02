@@ -65,6 +65,13 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.pane.sidebarVisible = !actions.pane.sidebarVisible
     }
+    /// Windows and Linux: the menus in a bar above the tabs, or in the ≡ menu.
+    property Action menuBar: Action {
+        text: qsTr("Show Menu Bar")
+        checkable: true
+        checked: AppSettings.showsMenuBar
+        onTriggered: AppSettings.showsMenuBar = !AppSettings.showsMenuBar
+    }
     property Action overview: Action {
         text: qsTr("Page Overview")
         shortcut: Shortcuts.pageOverview

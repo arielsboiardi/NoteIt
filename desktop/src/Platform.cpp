@@ -8,15 +8,41 @@
 #include <QProcess>
 #include <QUrl>
 
+namespace {
+// NOTEIT_PLATFORM=windows (or "other") or =linux makes a build behave as on that system
+// (shortcuts, the ≡ menu, the title bar and its window buttons), to try and test those
+// paths on another one.
+QString simulatedPlatform()
+{
+    static const QString name = [] {
+        const QString value = qEnvironmentVariable("NOTEIT_PLATFORM");
+        if (value == QLatin1String("other") || value == QLatin1String("windows"))
+            return QStringLiteral("windows");
+        return value == QLatin1String("linux") ? value : QString();
+    }();
+    return name;
+}
+}
+
 bool Platform::isMac()
 {
-    // NOTEIT_PLATFORM=other makes a Mac build behave as on Windows and Linux (shortcuts,
-    // the ≡ menu, the title bar), to try and test those paths on a Mac.
 #ifdef Q_OS_MACOS
-    static const bool mac = qEnvironmentVariable("NOTEIT_PLATFORM") != QLatin1String("other");
-    return mac;
+    return simulatedPlatform().isEmpty();
 #else
     return false;
+#endif
+}
+
+QString Platform::windowButtons()
+{
+    if (const QString simulated = simulatedPlatform(); !simulated.isEmpty())
+        return simulated;
+#if defined(Q_OS_MACOS)
+    return QStringLiteral("mac");
+#elif defined(Q_OS_WIN)
+    return QStringLiteral("windows");
+#else
+    return QStringLiteral("linux");
 #endif
 }
 
@@ -50,14 +76,16 @@ QString Platform::encodePath(const QString &path)
 
 QString Platform::shortcutText(const QVariant &sequence)
 {
+    // macOS shows ⇧⌘S; elsewhere Ctrl+Shift+S, also when trying that on a Mac.
+    const auto format = isMac() ? QKeySequence::NativeText : QKeySequence::PortableText;
     if (sequence.typeId() == QMetaType::QString)
-        return QKeySequence(sequence.toString()).toString(QKeySequence::NativeText);
+        return QKeySequence(sequence.toString()).toString(format);
     if (sequence.typeId() == QMetaType::QKeySequence)
-        return sequence.value<QKeySequence>().toString(QKeySequence::NativeText);
+        return sequence.value<QKeySequence>().toString(format);
     bool isNumber = false;
     const int key = sequence.toInt(&isNumber);
     if (!isNumber || key == 0)
         return {};
     const QList<QKeySequence> bindings = QKeySequence::keyBindings(QKeySequence::StandardKey(key));
-    return bindings.isEmpty() ? QString() : bindings.first().toString(QKeySequence::NativeText);
+    return bindings.isEmpty() ? QString() : bindings.first().toString(format);
 }

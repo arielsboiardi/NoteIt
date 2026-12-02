@@ -6,7 +6,9 @@ standard PDF annotations, so files move freely between them.
 
 **Status:** the reading interface is done; annotations come next.
 
-- **Tabs** in the title bar (macOS) or under it, a **Home** tab with recent files
+- **Tabs** in the title bar: beside the system's window buttons on macOS; on Windows and
+  Linux with the app's own window buttons in each system's style (via QWindowKit, which
+  keeps Windows' snap layouts, shadow and resizing). A **Home** tab with recent files
   (search, thumbnails, Open…), the open tabs restored at launch, drag and drop.
 - **Toolbar islands:** sidebar and page overview buttons, page number; View/Annotate
   switch with the tools; page layout and zoom. They drop details as the window narrows.
@@ -20,7 +22,8 @@ standard PDF annotations, so files move freely between them.
 - **Links:** click to follow; hover for a preview of the target. A citation linking to a
   page of numbered references previews just that reference.
 - **Document Info** window (Ctrl+I), password-protected PDFs.
-- **Menus:** the menu bar on macOS, a ≡ menu at the end of the tab bar elsewhere.
+- **Menus:** the menu bar on macOS; elsewhere a ≡ menu at the end of the tab bar, or
+  (View ▸ Show Menu Bar) a menu bar above the tabs.
 
 Not yet: annotations (and the Annotations sidebar panel), saving.
 
@@ -30,6 +33,9 @@ Shortcuts follow the Apple app with ⌘ as Ctrl; its ⌃⌘ shortcuts are Ctrl+S
 ## Build
 
 Needs CMake 3.21+, Ninja, a C++17 compiler, Qt 6.9+ (Quick, Quick Controls 2) and MuPDF.
+On Windows and Linux it also uses [QWindowKit](https://github.com/stdware/qwindowkit)
+(Apache-2.0) for the title bar: an installed copy if CMake finds one, otherwise CMake
+downloads version 1.5.0 with git when configuring. It needs Qt's private headers.
 
 ### macOS (for development)
 
@@ -43,7 +49,7 @@ open desktop/build/NoteIt.app
 ### Linux (Debian/Ubuntu)
 
 ```bash
-sudo apt install cmake ninja-build g++ pkg-config qt6-base-dev qt6-declarative-dev libmupdf-dev libfreetype-dev libharfbuzz-dev libopenjp2-7-dev libjpeg-dev libjbig2dec0-dev libgumbo-dev libmujs-dev zlib1g-dev
+sudo apt install cmake ninja-build g++ git pkg-config qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev libmupdf-dev libfreetype-dev libharfbuzz-dev libopenjp2-7-dev libjpeg-dev libjbig2dec0-dev libgumbo-dev libmujs-dev zlib1g-dev
 cmake -S desktop -B desktop/build -G Ninja
 cmake --build desktop/build
 ```
@@ -65,8 +71,9 @@ cmake --build desktop/build && ctest --test-dir desktop/build --output-on-failur
 
 They use the PDFs in `tests/data/` (regenerate them with `tests/data/make-fixtures.sh`)
 and drive the real interface offscreen, with simulated mouse and keyboard input. Each
-suite also runs as on Windows and Linux (`*-other`): `NOTEIT_PLATFORM=other` makes a Mac
-build use those shortcuts and the ≡ menu, which also helps to try them by hand.
+suite also runs as on Windows (`*-other`) and Linux (`*-linux`): `NOTEIT_PLATFORM=windows`
+(or `other`) or `=linux` makes a Mac build use those shortcuts, the ≡ menu and that
+system's window buttons in a frameless window, which also helps to try them by hand.
 
 ## Layout
 
@@ -80,6 +87,7 @@ build use those shortcuts and the ≡ menu, which also helps to try them by hand
 | `src/Workspace.*`, `src/RecentFiles.*` | Tabs and the session; recent files |
 | `src/OutlineModel.*`, `src/SearchModel.*` | Sidebar outline and search |
 | `src/LinkPreviewer.*` | What a link preview shows (port of `LinkPreviewer.swift`) |
+| `src/WindowFrame.*`, `qml/WindowButtons.qml` | The tab bar as the title bar on Windows and Linux (QWindowKit) |
 | `src/IconProvider.*`, `icons/` | Lucide icons (ISC licence), tinted to the theme |
 | `tests/` | Engine and interface tests, test PDFs |
 | `qml/` | Interface: `Main`, `TabBar`, `HomeView`, `DocumentPane` (one tab), `DocumentView` (pages), `TopBar`, `Sidebar`, `AppActions`/`AppMenus`, `Theme`, `AppSettings` |
@@ -96,3 +104,5 @@ NOTEIT_SNAPSHOT=out.png QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./No
 
 GPL-3.0-or-later, like the rest of NoteIt. MuPDF is licensed under the AGPL-3.0, so a
 build of this app that includes MuPDF is distributed under the AGPL-3.0 as a whole.
+QWindowKit is licensed under the Apache-2.0; Windows and Linux builds that include it
+must ship its licence notice.

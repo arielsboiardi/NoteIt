@@ -2,6 +2,7 @@
 #include "FileThumbnailProvider.h"
 #include "IconProvider.h"
 #include "PageImageProvider.h"
+#include "Platform.h"
 
 #include <QDir>
 #include <QGuiApplication>
@@ -20,6 +21,11 @@ Q_IMPORT_QML_PLUGIN(NoteItPlugin)
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
+#ifdef Q_OS_MACOS
+    // Trying the Windows and Linux interface on a Mac: keep their menu bar in the window.
+    if (!Platform::isMac())
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
+#endif
     QGuiApplication::setApplicationName(QStringLiteral("NoteIt"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("NoteIt"));
     QGuiApplication::setOrganizationName(QStringLiteral("NoteIt"));

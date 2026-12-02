@@ -21,7 +21,13 @@ ApplicationWindow {
     color: Theme.canvas
     title: workspace.currentDocument ? workspace.currentDocument.fileName : "NoteIt"
     // On macOS the tabs share the title bar, beside the window buttons.
-    flags: Platform.isMac ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : Qt.Window
+    // Elsewhere WindowFrame takes over the title bar, or, trying that on a Mac, the window
+    // is frameless.
+    flags: Platform.isMac ? (Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint)
+         : Qt.platform.os === "osx" ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
+
+    // Windows and Linux: the tab bar replaces the system's title bar.
+    WindowFrame { id: windowFrame }
 
     Workspace {
         id: workspace
@@ -58,10 +64,13 @@ ApplicationWindow {
 
     TabBar {
         id: tabBar
+        objectName: "tabBar"
         width: parent.width
         workspace: workspace
         leadingInset: Platform.isMac ? 84 : 8
-        showsMenuButton: !Platform.isMac
+        showsMenuButton: !Platform.isMac && !AppSettings.showsMenuBar
+        showsMenuBar: !Platform.isMac && AppSettings.showsMenuBar
+        frame: windowFrame
         onOpenRequested: window.openFile()
         onMenuRequested: item => window.showAppMenu(item)
     }
@@ -119,14 +128,24 @@ ApplicationWindow {
         workspace: workspace
     }
 
-    // macOS: the menu bar. Elsewhere: the ≡ menu at the end of the tab bar.
+    // macOS: the menu bar. Elsewhere: the ≡ menu at the end of the tab bar, or, with
+    // Show Menu Bar, a menu bar above the tabs. That one has its own copy of the menus
+    // (same actions): Qt's menus don't move cleanly from one to the other.
     menuBar: Platform.isMac ? macMenuBar : null
     MenuBar { id: macMenuBar; visible: Platform.isMac }
     Menu { id: appMenu }
+    AppMenus {
+        id: barMenus
+        actions: actions
+        workspace: workspace
+    }
     Component.onCompleted: {
-        const target = Platform.isMac ? macMenuBar : appMenu
+        windowFrame.setup(window, tabBar)
         for (const menu of appMenus.menus)
-            target.addMenu(menu)
+            (Platform.isMac ? macMenuBar : appMenu).addMenu(menu)
+        if (!Platform.isMac)
+            for (const menu of barMenus.menus)
+                tabBar.menuBar.addMenu(menu)
         workspace.restoreSession()
         if (initialFile.toString() !== "")
             workspace.open(initialFile)

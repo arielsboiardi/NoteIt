@@ -72,6 +72,14 @@ QtObject {
             MenuItem { action: appMenus.actions.layouts[0] }
             MenuItem { action: appMenus.actions.layouts[1] }
             MenuItem { action: appMenus.actions.layouts[2] }
+            // The macOS menu bar is always there.
+            MenuSeparator { visible: !Platform.isMac; height: visible ? implicitHeight : 0 }
+            MenuItem {
+                objectName: "showMenuBarItem"
+                action: appMenus.actions.menuBar
+                visible: !Platform.isMac
+                height: visible ? implicitHeight : 0
+            }
         },
         Menu {
             title: qsTr("&Annotate")

@@ -22,6 +22,8 @@ QtObject {
     property string lastPageAppearance: "dark"
     /// "single", "twoUp" or "twoUpCover".
     property string pageLayout: "single"
+    /// Windows and Linux: File, Edit, View… in a row above the tabs, instead of the ≡ menu.
+    property bool showsMenuBar: false
 
     readonly property var pageAppearances: [
         { id: "normal", title: qsTr("Normal"), paper: "#ffffff", ink: "#000000", canvas: "" },
@@ -92,6 +94,7 @@ QtObject {
         property alias pageAppearance: settings.pageAppearance
         property alias lastPageAppearance: settings.lastPageAppearance
         property alias pageLayout: settings.pageLayout
+        property alias showsMenuBar: settings.showsMenuBar
         property alias loupeShape: settings.loupeShape
         property alias loupeMagnification: settings.loupeMagnification
     }

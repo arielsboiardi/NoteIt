@@ -43,6 +43,37 @@ if(MUPDF_LIBRARY MATCHES "\\.a$")
     endif()
 endif()
 
+# ---- QWindowKit (Windows and Linux) ----------------------------------------------
+# Lets the tabs share the title bar, with the window buttons drawn by the app, while
+# keeping the system's snapping, shadow and resizing. (On macOS the window uses Qt's own
+# ExpandedClientAreaHint and the system's buttons.) An installed copy is used if found;
+# otherwise a pinned release is downloaded at configure time.
+if(NOT APPLE)
+    find_package(QWindowKit 1.5 QUIET COMPONENTS Quick)
+    if(NOT TARGET QWindowKit::Quick)
+        # QWindowKit uses Qt's private APIs; Qt 6.10+ wants those asked for by name.
+        # (That ties the build to this Qt version, as Qt warns; the app ships with its Qt.)
+        set(QT_NO_PRIVATE_MODULE_WARNING ON)
+        find_package(Qt6 REQUIRED COMPONENTS CorePrivate GuiPrivate QuickPrivate)
+        # Its CMake files predate this policy and rely on the old behaviour.
+        set(CMAKE_POLICY_DEFAULT_CMP0219 OLD)
+        include(FetchContent)
+        set(QWINDOWKIT_BUILD_STATIC ON CACHE BOOL "" FORCE)
+        set(QWINDOWKIT_BUILD_WIDGETS OFF CACHE BOOL "" FORCE)
+        set(QWINDOWKIT_BUILD_QUICK ON CACHE BOOL "" FORCE)
+        set(QWINDOWKIT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(QWINDOWKIT_INSTALL OFF CACHE BOOL "" FORCE)
+        set(QWINDOWKIT_ENABLE_STYLE_AGENT OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(qwindowkit
+            GIT_REPOSITORY https://github.com/stdware/qwindowkit.git
+            GIT_TAG 35e88f3655720ed0537c7dd1dde243bf4a70c94c # 1.5.0
+            GIT_SUBMODULES_RECURSE ON
+            GIT_SHALLOW OFF
+            SYSTEM)
+        FetchContent_MakeAvailable(qwindowkit)
+    endif()
+endif()
+
 # ---- Core: everything but main(), shared by the app and the tests ------------
 qt_add_library(noteit_core STATIC)
 
@@ -81,6 +112,7 @@ qt_add_qml_module(noteit_core
         qml/Menu.qml
         qml/MenuItem.qml
         qml/MenuSeparator.qml
+        qml/WindowButtons.qml
         qml/UnlockView.qml
     SOURCES
         src/PdfDocument.h src/PdfDocument.cpp
@@ -97,6 +129,7 @@ qt_add_qml_module(noteit_core
         src/IconProvider.h src/IconProvider.cpp
         src/FileThumbnailProvider.h src/FileThumbnailProvider.cpp
         src/Platform.h src/Platform.cpp
+        src/WindowFrame.h src/WindowFrame.cpp
 )
 
 file(GLOB NOTEIT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS icons/*.svg)
@@ -104,6 +137,10 @@ qt_add_resources(noteit_core "icons" PREFIX "/" FILES ${NOTEIT_ICONS})
 
 target_include_directories(noteit_core PUBLIC src)
 target_link_libraries(noteit_core PUBLIC Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Svg mupdf::mupdf)
+if(TARGET QWindowKit::Quick)
+    target_link_libraries(noteit_core PUBLIC QWindowKit::Quick)
+    target_compile_definitions(noteit_core PRIVATE NOTEIT_HAS_QWINDOWKIT)
+endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(noteit_core PRIVATE -Wall -Wextra)
@@ -138,10 +175,13 @@ if(NOTEIT_BUILD_TESTS)
         set_tests_properties(${name} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         if(APPLE)
-            # The same, with the Windows and Linux shortcuts and menus.
+            # The same, with the Windows and Linux shortcuts, menus and window buttons.
             add_test(NAME ${name}-other COMMAND tst_${name})
             set_tests_properties(${name}-other PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;NOTEIT_PLATFORM=other")
+            add_test(NAME ${name}-linux COMMAND tst_${name})
+            set_tests_properties(${name}-linux PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;NOTEIT_PLATFORM=linux")
         endif()
     endforeach()
 endif()

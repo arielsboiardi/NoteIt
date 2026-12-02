@@ -4,8 +4,9 @@ import QtQuick.Controls.Basic
 import QtQuick.Shapes
 import NoteIt
 
-// Browser-style tabs: Home, one tab per document, then "+". Dragging an empty part of
-// the bar moves the window; double-clicking it maximises.
+// Browser-style tabs: Home, one tab per document, then "+". The bar is the window's
+// title bar: dragging an empty part of it moves the window, double-clicking maximises.
+// On Windows and Linux it ends with the app's window buttons.
 Rectangle {
     id: bar
 
@@ -20,25 +21,41 @@ Rectangle {
 
     /// A ≡ button at the end that opens the app's menus (Windows and Linux).
     property bool showsMenuButton: false
+    /// A row with the menu bar above the tabs instead (Windows and Linux); the window
+    /// buttons move up into it.
+    property bool showsMenuBar: false
+    readonly property alias menuBar: menuRow
+    readonly property real menuRowHeight: showsMenuBar ? menuBarHeight : 0
+    readonly property real menuBarHeight: 32
+    /// Set up on Windows and Linux, where the bar replaces the system's title bar.
+    property WindowFrame frame: null
+    readonly property bool drawsWindowButtons: Platform.windowButtons !== "mac"
 
     signal openRequested()
     signal menuRequested(Item button)
 
-    implicitHeight: 52
+    implicitHeight: showsMenuBar ? menuRowHeight + tabHeight + 2 : 52
     color: Qt.rgba(Theme.tabStrip.r, Theme.tabStrip.g, Theme.tabStrip.b, 0.85)
 
+    // Where the frame is set up, the system moves and maximises the window itself.
     DragHandler {
         target: null
+        enabled: !bar.frame || !bar.frame.active
         onActiveChanged: if (active) bar.Window.window.startSystemMove()
     }
     TapHandler {
+        enabled: !bar.frame || !bar.frame.active
         onDoubleTapped: {
             const window = bar.Window.window
             window.visibility = window.visibility === Window.Maximized ? Window.Windowed : Window.Maximized
         }
     }
 
+    /// Where the "+" button ends, in the bar.
+    readonly property real tabsEnd: tabs.x + tabs.width
+
     readonly property real availableForTabs: width - leadingInset - 44 - 40 - 40 - (showsMenuButton ? 40 : 0)
+        - (drawsWindowButtons && !showsMenuBar ? windowButtons.width + 8 : 0)
     readonly property real tabWidth: workspace.count > 0
         ? Math.max(72, Math.min(220, availableForTabs / workspace.count - 1)) : 220
 
@@ -149,6 +166,7 @@ Rectangle {
 
         ChromeButton {
             y: (bar.contentHeight - height) / 2
+            Component.onCompleted: bar.setInteractive(this)
             iconName: "plus"
             iconSize: 15
             tip: Shortcuts.tip(qsTr("Open…"), "Ctrl+O")
@@ -160,13 +178,57 @@ Rectangle {
         id: menuButton
         objectName: "appMenuButton"
         visible: bar.showsMenuButton
-        anchors.right: parent.right
+        anchors.right: bar.drawsWindowButtons && !bar.showsMenuBar ? windowButtons.left : parent.right
         anchors.rightMargin: 8
         y: bar.height - bar.tabHeight + (bar.contentHeight - height) / 2
+        Component.onCompleted: bar.setInteractive(this)
         iconName: "menu"
         iconSize: 16
         tip: qsTr("Menu")
         onClicked: bar.menuRequested(menuButton)
+    }
+
+    WindowButtons {
+        id: windowButtons
+        objectName: "windowButtons"
+        visible: bar.drawsWindowButtons
+        anchors.right: parent.right
+        height: bar.showsMenuBar ? bar.menuRowHeight : parent.height
+        frame: bar.frame
+        centreY: bar.showsMenuBar ? bar.menuRowHeight / 2 : bar.height - bar.tabHeight + bar.contentHeight / 2
+    }
+
+    MenuBar {
+        id: menuRow
+        objectName: "menuBar"
+        visible: bar.showsMenuBar
+        x: 6
+        height: bar.menuBarHeight
+        background: null
+        delegate: MenuBarItem {
+            id: menuBarItem
+            height: bar.menuBarHeight
+            leftPadding: 9
+            rightPadding: 9
+            Component.onCompleted: bar.setInteractive(menuBarItem)
+            contentItem: Text {
+                text: menuBarItem.text.replace(/&(?!&)/g, "")
+                font.pixelSize: Theme.smallFontSize
+                color: Theme.text
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                y: 4
+                height: parent.height - 8
+                radius: 5
+                color: menuBarItem.highlighted ? Qt.alpha(Theme.text, menuBarItem.down ? 0.14 : 0.08) : "transparent"
+            }
+        }
+    }
+
+    function setInteractive(item) {
+        if (frame)
+            frame.setInteractive(item)
     }
 
     // One tab: a rounded top with concave flares at the bottom that curve out into the
@@ -186,6 +248,7 @@ Rectangle {
         signal contextMenuRequested()
 
         height: bar.tabHeight
+        Component.onCompleted: bar.setInteractive(tab)
 
         Shape {
             anchors.fill: parent

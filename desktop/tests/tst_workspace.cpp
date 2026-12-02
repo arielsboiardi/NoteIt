@@ -63,6 +63,8 @@ private slots:
     void documentInfo();
     void menus();
     void wheelZoom();
+    void windowButtons();
+    void menuBarSetting();
 
 private:
     QQuickItem *pane() const;
@@ -720,6 +722,133 @@ void WorkspaceTest::wheelZoom()
     wheel(QPoint(0, -120), QPoint(), Qt::NoModifier);
     QCOMPARE(v->property("zoom").toReal(), zoom);
     QTRY_VERIFY(v->property("contentY").toReal() > y);
+}
+
+// ---- Title bar ------------------------------------------------------------------
+
+void WorkspaceTest::windowButtons()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+
+    // On macOS the system draws them; elsewhere the app does, at the end of the tabs.
+    auto *buttons = m_window->findChild<QQuickItem *>(QStringLiteral("windowButtons"));
+    QVERIFY(buttons);
+    QCOMPARE(buttons->isVisible(), !Platform::isMac());
+    if (Platform::isMac())
+        return;
+
+    const auto sceneRect = [](QQuickItem *item) {
+        return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+    };
+    auto *minimize = m_window->findChild<QQuickItem *>(QStringLiteral("minimizeButton"));
+    auto *maximize = m_window->findChild<QQuickItem *>(QStringLiteral("maximizeButton"));
+    auto *close = m_window->findChild<QQuickItem *>(QStringLiteral("closeButton"));
+    QVERIFY(minimize && maximize && close);
+    QVERIFY(sceneRect(minimize).right() <= sceneRect(maximize).left());
+    QVERIFY(sceneRect(maximize).right() <= sceneRect(close).left());
+    QVERIFY(sceneRect(close).right() <= m_window->width());
+    QVERIFY(sceneRect(close).right() >= m_window->width() - 10);
+
+    // The ≡ button sits just before them, and the tabs make room for both.
+    auto *menuButton = m_window->findChild<QQuickItem *>(QStringLiteral("appMenuButton"));
+    QVERIFY(menuButton);
+    QVERIFY(sceneRect(menuButton).right() <= sceneRect(minimize).left());
+    QTemporaryDir copies;
+    for (int i = 0; i < 6; ++i) {
+        const QString path = copies.filePath(QStringLiteral("copy %1.pdf").arg(i));
+        QVERIFY(QFile::copy(fixture("text.pdf"), path));
+        workspace()->open(QUrl::fromLocalFile(path));
+    }
+    QTRY_COMPARE(workspace()->rowCount(), 7);
+    auto *tabBar = m_window->findChild<QQuickItem *>(QStringLiteral("tabBar"));
+    QVERIFY(tabBar);
+    const qreal tabsEnd = tabBar->property("tabsEnd").toReal();
+    QVERIFY2(tabsEnd <= sceneRect(menuButton).left(), qPrintable(QString::number(tabsEnd)));
+
+    // Maximise, then restore.
+    const auto centre = [&](QQuickItem *item) { return sceneRect(item).center().toPoint(); };
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, centre(maximize));
+    QTRY_COMPARE(m_window->visibility(), QWindow::Maximized);
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, centre(maximize));
+    QTRY_COMPARE(m_window->visibility(), QWindow::Windowed);
+
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::mouseMove(m_window, centre(close));
+        QTest::qWait(500);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-titlebar.png"));
+    }
+}
+
+void WorkspaceTest::menuBarSetting()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+
+    auto *actions = m_window->findChild<QObject *>(QStringLiteral("actions"));
+    QVERIFY(actions);
+    auto *toggle = actions->property("menuBar").value<QObject *>();
+    QVERIFY(toggle);
+    auto *tabBar = m_window->findChild<QQuickItem *>(QStringLiteral("tabBar"));
+    auto *menuBar = m_window->findChild<QQuickItem *>(QStringLiteral("menuBar"));
+    auto *menuButton = m_window->findChild<QQuickItem *>(QStringLiteral("appMenuButton"));
+    auto *closeButton = m_window->findChild<QQuickItem *>(QStringLiteral("closeButton"));
+    QVERIFY(tabBar && menuBar && menuButton && closeButton);
+    QVERIFY(!menuBar->isVisible());
+    const qreal plainHeight = tabBar->height();
+
+    if (Platform::isMac()) {
+        // The system's menu bar is always there: no setting, and no menu bar in the tabs.
+        QMetaObject::invokeMethod(toggle, "trigger");
+        QVERIFY(!menuBar->isVisible());
+        QCOMPARE(tabBar->height(), plainHeight);
+        QMetaObject::invokeMethod(toggle, "trigger");
+        return;
+    }
+
+    // On: File, Edit, View, Annotate and Window in a row above the tabs, the window
+    // buttons up in that row, and no ≡ button.
+    QMetaObject::invokeMethod(toggle, "trigger");
+    QVERIFY(toggle->property("checked").toBool());
+    QTRY_VERIFY(menuBar->isVisible());
+    QCOMPARE(menuBar->property("count").toInt(), 5);
+    QVERIFY(!menuButton->isVisible());
+    QVERIFY(tabBar->height() > plainHeight);
+    const qreal rowHeight = tabBar->property("menuRowHeight").toReal();
+    QVERIFY(closeButton->mapToScene(QPointF(0, closeButton->height())).y() <= rowHeight + 0.5);
+    QVERIFY(pane()->property("topInset").toReal() >= tabBar->height());
+
+    // Clicking a title opens its menu.
+    const QPointF file = menuBar->mapToScene(QPointF(20, rowHeight / 2));
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, file.toPoint());
+    // The File menu, and only that one, opens.
+    QTRY_VERIFY(menuBar->property("currentItem").value<QQuickItem *>() != nullptr);
+    auto *current = menuBar->property("currentItem").value<QQuickItem *>();
+    QCOMPARE(current->property("text").toString(), QStringLiteral("&File"));
+    for (auto *item : menuBar->findChildren<QQuickItem *>()) {
+        if (!QByteArray(item->metaObject()->className()).contains("MenuBarItem"))
+            continue;
+        auto *menu = item->property("menu").value<QObject *>();
+        QVERIFY(menu);
+        QTRY_COMPARE(menu->property("visible").toBool(), item == current);
+        // Wide enough for its rows (they were cut short once).
+        if (item == current)
+            QVERIFY(menu->property("widestItem").toReal() > 0);
+    }
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(400);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-menubar.png"));
+    }
+    QTest::keyClick(m_window, Qt::Key_Escape);
+
+    // Off again: back to the ≡ menu.
+    QMetaObject::invokeMethod(toggle, "trigger");
+    QTRY_VERIFY(!menuBar->isVisible());
+    QVERIFY(menuButton->isVisible());
+    QCOMPARE(tabBar->height(), plainHeight);
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, menuButton->mapToScene(QPointF(menuButton->width() / 2, menuButton->height() / 2)).toPoint());
+    QTest::keyClick(m_window, Qt::Key_Down);
+    QTest::keyClick(m_window, Qt::Key_Escape);
 }
 
 QTEST_MAIN(WorkspaceTest)

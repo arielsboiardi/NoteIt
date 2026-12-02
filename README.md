@@ -30,6 +30,11 @@ open NoteIt.xcodeproj
 Pick the *My Mac* or an iOS simulator destination and run. Source files live in
 `NoteIt/` as a synchronized folder: new files are picked up automatically.
 
+To sign with your Apple developer team (needed for a device), copy
+`Config/Local.xcconfig.example` to `Config/Local.xcconfig` and fill in your team ID.
+Git ignores that file, so keep the team out of Xcode's Signing settings: a team picked
+there is written into the project file.
+
 ## Layout
 
 | Path | What |

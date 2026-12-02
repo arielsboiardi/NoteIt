@@ -367,7 +367,15 @@ final class EditorState: ObservableObject {
     // MARK: - Link previews
 
     func showLinkPreview(for link: PDFAnnotation) {
-        guard let content = linkPreviewer.content(for: link) else { return }
+        guard var content = linkPreviewer.content(for: link) else { return }
+        #if os(macOS)
+        // The preview is a picture of the target, outside the PDF view: give it the page colours.
+        if let image = content.image, pageAppearance != .normal {
+            content = LinkPreviewContent(image: PageAppearanceFilters.apply(pageAppearance, to: image),
+                                         size: content.size, caption: content.caption,
+                                         renderScale: content.renderScale)
+        }
+        #endif
         previewLink = (link, content)
         refreshOverlays()
     }

@@ -415,6 +415,8 @@ struct PageAppearanceOverlay: View {
             return []
         case .dark:
             return [(.white, .difference), (Color(white: 0.11), .lighten), (Color(white: 0.88), .darken)]
+        case .night:
+            return [(.white, .difference), (rgb(0x1c, 0x1a, 0x17), .lighten), (rgb(0xe6, 0xdc, 0xc8), .darken)]
         case .sepia:
             return [(rgb(245, 232, 204), .multiply), (rgb(77, 56, 36), .lighten)]
         case .solarizedLight:

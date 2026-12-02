@@ -472,9 +472,10 @@ final class AnnotatingPDFView: PDFView {
         wantsLayer = true
         layerUsesCoreImageFilters = true
         contentFilters = PageAppearanceFilters.filters(for: appearance)
+        pageShadowsEnabled = PageAppearanceFilters.showsPageShadows(for: appearance)
         // No background of its own: the canvas behind (`CanvasBackdrop`, already in the
-        // page colours) shows around the pages. PDFKit draws even the same colour a shade
-        // off, which showed as a band where the fade under the toolbar meets it.
+        // page colours) shows around the pages, so it matches the canvas under the islands
+        // exactly (PDFKit draws even the same colour a shade off).
         backgroundColor = .clear
         documentView?.enclosingScrollView?.drawsBackground = false
     }

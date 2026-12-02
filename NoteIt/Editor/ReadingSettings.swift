@@ -42,7 +42,7 @@ enum LoupeShape: String, CaseIterable, Identifiable {
 
 /// How pages are coloured for reading.
 enum PageAppearance: String, CaseIterable, Identifiable {
-    case normal, dark, sepia, solarizedLight, solarizedDark
+    case normal, dark, night, sepia, solarizedLight, solarizedDark
 
     var id: String { rawValue }
 
@@ -50,6 +50,7 @@ enum PageAppearance: String, CaseIterable, Identifiable {
         switch self {
         case .normal: "Normal"
         case .dark: "Dark (Inverted)"
+        case .night: "Night (Warm)"
         case .sepia: "Sepia"
         case .solarizedLight: "Solarized Light"
         case .solarizedDark: "Solarized Dark"
@@ -61,6 +62,8 @@ enum PageAppearance: String, CaseIterable, Identifiable {
         switch self {
         case .normal: (.white, .black)
         case .dark: (Color(white: 0.12), Color(white: 0.88))
+        case .night: (Color(red: 0x1c / 255, green: 0x1a / 255, blue: 0x17 / 255),
+                      Color(red: 0xe6 / 255, green: 0xdc / 255, blue: 0xc8 / 255))
         case .sepia: (Color(red: 0.96, green: 0.91, blue: 0.80), Color(red: 0.33, green: 0.25, blue: 0.16))
         case .solarizedLight: (Color(red: 0.99, green: 0.96, blue: 0.89), Color(red: 0.40, green: 0.48, blue: 0.51))
         case .solarizedDark: (Color(red: 0.00, green: 0.17, blue: 0.21), Color(red: 0.51, green: 0.58, blue: 0.59))

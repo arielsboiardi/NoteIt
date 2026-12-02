@@ -296,9 +296,9 @@ struct DocumentScreen: View {
 #endif
 
 #if os(macOS)
-/// The canvas behind the islands. It is coloured exactly like the PDF view's background:
-/// the same input colour through the same page-colour filters, so in sepia or dark page
-/// modes there is no seam where the PDF view ends.
+/// The canvas behind the pages and the islands, in the current page colours
+/// (`PageAppearanceFilters.canvasColor`). The PDF view draws no background of its own,
+/// so this is also what shows around and between pages.
 struct CanvasBackdrop: NSViewRepresentable {
     let appearance: PageAppearance
 
@@ -313,7 +313,6 @@ struct CanvasBackdrop: NSViewRepresentable {
     }
 
     final class BackdropView: NSView {
-        /// Filters apply to a layer's sublayers, so the colour lives in a sublayer.
         private let fill = CALayer()
 
         var pageAppearance: PageAppearance = .normal {
@@ -326,7 +325,6 @@ struct CanvasBackdrop: NSViewRepresentable {
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
-            layerUsesCoreImageFilters = true
             layer?.addSublayer(fill)
             applyAppearance()
         }
@@ -350,7 +348,6 @@ struct CanvasBackdrop: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         private func applyAppearance() {
-            contentFilters = PageAppearanceFilters.filters(for: pageAppearance)
             updateFillColor()
         }
 
@@ -358,7 +355,7 @@ struct CanvasBackdrop: NSViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                fill.backgroundColor = PageAppearanceFilters.backgroundInput(for: pageAppearance).cgColor
+                fill.backgroundColor = PageAppearanceFilters.canvasColor(for: pageAppearance).cgColor
             }
             CATransaction.commit()
         }

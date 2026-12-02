@@ -39,3 +39,26 @@ Pick the *My Mac* or an iOS simulator destination and run. Source files live in
 | `Editor/` | `EditorState` (tools, undo, search), annotation factory |
 | `Views/` | `AnnotatingPDFView` (mouse/touch input), sidebar, toolbar, inspector |
 | `Support/` | Cross-platform type aliases and helpers |
+
+## License
+
+Note it is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version (`GPL-3.0-or-later`).
+
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
+the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+[LICENSE](LICENSE) for details.
+
+Copyright © 2026 Ariel S. Boiardi
+
+### Name and icon
+
+The license covers the source code only. The names "Note it", "NoteIt" and 注 as the app's
+name, and the app icon, are not licensed under the GPL. If you distribute a modified version,
+give it a different name and icon so it is not mistaken for the official app.
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: contributors
+are asked to sign a Contributor License Agreement.

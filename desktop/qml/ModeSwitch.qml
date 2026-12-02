@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls.Basic
+import NoteIt
+
+// "View" and "Annotate". The selected mode shows its tools next to its name; a pill
+// slides between the two.
+Item {
+    id: modeSwitch
+
+    required property DocumentPane pane
+    property bool tight: false
+
+    implicitWidth: row.implicitWidth
+    implicitHeight: 34
+
+    Rectangle {
+        id: pill
+        readonly property Item target: modeSwitch.pane.mode === "view" ? viewSegment : annotateSegment
+        x: target.x
+        width: target.width
+        height: parent.height
+        radius: 8
+        color: Theme.hover
+        Behavior on x { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
+    }
+
+    Row {
+        id: row
+        height: parent.height
+
+        Segment {
+            id: viewSegment
+            mode: "view"
+            title: qsTr("View")
+
+            ChromeButton {
+                iconName: "mouse-pointer-2"
+                active: modeSwitch.pane.tool === "select"
+                tip: qsTr("Select: select text and annotations")
+                onClicked: modeSwitch.pane.selectTool("select")
+            }
+            SplitButton {
+                iconName: "hand"
+                active: modeSwitch.pane.tool === "hand"
+                tip: qsTr("Hand: drag to move the page")
+                onClicked: modeSwitch.pane.selectTool("hand")
+
+                MenuItem {
+                    text: qsTr("Select Text Under the Pointer")
+                    checkable: true
+                    checked: AppSettings.handSelectsText
+                    onTriggered: AppSettings.handSelectsText = checked
+                }
+            }
+            SplitButton {
+                iconName: "zoom-in"
+                active: modeSwitch.pane.loupeVisible
+                tip: Shortcuts.tip(qsTr("Loupe: magnify around the pointer"), Shortcuts.loupe)
+                onClicked: modeSwitch.pane.loupeVisible = !modeSwitch.pane.loupeVisible
+
+                MenuItem {
+                    text: qsTr("Show Loupe")
+                    checkable: true
+                    checked: modeSwitch.pane.loupeVisible
+                    onTriggered: modeSwitch.pane.loupeVisible = checked
+                }
+                MenuSeparator {}
+                Repeater {
+                    model: AppSettings.loupeShapes
+                    MenuItem {
+                        required property var modelData
+                        text: modelData.title
+                        checkable: true
+                        checked: AppSettings.loupeShape === modelData.id
+                        onTriggered: {
+                            AppSettings.loupeShape = modelData.id
+                            modeSwitch.pane.loupeVisible = true
+                        }
+                    }
+                }
+                MenuSeparator {}
+                Repeater {
+                    model: AppSettings.loupeMagnifications
+                    MenuItem {
+                        required property real modelData
+                        text: modelData + "×"
+                        checkable: true
+                        checked: AppSettings.loupeMagnification === modelData
+                        onTriggered: {
+                            AppSettings.loupeMagnification = modelData
+                            modeSwitch.pane.loupeVisible = true
+                        }
+                    }
+                }
+            }
+            SplitButton {
+                objectName: "pageColoursButton"
+                iconName: "contrast"
+                active: AppSettings.pageAppearance !== "normal"
+                tip: Shortcuts.tip(qsTr("Page colours: dark, sepia, solarized"), Shortcuts.pageColours)
+                onClicked: AppSettings.togglePageAppearance()
+
+                Repeater {
+                    model: AppSettings.pageAppearances
+                    MenuItem {
+                        required property var modelData
+                        text: modelData.title
+                        checkable: true
+                        checked: AppSettings.pageAppearance === modelData.id
+                        onTriggered: AppSettings.setPageAppearance(modelData.id)
+                    }
+                }
+            }
+        }
+
+        Segment {
+            id: annotateSegment
+            mode: "annotate"
+            title: qsTr("Annotate")
+
+            Repeater {
+                model: modeSwitch.pane.annotateTools
+                ChromeButton {
+                    required property var modelData
+                    required property int index
+                    iconName: modelData.icon
+                    active: modeSwitch.pane.tool === modelData.id
+                    tip: Shortcuts.tip(modelData.title, Shortcuts.tool(index + 1))
+                    onClicked: modeSwitch.pane.selectTool(modelData.id)
+                }
+            }
+
+            ChromeButton {
+                id: colourButton
+                readonly property string styleTool: modeSwitch.pane.isAnnotateTool(modeSwitch.pane.tool)
+                    ? modeSwitch.pane.tool : "highlight"
+                // Re-read when the stored styles change.
+                readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(styleTool)
+                tip: qsTr("Colour")
+                contentItem: Item {
+                    implicitWidth: 16
+                    implicitHeight: 16
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: colourButton.style.color
+                        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.2)
+                        border.width: 0.5
+                    }
+                }
+                onClicked: stylePopup.open()
+
+                StylePopup {
+                    id: stylePopup
+                    y: colourButton.height + 10
+                    x: (colourButton.width - width) / 2
+                    tool: colourButton.styleTool
+                    title: modeSwitch.pane.toolTitle(colourButton.styleTool)
+                }
+            }
+        }
+    }
+
+    component Segment: Row {
+        id: segment
+
+        property string mode
+        property string title
+        default property alias tools: toolRow.data
+        readonly property bool selected: modeSwitch.pane.mode === mode
+
+        height: parent.height
+        leftPadding: 3
+        rightPadding: 3
+
+        AbstractButton {
+            id: modeButton
+            height: parent.height
+            leftPadding: segment.selected ? 9 : 15
+            rightPadding: segment.selected ? 9 : 15
+            focusPolicy: Qt.NoFocus
+            hoverEnabled: true
+            contentItem: Text {
+                text: segment.title
+                font.pixelSize: Theme.smallFontSize
+                font.weight: segment.selected ? Font.DemiBold : Font.Normal
+                color: segment.selected || modeButton.hovered ? Theme.text : Theme.secondaryText
+                opacity: modeButton.pressed ? 0.6 : 1
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: null
+            onClicked: modeSwitch.pane.setMode(segment.mode)
+        }
+
+        Rectangle {
+            visible: segment.selected && !modeSwitch.tight
+            anchors.verticalCenter: parent.verticalCenter
+            width: 7
+            height: 16
+            color: "transparent"
+            Rectangle { anchors.centerIn: parent; width: 1; height: 16; color: Theme.separator }
+        }
+
+        Row {
+            id: toolRow
+            visible: segment.selected
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 3
+            opacity: segment.selected ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+        }
+    }
+}

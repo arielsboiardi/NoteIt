@@ -44,6 +44,7 @@ there is written into the project file.
 | `Editor/` | `EditorState` (tools, undo, search), annotation factory |
 | `Views/` | `AnnotatingPDFView` (mouse/touch input), sidebar, toolbar, inspector |
 | `Support/` | Cross-platform type aliases and helpers |
+| `desktop/` | The Windows and Linux app (Qt Quick, C++, MuPDF) — see its [README](desktop/README.md) |
 
 ## License
 

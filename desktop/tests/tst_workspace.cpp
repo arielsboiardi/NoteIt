@@ -1,0 +1,726 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Tabs, recents, outline and search: the models, then the interface wired to them.
+
+#include "FileThumbnailProvider.h"
+#include "IconProvider.h"
+#include "OutlineModel.h"
+#include "PageImageProvider.h"
+#include "PdfDocument.h"
+#include "Platform.h"
+#include "RecentFiles.h"
+#include "SearchModel.h"
+#include "Workspace.h"
+#include "PageAppearance.h"
+#include "engine/MuDocument.h"
+
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtQml/qqmlextensionplugin.h>
+#include <QtTest>
+#include <QPointingDevice>
+
+Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+
+namespace {
+QString fixture(const char *name) { return QStringLiteral(NOTEIT_TEST_DATA "/") + QLatin1String(name); }
+QUrl fixtureUrl(const char *name) { return QUrl::fromLocalFile(fixture(name)); }
+}
+
+class WorkspaceTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void init();
+
+    // Models
+    void opensSelectsAndCloses();
+    void cyclesThroughTabs();
+    void reportsMissingFiles();
+    void restoresSession();
+    void recentsFilterAndLimit();
+    void outlineTree();
+    void searchFindsAllPages();
+
+    // Interface
+    void interfaceShowsHomeThenDocument();
+    void outlineClickJumps();
+    void searchFromKeyboard();
+    void modeAndToolSwitching();
+    void pageColours();
+    void twoPageLayouts();
+    void pageOverview();
+    void linksAndPreviews();
+    void linkHoverAndClick();
+    void loupeFollowsPointer();
+    void documentInfo();
+    void menus();
+    void wheelZoom();
+
+private:
+    QQuickItem *pane() const;
+    QQuickItem *view() const;
+    Workspace *workspace() const { return m_window ? m_window->findChild<Workspace *>() : nullptr; }
+    void loadInterface(const QUrl &file);
+
+    QTemporaryDir m_settingsDir;
+    std::unique_ptr<QQmlApplicationEngine> m_engine;
+    QQuickWindow *m_window = nullptr;
+};
+
+void WorkspaceTest::initTestCase()
+{
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+    QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
+    QVERIFY(m_settingsDir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+}
+
+void WorkspaceTest::init()
+{
+    // Every test starts with no recents and no saved session.
+    m_engine.reset();
+    m_window = nullptr;
+    QSettings().clear();
+}
+
+// ---- Models -------------------------------------------------------------------
+
+void WorkspaceTest::opensSelectsAndCloses()
+{
+    Workspace workspace;
+    QCOMPARE(workspace.currentIndex(), -1);
+
+    workspace.open(fixtureUrl("text.pdf"));
+    workspace.open(fixtureUrl("outline.pdf"));
+    QCOMPARE(workspace.rowCount(), 2);
+    QCOMPARE(workspace.currentIndex(), 1);
+
+    // Opening an open file selects its tab instead of adding another.
+    workspace.open(fixtureUrl("text.pdf"));
+    QCOMPARE(workspace.rowCount(), 2);
+    QCOMPARE(workspace.currentIndex(), 0);
+
+    // Closing the selected tab selects the one that takes its place.
+    workspace.close(0);
+    QCOMPARE(workspace.rowCount(), 1);
+    QCOMPARE(workspace.currentIndex(), 0);
+    QCOMPARE(workspace.currentDocument()->fileName(), QStringLiteral("outline"));
+
+    workspace.close(0);
+    QCOMPARE(workspace.currentIndex(), -1);
+    QCOMPARE(workspace.recents()->totalCount(), 2);
+}
+
+void WorkspaceTest::cyclesThroughTabs()
+{
+    Workspace workspace;
+    workspace.open(fixtureUrl("text.pdf"));
+    workspace.open(fixtureUrl("outline.pdf"));
+    workspace.showHome();
+    workspace.selectNext();
+    QCOMPARE(workspace.currentIndex(), 0);
+    workspace.selectNext();
+    QCOMPARE(workspace.currentIndex(), 1);
+    workspace.selectNext();
+    QCOMPARE(workspace.currentIndex(), -1); // wraps to Home
+    workspace.selectPrevious();
+    QCOMPARE(workspace.currentIndex(), 1);
+}
+
+void WorkspaceTest::reportsMissingFiles()
+{
+    Workspace workspace;
+    QSignalSpy failed(&workspace, &Workspace::openFailed);
+    workspace.open(QUrl::fromLocalFile(m_settingsDir.filePath(QStringLiteral("gone.pdf"))));
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(failed.at(0).at(1).toString().contains(QStringLiteral("can't be found")));
+    QCOMPARE(workspace.rowCount(), 0);
+
+    RecentFiles *recents = workspace.recents();
+    QCOMPARE(recents->rowCount(), 1);
+    QVERIFY(recents->data(recents->index(0), RecentFiles::MissingRole).toBool());
+}
+
+void WorkspaceTest::restoresSession()
+{
+    {
+        Workspace workspace;
+        workspace.open(fixtureUrl("text.pdf"));
+        workspace.open(fixtureUrl("outline.pdf"));
+        workspace.setCurrentIndex(0);
+    }
+    Workspace restored;
+    restored.restoreSession();
+    QCOMPARE(restored.rowCount(), 2);
+    QCOMPARE(restored.currentIndex(), 0);
+    QCOMPARE(restored.currentDocument()->fileName(), QStringLiteral("text"));
+}
+
+void WorkspaceTest::recentsFilterAndLimit()
+{
+    RecentFiles recents;
+    for (int i = 0; i < RecentFiles::kLimit + 5; ++i)
+        recents.add(m_settingsDir.filePath(QStringLiteral("report %1.pdf").arg(i)));
+    recents.add(fixture("text.pdf"));
+    QCOMPARE(recents.totalCount(), RecentFiles::kLimit);
+    // Most recent first.
+    QCOMPARE(recents.data(recents.index(0), RecentFiles::NameRole).toString(), QStringLiteral("text"));
+
+    // Every word must match the name or folder.
+    recents.setFilter(QStringLiteral("report 6"));
+    QVERIFY(recents.rowCount() > 0);
+    for (int row = 0; row < recents.rowCount(); ++row)
+        QVERIFY(recents.data(recents.index(row), RecentFiles::NameRole).toString().contains(QLatin1Char('6')));
+    recents.setFilter(QStringLiteral("data text"));
+    QCOMPARE(recents.rowCount(), 1);
+
+    // Persisted.
+    RecentFiles reloaded;
+    QCOMPARE(reloaded.totalCount(), RecentFiles::kLimit);
+}
+
+void WorkspaceTest::outlineTree()
+{
+    PdfDocument document;
+    document.setSource(fixtureUrl("outline.pdf"));
+    QCOMPARE(document.status(), PdfDocument::Ready);
+    OutlineModel *outline = document.outline();
+    QCOMPARE(outline->rowCount(), 2); // collapsed: the two chapters
+    QCOMPARE(outline->data(outline->index(0), OutlineModel::TitleRole).toString(), QStringLiteral("Chapter 1"));
+    QVERIFY(outline->data(outline->index(0), OutlineModel::HasChildrenRole).toBool());
+
+    outline->toggle(0);
+    QCOMPARE(outline->rowCount(), 3);
+    QCOMPARE(outline->data(outline->index(1), OutlineModel::TitleRole).toString(), QStringLiteral("Section 1.1"));
+    QCOMPARE(outline->data(outline->index(1), OutlineModel::PageRole).toInt(), 1);
+    QCOMPARE(outline->data(outline->index(1), OutlineModel::DepthRole).toInt(), 1);
+    QCOMPARE(outline->data(outline->index(1), OutlineModel::YRole).toReal(), 292.0);
+    QCOMPARE(outline->data(outline->index(2), OutlineModel::PageRole).toInt(), 2);
+
+    outline->toggle(0);
+    QCOMPARE(outline->rowCount(), 2);
+}
+
+void WorkspaceTest::searchFindsAllPages()
+{
+    PdfDocument document;
+    document.setSource(fixtureUrl("text.pdf"));
+    SearchModel *search = document.search();
+
+    search->setQuery(QStringLiteral("x")); // too short: no search
+    QCOMPARE(search->rowCount(), 0);
+    QVERIFY(!search->searching());
+
+    search->setQuery(QStringLiteral("LINE 7 OF"));
+    QTRY_VERIFY(!search->searching());
+    QCOMPARE(search->rowCount(), 12); // once per page, case-insensitive
+    QCOMPARE(search->data(search->index(0), SearchModel::PageRole).toInt(), 0);
+    const QString context = search->data(search->index(0), SearchModel::ContextRole).toString();
+    QVERIFY2(context.startsWith(QStringLiteral("<b>Line 7 of</b> page 1:")), qPrintable(context));
+    QCOMPARE(search->rectsOnPage(3).size(), 1);
+
+    search->setCurrentIndex(4);
+    QCOMPARE(search->location(4).value(QStringLiteral("page")).toInt(), 4);
+    QVERIFY(search->rectsOnPage(4).first().toMap().value(QStringLiteral("current")).toBool());
+
+    search->setQuery(QStringLiteral("no such words"));
+    QTRY_VERIFY(!search->searching());
+    QCOMPARE(search->rowCount(), 0);
+}
+
+// ---- Interface ----------------------------------------------------------------
+
+void WorkspaceTest::loadInterface(const QUrl &file)
+{
+    m_engine = std::make_unique<QQmlApplicationEngine>();
+    m_engine->addImageProvider(QStringLiteral("pages"), new PageImageProvider);
+    m_engine->addImageProvider(QStringLiteral("icon"), new IconProvider);
+    m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
+    m_engine->setInitialProperties({{QStringLiteral("initialFile"), file}});
+    m_engine->loadFromModule("NoteIt", "Main");
+    QVERIFY(!m_engine->rootObjects().isEmpty());
+    m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
+    QVERIFY(m_window);
+    QVERIFY(QTest::qWaitForWindowExposed(m_window));
+}
+
+QQuickItem *WorkspaceTest::pane() const
+{
+    return m_window ? m_window->property("currentPane").value<QQuickItem *>() : nullptr;
+}
+
+QQuickItem *WorkspaceTest::view() const
+{
+    QQuickItem *p = pane();
+    return p ? p->property("view").value<QQuickItem *>() : nullptr;
+}
+
+void WorkspaceTest::interfaceShowsHomeThenDocument()
+{
+    loadInterface({});
+    QCOMPARE(pane(), nullptr); // Home
+
+    auto *workspace = m_window->findChild<Workspace *>();
+    QVERIFY(workspace);
+    workspace->open(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane());
+    QTRY_VERIFY(pane()->property("ready").toBool());
+    QCOMPARE(m_window->title(), QStringLiteral("text"));
+
+    // Ctrl+Shift+H goes Home, Ctrl+W on a document closes it.
+    QTest::keyClick(m_window, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(workspace->currentIndex(), -1);
+    workspace->setCurrentIndex(0);
+    QTest::keyClick(m_window, Qt::Key_W, Qt::ControlModifier);
+    QCOMPARE(workspace->rowCount(), 0);
+}
+
+void WorkspaceTest::outlineClickJumps()
+{
+    loadInterface(fixtureUrl("outline.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    pane()->setProperty("sidebarTab", QStringLiteral("outline"));
+
+    // Expand Chapter 1 and jump to Section 1.1 (page 2) the way a click does.
+    auto *document = pane()->property("document").value<PdfDocument *>();
+    document->outline()->toggle(0);
+    QMetaObject::invokeMethod(view(), "goTo", Q_ARG(QVariant, 1), Q_ARG(QVariant, 292.0));
+    QTRY_COMPARE(view()->property("currentPage").toInt(), 1);
+}
+
+void WorkspaceTest::searchFromKeyboard()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+
+    // Ctrl+F opens the sidebar on Search with the field focused; typing searches.
+    pane()->setProperty("sidebarVisible", false);
+    QTest::keyClick(m_window, Qt::Key_F, Qt::ControlModifier);
+    QCOMPARE(pane()->property("sidebarVisible").toBool(), true);
+    QCOMPARE(pane()->property("sidebarTab").toString(), QStringLiteral("search"));
+    QTRY_VERIFY(m_window->activeFocusItem() && m_window->activeFocusItem()->inherits("QQuickTextInput"));
+    for (const char c : QByteArrayLiteral("line 30 of page 9"))
+        QTest::keyClick(m_window, c);
+
+    auto *document = pane()->property("document").value<PdfDocument *>();
+    QTRY_COMPARE(document->search()->rowCount(), 1);
+    QTRY_VERIFY(!document->search()->searching());
+
+    // Enter goes to the (next) result: page 9, with the match just under the toolbar.
+    QTest::keyClick(m_window, Qt::Key_Return);
+    QCOMPARE(document->search()->currentIndex(), 0);
+    const auto pageUnderBar = [this] {
+        int index = -1;
+        const qreal y = view()->property("contentY").toReal() + view()->property("chromeInset").toReal() + 10;
+        QMetaObject::invokeMethod(view(), "indexAt", Q_RETURN_ARG(int, index),
+                                  Q_ARG(qreal, view()->width() / 2), Q_ARG(qreal, y));
+        return index;
+    };
+    QTRY_COMPARE(pageUnderBar(), 8);
+}
+
+void WorkspaceTest::modeAndToolSwitching()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QQuickItem *p = pane();
+    QCOMPARE(p->property("mode").toString(), QStringLiteral("view"));
+    QCOMPARE(p->property("tool").toString(), QStringLiteral("hand"));
+
+    // ⌃⌘1 / Ctrl+Shift+1: highlight, in Annotate mode; again: back to Select.
+    const auto toolKey = Platform::isMac() ? (Qt::ControlModifier | Qt::MetaModifier) : (Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(m_window, Qt::Key_1, toolKey);
+    QCOMPARE(p->property("mode").toString(), QStringLiteral("annotate"));
+    QCOMPARE(p->property("tool").toString(), QStringLiteral("highlight"));
+    QTest::keyClick(m_window, Qt::Key_1, toolKey);
+    QCOMPARE(p->property("tool").toString(), QStringLiteral("select"));
+
+    // Leaving Annotate restores the last View tool.
+    QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(p->property("mode").toString(), QStringLiteral("view"));
+    QCOMPARE(p->property("tool").toString(), QStringLiteral("hand"));
+}
+
+void WorkspaceTest::pageColours()
+{
+    // The filter: white paper and black text become each style's paper and ink, and the
+    // dark styles keep hues (yellow stays yellowish) while inverting brightness.
+    QImage image(3, 1, QImage::Format_RGB888);
+    image.setPixelColor(0, 0, Qt::white);
+    image.setPixelColor(1, 0, Qt::black);
+    image.setPixelColor(2, 0, QColor(255, 220, 0));
+    QImage sepia = image;
+    PageAppearance::apply(sepia, QStringLiteral("sepia"));
+    QCOMPARE(sepia.pixelColor(0, 0).name(), QStringLiteral("#f5e8cc"));
+    QCOMPARE(sepia.pixelColor(1, 0).name(), QStringLiteral("#4d3824"));
+    QImage night = image;
+    PageAppearance::apply(night, QStringLiteral("night"));
+    QCOMPARE(night.pixelColor(0, 0).name(), QStringLiteral("#1c1a17"));
+    QCOMPARE(night.pixelColor(1, 0).name(), QStringLiteral("#e6dcc8"));
+    const QColor yellow = night.pixelColor(2, 0);
+    QVERIFY2(yellow.red() > yellow.blue() + 40 && yellow.green() > yellow.blue() + 40, qPrintable(yellow.name()));
+    QImage normal = image;
+    PageAppearance::apply(normal, QStringLiteral("normal"));
+    QCOMPARE(normal, image);
+
+    // The interface: the button toggles, the shortcut toggles back, the menu lists all.
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QObject *button = pane()->findChild<QObject *>(QStringLiteral("pageColoursButton"));
+    QVERIFY(button);
+    QCOMPARE(button->property("menu").value<QObject *>()->property("count").toInt(), 6);
+    QMetaObject::invokeMethod(button, "clicked");
+    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QCOMPARE(settings->property("pageAppearance").toString(), QStringLiteral("dark"));
+    const auto colourKey = Platform::isMac() ? (Qt::ControlModifier | Qt::MetaModifier) : (Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(m_window, Qt::Key_I, colourKey);
+    QCOMPARE(settings->property("pageAppearance").toString(), QStringLiteral("normal"));
+}
+
+void WorkspaceTest::twoPageLayouts()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QQuickItem *v = view();
+    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    const auto rows = [v] { return v->property("count").toInt(); };
+    const auto pointOf = [v](int page) {
+        QVariant point;
+        QMetaObject::invokeMethod(v, "viewPoint", Q_RETURN_ARG(QVariant, point),
+                                  Q_ARG(QVariant, page), Q_ARG(QVariant, 0.0), Q_ARG(QVariant, 0.0));
+        return point.toPointF();
+    };
+    QCOMPARE(rows(), 12);
+    QMetaObject::invokeMethod(v, "goTo", Q_ARG(QVariant, 6), Q_ARG(QVariant, QVariant()));
+    QTRY_COMPARE(v->property("currentPage").toInt(), 6);
+
+    // ⌥⌘2 / Ctrl+Alt+2: two pages per row, 6 and 7 side by side; the page stays in view.
+    QTest::keyClick(m_window, Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(settings->property("pageLayout").toString(), QStringLiteral("twoUp"));
+    QTRY_COMPARE(rows(), 6);
+    QTRY_COMPARE(v->property("currentPage").toInt(), 6);
+    QTRY_VERIFY(!pointOf(7).isNull());
+    QCOMPARE(pointOf(7).y(), pointOf(6).y());
+    QVERIFY(pointOf(7).x() > pointOf(6).x());
+
+    // With the cover, page 1 is alone on the right and 6 pairs with 5.
+    QTest::keyClick(m_window, Qt::Key_3, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(rows(), 7);
+    QTRY_VERIFY(!pointOf(5).isNull());
+    QCOMPARE(pointOf(5).y(), pointOf(6).y());
+    QVERIFY(pointOf(6).x() > pointOf(5).x());
+    QMetaObject::invokeMethod(v, "goTo", Q_ARG(QVariant, 0), Q_ARG(QVariant, QVariant()));
+    QTRY_VERIFY(!pointOf(0).isNull());
+    QVERIFY(pointOf(0).x() > v->width() / 2 - 40);
+
+    // Selecting text still works on the right-hand page.
+    auto *selection = v->property("selection").value<QObject *>();
+    QMetaObject::invokeMethod(selection, "selectAll");
+    QVERIFY(selection->property("hasSelection").toBool());
+
+    QTest::keyClick(m_window, Qt::Key_1, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(rows(), 12);
+}
+
+void WorkspaceTest::pageOverview()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    auto *overview = pane()->findChild<QQuickItem *>(QStringLiteral("overview"));
+    QVERIFY(overview);
+
+    // ⌥⌘G / Ctrl+Alt+G opens it with the page being read selected.
+    QTest::keyClick(m_window, Qt::Key_G, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_VERIFY(overview->isVisible());
+    QCOMPARE(overview->property("selection").toList(), QVariantList{0});
+
+    // Ctrl-click adds, Shift-click extends from the anchor.
+    QMetaObject::invokeMethod(overview, "click", Q_ARG(QVariant, 3), Q_ARG(QVariant, int(Qt::ControlModifier)));
+    QCOMPARE(overview->property("selection").toList(), (QVariantList{0, 3}));
+    QMetaObject::invokeMethod(overview, "click", Q_ARG(QVariant, 5), Q_ARG(QVariant, int(Qt::ShiftModifier)));
+    QCOMPARE(overview->property("selection").toList(), (QVariantList{3, 4, 5}));
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(1500);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-overview.png"));
+    }
+
+    // Right arrow selects the next page; Enter opens it.
+    QTest::keyClick(m_window, Qt::Key_Right);
+    QCOMPARE(overview->property("selection").toList(), QVariantList{6});
+    QTest::keyClick(m_window, Qt::Key_Return);
+    QTRY_VERIFY(!overview->isVisible());
+    QTRY_COMPARE(view()->property("currentPage").toInt(), 6);
+}
+
+void WorkspaceTest::linksAndPreviews()
+{
+    PdfDocument document;
+    document.setSource(fixtureUrl("links.pdf"));
+    QCOMPARE(document.status(), PdfDocument::Ready);
+    const QVariantList links = document.links(0);
+    QCOMPARE(links.size(), 3);
+    const auto link = [&](int i) { return links.at(i).toMap(); };
+    // Within the document, to a point: page 3, 300 pt from the top.
+    QCOMPARE(link(0).value("page").toInt(), 2);
+    QCOMPARE(link(0).value("targetY").toReal(), 300.0);
+    QCOMPARE(link(0).value("y").toReal(), 792.0 - 712);
+    // To a page with no position.
+    QCOMPARE(link(1).value("page").toInt(), 1);
+    QCOMPARE(link(1).value("targetY").toReal(), -1.0);
+    // Out of the document.
+    QCOMPARE(link(2).value("uri").toString(), QStringLiteral("https://example.org"));
+    QCOMPARE(link(2).value("page").toInt(), -1);
+
+    // A point: a strip from just above it.
+    QVariantMap preview = document.linkPreview(0, 0);
+    QCOMPARE(preview.value("caption").toString(), QStringLiteral("Page 3"));
+    QCOMPARE(preview.value("y").toReal(), 292.0);
+    QCOMPARE(preview.value("height").toReal(), 150.0);
+
+    // A citation to a page of numbered references: just entry 2, both of its lines.
+    preview = document.linkPreview(0, 1);
+    QCOMPARE(preview.value("caption").toString(), QStringLiteral("Reference 2 · page 2"));
+    const QRectF entry(preview.value("x").toReal(), preview.value("y").toReal(),
+                       preview.value("width").toReal(), preview.value("height").toReal());
+    QVERIFY2(entry.top() < 98.6 && entry.top() > 90, qPrintable(QString::number(entry.top())));
+    QVERIFY2(entry.bottom() > 122 && entry.bottom() < 126.5, qPrintable(QString::number(entry.bottom())));
+    QVERIFY(entry.right() > 297);
+
+    preview = document.linkPreview(0, 2);
+    QCOMPARE(preview.value("uri").toString(), QStringLiteral("https://example.org"));
+    QVERIFY(!preview.contains("page"));
+}
+
+void WorkspaceTest::linkHoverAndClick()
+{
+    loadInterface(fixtureUrl("links.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QQuickItem *v = view();
+    const auto windowPoint = [v](int page, qreal x, qreal y) {
+        QVariant point;
+        QMetaObject::invokeMethod(v, "viewPoint", Q_RETURN_ARG(QVariant, point),
+                                  Q_ARG(QVariant, page), Q_ARG(QVariant, x), Q_ARG(QVariant, y));
+        return v->mapToScene(point.toPointF()).toPoint();
+    };
+    QTRY_VERIFY(windowPoint(0, 0, 0).y() > 0);
+    auto *preview = v->findChild<QQuickItem *>(QStringLiteral("linkPreview"));
+    QVERIFY(preview);
+
+    // Hovering the citation shows its reference after a pause.
+    QTest::mouseMove(m_window, windowPoint(0, 205, 792 - 663));
+    QVERIFY(!preview->isVisible());
+    QTRY_VERIFY(preview->isVisible());
+    QCOMPARE(preview->property("preview").toMap().value("caption").toString(), QStringLiteral("Reference 2 · page 2"));
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(800);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-link.png"));
+    }
+
+    // Clicking "See Section 3" goes there and hides the preview.
+    const QPoint section = windowPoint(0, 100, 792 - 703);
+    QTest::mouseMove(m_window, section);
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, section);
+    QTRY_COMPARE(v->property("currentPage").toInt(), 2);
+    QVERIFY(!preview->isVisible());
+}
+
+void WorkspaceTest::loupeFollowsPointer()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QQuickItem *v = view();
+    auto *loupe = v->findChild<QQuickItem *>(QStringLiteral("loupe"));
+    QVERIFY(loupe);
+    QVariant point;
+    QMetaObject::invokeMethod(v, "viewPoint", Q_RETURN_ARG(QVariant, point),
+                              Q_ARG(QVariant, 0), Q_ARG(QVariant, 200.0), Q_ARG(QVariant, 300.0));
+    const QPoint target = v->mapToScene(point.toPointF()).toPoint();
+
+    QTest::mouseMove(m_window, target);
+    QVERIFY(!loupe->isVisible());
+    const auto loupeKey = Platform::isMac() ? (Qt::ControlModifier | Qt::MetaModifier) : (Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(m_window, Qt::Key_L, loupeKey);
+    QVERIFY(pane()->property("loupeVisible").toBool());
+    QTest::mouseMove(m_window, target + QPoint(1, 0));
+    QTRY_VERIFY(loupe->isVisible());
+    // Centred on the pointer.
+    const QPointF centre = loupe->mapToScene(QPointF(loupe->width() / 2, loupe->height() / 2));
+    QVERIFY2(qAbs(centre.x() - target.x() - 1) < 1.5 && qAbs(centre.y() - target.y()) < 1.5,
+             qPrintable(QStringLiteral("%1,%2").arg(centre.x()).arg(centre.y())));
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(800);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-loupe.png"));
+    }
+    QTest::keyClick(m_window, Qt::Key_L, loupeKey);
+    QVERIFY(!loupe->isVisible());
+
+    // Esc hides it, before clearing a text selection.
+    QTest::keyClick(m_window, Qt::Key_L, loupeKey);
+    auto *selection = v->property("selection").value<QObject *>();
+    QMetaObject::invokeMethod(selection, "selectAll");
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QVERIFY(!pane()->property("loupeVisible").toBool());
+    QVERIFY(selection->property("hasSelection").toBool());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QVERIFY(!selection->property("hasSelection").toBool());
+}
+
+void WorkspaceTest::documentInfo()
+{
+    PdfDocument document;
+    document.setSource(fixtureUrl("text.pdf"));
+    QMap<QString, QString> rows;
+    for (const QVariant &section : document.info()) {
+        for (const QVariant &row : section.toMap().value("rows").toList())
+            rows.insert(row.toMap().value("label").toString(), row.toMap().value("value").toString());
+    }
+    QCOMPARE(rows.value("Name"), QStringLiteral("text.pdf"));
+    QCOMPARE(rows.value("Pages"), QStringLiteral("12"));
+    QCOMPARE(rows.value("Page size"), QStringLiteral("Letter · 216 × 279 mm"));
+    QVERIFY2(rows.value("PDF version").startsWith(QLatin1Char('1')), qPrintable(rows.value("PDF version")));
+    QCOMPARE(rows.value("Encrypted"), QStringLiteral("No"));
+
+    // Ctrl+I / ⌘I opens the window on the selected tab's document.
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    auto *info = m_window->findChild<QQuickWindow *>(QStringLiteral("documentInfo"));
+    QVERIFY(info);
+    QTest::keyClick(m_window, Qt::Key_I, Qt::ControlModifier);
+    QTRY_VERIFY(info->isVisible());
+    QCOMPARE(info->property("sections").toList().size(), 3);
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(300);
+        info->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-info.png"));
+    }
+    info->close();
+}
+
+void WorkspaceTest::menus()
+{
+    // Five menus, wherever they live; their actions follow the selected document.
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QObject *actions = m_window->findChild<QObject *>(QStringLiteral("actions"));
+    QVERIFY(actions);
+    QObject *annotate = actions->property("annotate").value<QObject *>();
+    QCOMPARE(annotate->property("text").toString(), QStringLiteral("Start Annotating"));
+    QMetaObject::invokeMethod(annotate, "trigger");
+    QCOMPARE(pane()->property("mode").toString(), QStringLiteral("annotate"));
+    QCOMPARE(annotate->property("text").toString(), QStringLiteral("Stop Annotating"));
+
+    // Shortcuts work with every menu closed, once each.
+    QTest::keyClick(m_window, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(workspace()->currentIndex(), -1);
+    QObject *find = actions->property("find").value<QObject *>();
+    QVERIFY(!find->property("enabled").toBool()); // Home: no document
+
+    // Elsewhere than macOS, the ≡ button opens the menus.
+    auto *menuButton = m_window->findChild<QQuickItem *>(QStringLiteral("appMenuButton"));
+    QVERIFY(menuButton);
+    QCOMPARE(menuButton->isVisible(), !Platform::isMac());
+    if (!Platform::isMac()) {
+        workspace()->setCurrentIndex(0);
+        QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, menuButton->mapToScene(QPointF(menuButton->width() / 2, menuButton->height() / 2)).toPoint());
+        // Open View, to see the rows with shortcuts and check marks.
+        QTest::keyClick(m_window, Qt::Key_Down);
+        QTest::keyClick(m_window, Qt::Key_Down);
+        QTest::keyClick(m_window, Qt::Key_Down);
+        QTest::keyClick(m_window, Qt::Key_Right);
+        if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+            QTest::qWait(500);
+            m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-menu.png"));
+        }
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTest::keyClick(m_window, Qt::Key_Escape);
+    }
+}
+
+void WorkspaceTest::wheelZoom()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QQuickItem *v = view();
+    const qreal before = v->property("zoom").toReal();
+    const QPointF at = v->mapToScene(QPointF(v->width() / 2, v->height() / 2));
+    // A trackpad, as macOS reports Magic Mouse and trackpad scrolling.
+    static QPointingDevice *trackpad = [] {
+        auto *device = new QPointingDevice(QStringLiteral("test trackpad"), 4242, QInputDevice::DeviceType::TouchPad,
+                                           QPointingDevice::PointerType::Finger,
+                                           QInputDevice::Capability::Position | QInputDevice::Capability::Scroll
+                                               | QInputDevice::Capability::PixelScroll,
+                                           5, 3);
+        return device;
+    }();
+    const auto wheel = [&](QPoint angle, QPoint pixels, Qt::KeyboardModifiers modifiers,
+                           Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        QWheelEvent event(at, m_window->mapToGlobal(at), pixels, angle, Qt::NoButton, modifiers,
+                          phase, false, Qt::MouseEventNotSynthesized,
+                          phase == Qt::NoScrollPhase ? QPointingDevice::primaryPointingDevice() : trackpad);
+        QGuiApplication::sendEvent(m_window, &event);
+    };
+    // The page point under the pointer stays under it while zooming.
+    const auto pageAtPointer = [&] {
+        QVariant result;
+        QMetaObject::invokeMethod(v, "pagePoint", Q_RETURN_ARG(QVariant, result),
+                                  Q_ARG(QVariant, v->mapFromScene(at)));
+        const QVariantMap map = result.toMap();
+        return QPointF(map.value("x").toReal(), map.value("y").toReal() + 10000 * map.value("page").toInt());
+    };
+    const auto settle = [&] { QTest::qWait(400); };
+    QPointF anchor = pageAtPointer();
+
+    // A mouse wheel notch.
+    wheel(QPoint(0, 120), QPoint(), Qt::ControlModifier);
+    settle();
+    QVERIFY2(QLineF(pageAtPointer(), anchor).length() < 1.5,
+             qPrintable(QStringLiteral("(%1,%2) -> (%3,%4)").arg(anchor.x()).arg(anchor.y())
+                            .arg(pageAtPointer().x()).arg(pageAtPointer().y())));
+    QVERIFY2(v->property("zoom").toReal() > before * 1.05,
+             qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(v->property("zoom").toReal())));
+    // A trackpad: small steps with pixel deltas.
+    const qreal mid = v->property("zoom").toReal();
+    // macOS sends these as a gesture: begin, updates, end.
+    wheel(QPoint(), QPoint(), Qt::ControlModifier, Qt::ScrollBegin);
+    for (int i = 0; i < 10; ++i)
+        wheel(QPoint(0, 24), QPoint(0, 12), Qt::ControlModifier, Qt::ScrollUpdate);
+    wheel(QPoint(), QPoint(), Qt::ControlModifier, Qt::ScrollEnd);
+    settle();
+    QVERIFY2(QLineF(pageAtPointer(), anchor).length() < 1.5,
+             qPrintable(QStringLiteral("trackpad: (%1,%2) -> (%3,%4)").arg(anchor.x()).arg(anchor.y())
+                            .arg(pageAtPointer().x()).arg(pageAtPointer().y())));
+    QVERIFY2(v->property("zoom").toReal() > mid * 1.1,
+             qPrintable(QStringLiteral("%1 -> %2").arg(mid).arg(v->property("zoom").toReal())));
+    // Zooming out works too (near the top the view can't keep the point exactly).
+    const qreal zoomedIn = v->property("zoom").toReal();
+    for (int i = 0; i < 10; ++i)
+        wheel(QPoint(0, -24), QPoint(0, -12), Qt::ControlModifier);
+    QVERIFY(v->property("zoom").toReal() < zoomedIn * 0.9);
+    // Trying the Windows/Linux behaviour on a Mac, the Mac's Ctrl key (Meta) zooms too.
+    if (!Platform::isMac() && QSysInfo::productType() == QLatin1String("macos")) {
+        const qreal z = v->property("zoom").toReal();
+        wheel(QPoint(0, 120), QPoint(), Qt::MetaModifier);
+        QVERIFY(v->property("zoom").toReal() > z * 1.05);
+    }
+
+    // Without the modifier, the wheel scrolls.
+    const qreal zoom = v->property("zoom").toReal();
+    const qreal y = v->property("contentY").toReal();
+    wheel(QPoint(0, -120), QPoint(), Qt::NoModifier);
+    QCOMPARE(v->property("zoom").toReal(), zoom);
+    QTRY_VERIFY(v->property("contentY").toReal() > y);
+}
+
+QTEST_MAIN(WorkspaceTest)
+#include "tst_workspace.moc"

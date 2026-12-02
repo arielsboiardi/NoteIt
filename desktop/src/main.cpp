@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "FileThumbnailProvider.h"
+#include "IconProvider.h"
+#include "PageImageProvider.h"
+
+#include <QDir>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QImage>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QSettings>
+#include <QTimer>
+#include <QUrl>
+#include <QtQml/qqmlextensionplugin.h>
+
+// The QML module is a static library; this links its types into the app.
+Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationName(QStringLiteral("NoteIt"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("NoteIt"));
+    QGuiApplication::setOrganizationName(QStringLiteral("NoteIt"));
+    // Settings live under org.noteit.NoteIt (the Apple app uses its own, separate domain).
+    QGuiApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+
+    // For automated checks: keep settings (recents, open tabs) in a throwaway folder.
+    if (const QString dir = qEnvironmentVariable("NOTEIT_SETTINGS_DIR"); !dir.isEmpty()) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
+    }
+
+    // The app draws its own chrome; "Basic" keeps controls the same on every system.
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("pages"), new PageImageProvider);
+    engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
+    engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
+
+    QUrl initialFile;
+    const QStringList args = QGuiApplication::arguments();
+    if (args.size() > 1)
+        initialFile = QUrl::fromUserInput(args.at(1), QDir::currentPath(), QUrl::AssumeLocalFile);
+    engine.setInitialProperties({{QStringLiteral("initialFile"), initialFile}});
+
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
+                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    engine.loadFromModule("NoteIt", "Main");
+
+    // For automated checks: NOTEIT_SNAPSHOT=out.png saves the window after a moment and quits.
+    const QString snapshot = qEnvironmentVariable("NOTEIT_SNAPSHOT");
+    if (!snapshot.isEmpty() && !engine.rootObjects().isEmpty()) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        QTimer::singleShot(2500, &app, [window, snapshot] {
+            if (window)
+                window->grabWindow().save(snapshot);
+            QCoreApplication::quit();
+        });
+    }
+
+    return QGuiApplication::exec();
+}

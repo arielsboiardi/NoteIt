@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma Singleton
+import QtQuick
+import NoteIt
+
+// Keyboard shortcuts. On macOS they match the Apple app; elsewhere ⌘ becomes Ctrl,
+// ⌃⌘ becomes Ctrl+Shift and ⌥⌘ becomes Ctrl+Alt. (Qt calls ⌘ "Ctrl" and ⌃ "Meta" on macOS.)
+QtObject {
+    readonly property bool mac: Platform.isMac
+
+    /// ⌃⌘key on macOS, Ctrl+Shift+key elsewhere.
+    function controlCommand(key) { return mac ? "Meta+Ctrl+" + key : "Ctrl+Shift+" + key }
+    /// ⌥⌘key on macOS, Ctrl+Alt+key elsewhere.
+    function optionCommand(key) { return mac ? "Alt+Ctrl+" + key : "Ctrl+Alt+" + key }
+
+    readonly property string sidebar: controlCommand("S")
+    readonly property string pageOverview: optionCommand("G")
+    readonly property string annotate: "Ctrl+Shift+A"
+    readonly property string home: "Ctrl+Shift+H"
+    readonly property string nextTab: mac ? "Meta+Tab" : "Ctrl+Tab"
+    readonly property string previousTab: mac ? "Meta+Shift+Tab" : "Ctrl+Shift+Tab"
+    readonly property string fitWidth: "Ctrl+0"
+    readonly property string documentInfo: "Ctrl+I"
+    readonly property string loupe: controlCommand("L")
+    readonly property string pageColours: controlCommand("I")
+
+    function tool(number) { return controlCommand(String(number)) }
+    function layout(number) { return optionCommand(String(number)) }
+
+    /// "Title (shortcut)" as shown in tooltips.
+    function tip(title, sequence) { return sequence ? title + " (" + Platform.shortcutText(sequence) + ")" : title }
+}

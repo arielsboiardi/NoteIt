@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import NoteIt
+
+// One open document: the pages fill the pane and run up under the tab bar; the toolbar
+// and the sidebar float over them. Holds the document's editing state (mode, tool,
+// sidebar), the counterpart of EditorState in the Apple app.
+Item {
+    id: pane
+
+    required property PdfDocument document
+    /// Height of the tab bar above, which the pages scroll under.
+    property real topInset: 52
+
+    readonly property alias view: pages
+
+    // ---- Editing state --------------------------------------------------------
+    /// "view" or "annotate".
+    property string mode: "view"
+    property string tool: "hand"
+    property string lastViewTool: "hand"
+    property bool sidebarVisible: true
+    property string sidebarTab: "pages"
+    property bool overviewVisible: false
+    property bool loupeVisible: false
+
+    readonly property var annotateTools: [
+        { id: "highlight", title: qsTr("Highlight"), icon: "highlighter" },
+        { id: "underline", title: qsTr("Underline"), icon: "underline" },
+        { id: "strikeOut", title: qsTr("Strikethrough"), icon: "strikethrough" },
+        { id: "ink", title: qsTr("Pen"), icon: "pencil" },
+        { id: "note", title: qsTr("Note"), icon: "sticky-note" },
+        { id: "area", title: qsTr("Area"), icon: "square-dashed" }
+    ]
+
+    function isAnnotateTool(id) { return annotateTools.some(t => t.id === id) }
+    function toolTitle(id) {
+        const found = annotateTools.find(t => t.id === id)
+        return found ? found.title : ""
+    }
+
+    /// View tools switch to View; annotation tools switch to Annotate, and picking the
+    /// active one again goes back to Select.
+    function selectTool(id) {
+        if (!isAnnotateTool(id)) {
+            tool = id
+            lastViewTool = id
+            mode = "view"
+        } else if (tool === id) {
+            tool = "select"
+        } else {
+            tool = id
+            mode = "annotate"
+        }
+    }
+
+    function setMode(newMode) {
+        if (newMode === mode)
+            return
+        mode = newMode
+        if (newMode === "annotate") {
+            if (!isAnnotateTool(tool))
+                tool = "select"
+        } else {
+            tool = lastViewTool
+        }
+    }
+
+    function showSearch() {
+        overviewVisible = false
+        sidebarVisible = true
+        sidebarTab = "search"
+        Qt.callLater(sidebar.focusSearch)
+    }
+
+    // ---- Layout ---------------------------------------------------------------
+    readonly property bool ready: document.status === PdfDocument.Ready
+    readonly property real sidebarMaxWidth: Math.max(AppSettings.sidebarMinWidth,
+        Math.min(AppSettings.sidebarMaxWidth, width - 600 - 28))
+    readonly property real sidebarWidth: Math.max(AppSettings.sidebarMinWidth,
+        Math.min(sidebarMaxWidth, resizer.dragging ? resizer.liveWidth : AppSettings.sidebarWidth))
+    readonly property bool sidebarShown: sidebarVisible && !overviewVisible && ready
+    /// What the sidebar and its gap take from the left of the pane.
+    readonly property real sidebarSpace: sidebarShown ? Theme.islandMargin + sidebarWidth + Theme.islandMargin : 0
+
+    Rectangle {
+        anchors.fill: parent
+        color: pane.ready ? Theme.documentCanvas : Theme.canvas
+    }
+
+    DocumentView {
+        id: pages
+        objectName: "pages"
+        anchors.fill: parent
+        document: pane.document
+        visible: pane.ready
+        chromeInset: pane.topInset + topBar.height
+        leftInset: pane.sidebarSpace
+        tool: pane.tool
+        requestedLayout: AppSettings.pageLayout
+        loupeEnabled: pane.loupeVisible
+        handSelectsText: AppSettings.handSelectsText
+    }
+
+    // Ctrl + wheel (⌘ + wheel on macOS) zooms. A layer above the pages, outside the list,
+    // so it takes the wheel event before the list can scroll with it too. It only takes
+    // wheel events with the modifier; everything else passes through.
+    Item {
+        anchors.fill: pages
+        visible: pane.ready
+        WheelHandler {
+            acceptedModifiers: Qt.ControlModifier
+            // Trackpads too: macOS reports trackpad and Magic Mouse scrolling as a touchpad.
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            target: null
+            onWheel: event => pages.wheelZoom(event, point.position)
+        }
+        // Trying the Windows/Linux behaviour on a Mac (NOTEIT_PLATFORM=other): the Ctrl
+        // key zooms too, as it would there. (Qt calls the Mac's Ctrl key "Meta".)
+        WheelHandler {
+            enabled: !Platform.isMac && Qt.platform.os === "osx"
+            acceptedModifiers: Qt.MetaModifier
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            target: null
+            onWheel: event => pages.wheelZoom(event, point.position)
+        }
+    }
+
+    BarFade {
+        base: Theme.documentCanvas
+        y: pane.topInset
+        width: parent.width
+        height: topBar.height + 3
+        visible: pane.ready
+    }
+
+    PageOverview {
+        id: overview
+        objectName: "overview"
+        y: pane.topInset
+        width: parent.width
+        height: parent.height - y
+        topInset: topBar.height
+        visible: pane.overviewVisible && pane.ready
+        document: pane.document
+        view: pages
+        onCloseRequested: {
+            pane.overviewVisible = false
+            pages.forceActiveFocus()
+        }
+    }
+
+    TopBar {
+        id: topBar
+        y: pane.topInset
+        x: pane.sidebarShown ? pane.sidebarSpace : Theme.islandMargin
+        width: parent.width - x - Theme.islandMargin
+        pane: pane
+        visible: pane.ready
+    }
+
+    Sidebar {
+        id: sidebar
+        x: Theme.islandMargin
+        y: pane.topInset + 12
+        width: pane.sidebarWidth
+        height: parent.height - y - Theme.islandMargin
+        pane: pane
+        visible: pane.sidebarShown
+        opacity: resizer.dragging && resizer.liveWidth < AppSettings.sidebarCollapseBelow ? 0.45 : 1
+    }
+
+    // The gap right of the sidebar: drag to resize, narrow to close, double-click to reset.
+    MouseArea {
+        id: resizer
+        property bool dragging: false
+        property real liveWidth: AppSettings.sidebarWidth
+        property real startX: 0
+        property real startWidth: 0
+
+        x: sidebar.x + sidebar.width
+        y: sidebar.y
+        width: Theme.islandMargin
+        height: sidebar.height
+        visible: pane.sidebarShown
+        cursorShape: Qt.SplitHCursor
+        hoverEnabled: true
+        preventStealing: true
+
+        onPressed: mouse => {
+            startX = mapToItem(pane, mouse.x, 0).x
+            startWidth = pane.sidebarWidth
+            liveWidth = startWidth
+            dragging = true
+        }
+        onPositionChanged: mouse => {
+            if (dragging)
+                liveWidth = startWidth + mapToItem(pane, mouse.x, 0).x - startX
+        }
+        onReleased: {
+            dragging = false
+            if (liveWidth < AppSettings.sidebarCollapseBelow) {
+                pane.sidebarVisible = false
+                AppSettings.sidebarWidth = AppSettings.sidebarStandardWidth
+            } else {
+                AppSettings.sidebarWidth = Math.max(AppSettings.sidebarMinWidth, Math.min(pane.sidebarMaxWidth, liveWidth))
+            }
+        }
+        onDoubleClicked: AppSettings.sidebarWidth = AppSettings.sidebarStandardWidth
+    }
+
+    UnlockView {
+        anchors.fill: parent
+        anchors.topMargin: pane.topInset
+        visible: pane.document.status === PdfDocument.NeedsPassword
+        document: pane.document
+        onVisibleChanged: if (visible) focusField()
+    }
+
+    Connections {
+        target: pane.document
+        function onStatusChanged() {
+            if (pane.document.status === PdfDocument.Ready)
+                Qt.callLater(pages.showFromStart)
+        }
+    }
+    Component.onCompleted: if (ready) Qt.callLater(pages.showFromStart)
+}

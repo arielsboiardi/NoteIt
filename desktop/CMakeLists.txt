@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.21)
+
+project(NoteIt VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 6.9 REQUIRED COMPONENTS Quick QuickControls2 QuickDialogs2 QuickShapes Svg)
+qt_standard_project_setup(REQUIRES 6.9)
+
+# ---- MuPDF ------------------------------------------------------------------
+# Found as an installed library: Homebrew on macOS, libmupdf-dev on Debian/Ubuntu,
+# mupdf on Fedora/Arch, vcpkg on Windows. Point MUPDF_ROOT at a custom install.
+find_path(MUPDF_INCLUDE_DIR mupdf/fitz.h HINTS ${MUPDF_ROOT} PATH_SUFFIXES include)
+find_library(MUPDF_LIBRARY NAMES mupdf libmupdf HINTS ${MUPDF_ROOT} PATH_SUFFIXES lib)
+find_library(MUPDF_THIRD_LIBRARY NAMES mupdf-third libmupdf-third HINTS ${MUPDF_ROOT} PATH_SUFFIXES lib)
+if(NOT MUPDF_INCLUDE_DIR OR NOT MUPDF_LIBRARY)
+    message(FATAL_ERROR "MuPDF not found. Install it (see desktop/README.md) or set MUPDF_ROOT.")
+endif()
+
+add_library(mupdf::mupdf INTERFACE IMPORTED)
+target_include_directories(mupdf::mupdf INTERFACE ${MUPDF_INCLUDE_DIR})
+target_link_libraries(mupdf::mupdf INTERFACE ${MUPDF_LIBRARY})
+if(MUPDF_THIRD_LIBRARY)
+    target_link_libraries(mupdf::mupdf INTERFACE ${MUPDF_THIRD_LIBRARY})
+endif()
+
+# A static libmupdf (as Linux distributions ship it) doesn't carry its dependencies.
+if(MUPDF_LIBRARY MATCHES "\\.a$")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(MUPDF_DEPS REQUIRED IMPORTED_TARGET
+        freetype2 harfbuzz libopenjp2 libjpeg zlib)
+    pkg_check_modules(MUPDF_OPTIONAL_DEPS IMPORTED_TARGET gumbo)
+    find_library(JBIG2DEC_LIBRARY jbig2dec REQUIRED)
+    find_library(MUJS_LIBRARY mujs)
+    target_link_libraries(mupdf::mupdf INTERFACE PkgConfig::MUPDF_DEPS ${JBIG2DEC_LIBRARY} m)
+    if(MUPDF_OPTIONAL_DEPS_FOUND)
+        target_link_libraries(mupdf::mupdf INTERFACE PkgConfig::MUPDF_OPTIONAL_DEPS)
+    endif()
+    if(MUJS_LIBRARY)
+        target_link_libraries(mupdf::mupdf INTERFACE ${MUJS_LIBRARY})
+    endif()
+endif()
+
+# ---- Core: everything but main(), shared by the app and the tests ------------
+qt_add_library(noteit_core STATIC)
+
+set_source_files_properties(qml/Theme.qml qml/AppSettings.qml qml/Shortcuts.qml
+    PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_qml_module(noteit_core
+    URI NoteIt
+    VERSION 1.0
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/NoteIt
+    QML_FILES
+        qml/Main.qml
+        qml/Theme.qml
+        qml/AppSettings.qml
+        qml/Shortcuts.qml
+        qml/Icon.qml
+        qml/Island.qml
+        qml/ChromeButton.qml
+        qml/SplitButton.qml
+        qml/EmptyPanel.qml
+        qml/TabBar.qml
+        qml/HomeView.qml
+        qml/DocumentPane.qml
+        qml/DocumentView.qml
+        qml/BarFade.qml
+        qml/TopBar.qml
+        qml/ModeSwitch.qml
+        qml/StylePopup.qml
+        qml/Sidebar.qml
+        qml/PageThumbnail.qml
+        qml/PageOverview.qml
+        qml/LinkPreview.qml
+        qml/DocumentInfoWindow.qml
+        qml/AppActions.qml
+        qml/AppMenus.qml
+        qml/Menu.qml
+        qml/MenuItem.qml
+        qml/MenuSeparator.qml
+        qml/UnlockView.qml
+    SOURCES
+        src/PdfDocument.h src/PdfDocument.cpp
+        src/PageImageProvider.h src/PageImageProvider.cpp
+        src/PageAppearance.h src/PageAppearance.cpp
+        src/LinkPreviewer.h src/LinkPreviewer.cpp
+        src/TextSelection.h src/TextSelection.cpp
+        src/DocumentRegistry.h src/DocumentRegistry.cpp
+        src/engine/MuDocument.h src/engine/MuDocument.cpp
+        src/Workspace.h src/Workspace.cpp
+        src/RecentFiles.h src/RecentFiles.cpp
+        src/OutlineModel.h src/OutlineModel.cpp
+        src/SearchModel.h src/SearchModel.cpp
+        src/IconProvider.h src/IconProvider.cpp
+        src/FileThumbnailProvider.h src/FileThumbnailProvider.cpp
+        src/Platform.h src/Platform.cpp
+)
+
+file(GLOB NOTEIT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS icons/*.svg)
+qt_add_resources(noteit_core "icons" PREFIX "/" FILES ${NOTEIT_ICONS})
+
+target_include_directories(noteit_core PUBLIC src)
+target_link_libraries(noteit_core PUBLIC Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Svg mupdf::mupdf)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(noteit_core PRIVATE -Wall -Wextra)
+endif()
+
+# ---- App --------------------------------------------------------------------
+qt_add_executable(noteit src/main.cpp)
+
+set_target_properties(noteit PROPERTIES
+    OUTPUT_NAME NoteIt
+    MACOSX_BUNDLE ON
+    WIN32_EXECUTABLE ON
+)
+
+target_link_libraries(noteit PRIVATE noteit_core noteit_coreplugin)
+
+# ---- Tests ------------------------------------------------------------------
+option(NOTEIT_BUILD_TESTS "Build the tests" ON)
+if(NOTEIT_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    foreach(name selection workspace)
+        qt_add_executable(tst_${name} tests/tst_${name}.cpp)
+        target_link_libraries(tst_${name} PRIVATE noteit_core noteit_coreplugin Qt6::Test)
+        target_compile_definitions(tst_${name} PRIVATE
+            NOTEIT_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+        # Its own folder: Qt searches the executable's folder for QML modules, and the
+        # build folder's contents (e.g. "qml/" on case-insensitive file systems) can
+        # shadow Qt's.
+        set_target_properties(tst_${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
+        add_test(NAME ${name} COMMAND tst_${name})
+        set_tests_properties(${name} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        if(APPLE)
+            # The same, with the Windows and Linux shortcuts and menus.
+            add_test(NAME ${name}-other COMMAND tst_${name})
+            set_tests_properties(${name}-other PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;NOTEIT_PLATFORM=other")
+        endif()
+    endforeach()
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS noteit
+    BUNDLE DESTINATION .
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)

@@ -1,0 +1,98 @@
+# NoteIt for Windows and Linux
+
+The desktop version of NoteIt, built with **Qt 6 (Qt Quick)**, **C++17** and **MuPDF**.
+The Apple version (SwiftUI + PDFKit) lives at the root of this repository. Both save
+standard PDF annotations, so files move freely between them.
+
+**Status:** the reading interface is done; annotations come next.
+
+- **Tabs** in the title bar (macOS) or under it, a **Home** tab with recent files
+  (search, thumbnails, Open…), the open tabs restored at launch, drag and drop.
+- **Toolbar islands:** sidebar and page overview buttons, page number; View/Annotate
+  switch with the tools; page layout and zoom. They drop details as the window narrows.
+- **Sidebar:** page thumbnails, outline, search (Ctrl+F; results with context). Drag its
+  edge to resize, narrow it to close.
+- **Pages:** continuous scrolling, zoom (toolbar, Ctrl+wheel, pinch, Ctrl +/−/0); single,
+  two-page and two-page-with-cover layouts; page colours (dark, night, sepia,
+  solarized); loupe; page overview (select, open; rotate and delete come with editing).
+- **Text selection:** drag (across pages too), double-click a word, triple-click a line,
+  Shift-click to extend, Select All, Copy, right-click menu.
+- **Links:** click to follow; hover for a preview of the target. A citation linking to a
+  page of numbered references previews just that reference.
+- **Document Info** window (Ctrl+I), password-protected PDFs.
+- **Menus:** the menu bar on macOS, a ≡ menu at the end of the tab bar elsewhere.
+
+Not yet: annotations (and the Annotations sidebar panel), saving.
+
+Shortcuts follow the Apple app with ⌘ as Ctrl; its ⌃⌘ shortcuts are Ctrl+Shift and its
+⌥⌘ ones Ctrl+Alt (e.g. Ctrl+Shift+S for the sidebar, Ctrl+Alt+2 for two pages).
+
+## Build
+
+Needs CMake 3.21+, Ninja, a C++17 compiler, Qt 6.9+ (Quick, Quick Controls 2) and MuPDF.
+
+### macOS (for development)
+
+```bash
+brew install qt mupdf ninja cmake
+cmake -S desktop -B desktop/build -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DMUPDF_ROOT="$(brew --prefix mupdf)"
+cmake --build desktop/build
+open desktop/build/NoteIt.app
+```
+
+### Linux (Debian/Ubuntu)
+
+```bash
+sudo apt install cmake ninja-build g++ pkg-config qt6-base-dev qt6-declarative-dev libmupdf-dev libfreetype-dev libharfbuzz-dev libopenjp2-7-dev libjpeg-dev libjbig2dec0-dev libgumbo-dev libmujs-dev zlib1g-dev
+cmake -S desktop -B desktop/build -G Ninja
+cmake --build desktop/build
+```
+
+Package names differ between distributions, and the distribution's Qt must be 6.9 or newer.
+
+### Windows
+
+Install Qt 6.9+ with the Qt online installer (MSVC 2022 kit) and MuPDF with vcpkg
+(`vcpkg install mupdf:x64-windows`), then configure with
+`-DCMAKE_PREFIX_PATH=<Qt dir>` and `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
+Not yet tested.
+
+## Tests
+
+```bash
+cmake --build desktop/build && ctest --test-dir desktop/build --output-on-failure
+```
+
+They use the PDFs in `tests/data/` (regenerate them with `tests/data/make-fixtures.sh`)
+and drive the real interface offscreen, with simulated mouse and keyboard input. Each
+suite also runs as on Windows and Linux (`*-other`): `NOTEIT_PLATFORM=other` makes a Mac
+build use those shortcuts and the ≡ menu, which also helps to try them by hand.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/engine/` | `MuDocument`: the only code that calls MuPDF (all calls wrapped in `fz_try`) |
+| `src/PdfDocument.*` | The document as seen from QML |
+| `src/PageImageProvider.*` | Draws pages on worker threads (`image://pages/<doc>/<page>`) |
+| `src/PageAppearance.*` | Page colours (recolours rendered pages) |
+| `src/TextSelection.*` | The text selection, across pages; copying |
+| `src/Workspace.*`, `src/RecentFiles.*` | Tabs and the session; recent files |
+| `src/OutlineModel.*`, `src/SearchModel.*` | Sidebar outline and search |
+| `src/LinkPreviewer.*` | What a link preview shows (port of `LinkPreviewer.swift`) |
+| `src/IconProvider.*`, `icons/` | Lucide icons (ISC licence), tinted to the theme |
+| `tests/` | Engine and interface tests, test PDFs |
+| `qml/` | Interface: `Main`, `TabBar`, `HomeView`, `DocumentPane` (one tab), `DocumentView` (pages), `TopBar`, `Sidebar`, `AppActions`/`AppMenus`, `Theme`, `AppSettings` |
+
+## Checking the interface without a screen
+
+`NOTEIT_SNAPSHOT=out.png` saves the window after 2.5 s and quits:
+
+```bash
+NOTEIT_SNAPSHOT=out.png QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./NoteIt file.pdf
+```
+
+## License
+
+GPL-3.0-or-later, like the rest of NoteIt. MuPDF is licensed under the AGPL-3.0, so a
+build of this app that includes MuPDF is distributed under the AGPL-3.0 as a whole.

@@ -681,6 +681,8 @@ final class AnnotatingPDFView: PDFView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Link previews show the target; PDFKit's own link tooltips would cover them.
+        LinkTooltipFilter.install()
         for monitor in [scrollZoomMonitor, loupeEscapeMonitor].compactMap({ $0 }) {
             NSEvent.removeMonitor(monitor)
         }

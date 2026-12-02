@@ -1,7 +1,7 @@
 // Renders the Note it (注) app icon. Only the "hanko" style is used; the others were drafts.
-// swiftc -O Config/render-icon.swift -o /tmp/render-icon
-// for s in 16 32 64 128 256 512 1024; do /tmp/render-icon hanko NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset/mac-$s.png $s mac; done
-// /tmp/render-icon hanko NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset/ios-1024.png 1024 ios
+// swiftc -O apple/Config/render-icon.swift -o /tmp/render-icon
+// for s in 16 32 64 128 256 512 1024; do /tmp/render-icon hanko apple/NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset/mac-$s.png $s mac; done
+// /tmp/render-icon hanko apple/NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset/ios-1024.png 1024 ios
 
 import AppKit
 import CoreText

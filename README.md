@@ -24,14 +24,14 @@ Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–6 tools, ⌘F search, ⌃⌘S sideba
 Requires Xcode 16 or newer. Targets macOS 15+ and iOS 18+.
 
 ```bash
-open NoteIt.xcodeproj
+open apple/NoteIt.xcodeproj
 ```
 
 Pick the *My Mac* or an iOS simulator destination and run. Source files live in
-`NoteIt/` as a synchronized folder: new files are picked up automatically.
+`apple/NoteIt/` as a synchronized folder: new files are picked up automatically.
 
 To sign with your Apple developer team (needed for a device), copy
-`Config/Local.xcconfig.example` to `Config/Local.xcconfig` and fill in your team ID.
+`apple/Config/Local.xcconfig.example` to `apple/Config/Local.xcconfig` and fill in your team ID.
 Git ignores that file, so keep the team out of Xcode's Signing settings: a team picked
 there is written into the project file.
 
@@ -39,11 +39,14 @@ there is written into the project file.
 
 | Path | What |
 |---|---|
-| `App/` | App entry point, menu commands |
-| `Document/` | `PDFFileDocument` — loading and saving |
-| `Editor/` | `EditorState` (tools, undo, search), annotation factory |
-| `Views/` | `AnnotatingPDFView` (mouse/touch input), sidebar, toolbar, inspector |
-| `Support/` | Cross-platform type aliases and helpers |
+| `apple/` | The macOS and iOS app (SwiftUI, PDFKit) |
+| `apple/NoteIt/App/` | App entry point, menu commands |
+| `apple/NoteIt/Document/` | `PDFFileDocument` — loading and saving |
+| `apple/NoteIt/Editor/` | `EditorState` (tools, undo, search), annotation factory |
+| `apple/NoteIt/Views/` | `AnnotatingPDFView` (mouse/touch input), sidebar, toolbar, inspector |
+| `apple/NoteIt/Workspace/` | Home screen, tabs, recent files |
+| `apple/NoteIt/Support/` | Cross-platform type aliases and helpers |
+| `apple/Config/` | Info.plist, entitlements, signing settings |
 | `desktop/` | The Windows and Linux app (Qt Quick, C++, MuPDF) — see its [README](desktop/README.md) |
 
 ## License

@@ -4,5 +4,5 @@ xcuserdata/
 *.xcuserstate
 .DS_Store
 
-# Personal signing settings (see Config/Signing.xcconfig)
-Config/Local.xcconfig
+# Personal signing settings (see apple/Config/Signing.xcconfig)
+apple/Config/Local.xcconfig

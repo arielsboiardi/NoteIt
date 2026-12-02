@@ -1,7 +1,7 @@
 // Code signing for local builds. Your Apple developer team goes in Local.xcconfig,
 // which git ignores, so personal team IDs stay out of the repository:
 //
-//     cp Config/Local.xcconfig.example Config/Local.xcconfig
+//     cp apple/Config/Local.xcconfig.example apple/Config/Local.xcconfig
 //
 // Without it the app is signed to run locally ("Sign to Run Locally").
 

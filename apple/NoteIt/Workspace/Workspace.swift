@@ -86,7 +86,8 @@ final class Workspace: ObservableObject {
     }
 
     func close(_ document: OpenDocument) {
-        guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
+        guard let index = documents.firstIndex(where: { $0.id == document.id }),
+              document.saveBeforeClosing() else { return }
         document.close()
         let wasSelected = selection == .document(document.id)
         documents.remove(at: index)
@@ -116,8 +117,10 @@ final class Workspace: ObservableObject {
         selection = tabs[(current + offset + tabs.count) % tabs.count]
     }
 
-    func saveAll() {
-        documents.forEach { $0.save() }
+    /// Saves every tab before quitting. Returns false if the user cancelled
+    /// (only signed documents ask).
+    func saveAllBeforeQuitting() -> Bool {
+        documents.allSatisfy { $0.saveBeforeClosing() }
     }
 
     // MARK: - Session

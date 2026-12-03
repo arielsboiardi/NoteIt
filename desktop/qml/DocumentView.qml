@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Effects
+import QtQuick.Shapes
 import NoteIt
 
 // Continuous vertical scrolling through the pages, with zoom.
@@ -12,8 +13,12 @@ import NoteIt
 //
 // Pointer, with the hand tool: over text, dragging selects (double-click a word,
 // triple-click a line, Shift-click extends) when `handSelectsText` is on; anywhere else
-// dragging moves the pages. With the other tools, dragging over text selects it and
-// elsewhere does nothing.
+// dragging moves the pages. With the select tool, dragging over text selects it and
+// elsewhere does nothing; finished, a selection shows the markup bar above it.
+//
+// Annotation tools: highlight, underline and strikethrough mark the text selected by a
+// drag when it ends; the pen draws, the area tool drags out a box, and the note tool
+// places a note and opens it for typing.
 ListView {
     id: view
 
@@ -32,6 +37,19 @@ ListView {
     property string tool: "hand"
     property bool handSelectsText: true
     readonly property bool handTool: tool === "hand"
+    readonly property bool markupTool: tool === "highlight" || tool === "underline" || tool === "strikeOut"
+    /// Tools that draw on the page rather than select text.
+    readonly property bool drawTool: tool === "ink" || tool === "area" || tool === "note"
+    readonly property bool annotating: markupTool || drawTool
+    /// True while a drag is selecting text.
+    property bool selectingText: false
+
+    /// The PDF kind of a text-markup tool.
+    function markupKind(tool) {
+        return tool === "strikeOut" ? "strikeout" : tool
+    }
+
+    onToolChanged: closeNote()
 
     // ---- Layout ---------------------------------------------------------------
     // The list's rows hold one page, or two side by side. With the cover layout the first
@@ -226,13 +244,39 @@ ListView {
             }
         }
 
+        // What the pen or the area tool is drawing, until it's added to the page.
+        Shape {
+            anchors.fill: parent
+            visible: pointer.inkPoints.length > 1
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: pointer.drawStyle.color
+                strokeWidth: pointer.drawStyle.width * view.zoom
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathPolyline { path: pointer.inkPoints.map(p => Qt.point(p.x * view.zoom, p.y * view.zoom)) }
+            }
+        }
+        Rectangle {
+            visible: pointer.areaRect.width > 0
+            x: pointer.areaRect.x * view.zoom - border.width / 2
+            y: pointer.areaRect.y * view.zoom - border.width / 2
+            width: pointer.areaRect.width * view.zoom + border.width
+            height: pointer.areaRect.height * view.zoom + border.width
+            color: "transparent"
+            border.color: pointer.drawStyle.color
+            border.width: Math.max(1, pointer.drawStyle.width * view.zoom)
+        }
+
         MouseArea {
             id: pointer
             anchors.fill: parent
             hoverEnabled: true
             preventStealing: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: overLink >= 0 && !selecting ? Qt.PointingHandCursor
+            cursorShape: view.drawTool ? Qt.CrossCursor
+                       : overLink >= 0 && !selecting ? Qt.PointingHandCursor
                        : selecting || (overText && (!view.handTool || view.handSelectsText)) ? Qt.IBeamCursor
                        : view.handTool ? (view.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
                        : Qt.ArrowCursor
@@ -242,6 +286,19 @@ ListView {
             property int overLink: -1
             /// The link a press started on: released over it, it's followed.
             property int pressedLink: -1
+            /// The stroke being drawn with the pen, in page points.
+            property var inkPoints: []
+            property bool drawingArea: false
+            property point areaStart
+            /// The box being dragged out with the area tool, in page points.
+            property rect areaRect
+            readonly property var drawStyle: AppSettings.toolStylesJson, AppSettings.toolStyle(view.tool)
+
+            /// A page point kept on the page.
+            function clamped(x, y) {
+                return Qt.point(Math.max(0, Math.min(pageView.points.width, x)),
+                                Math.max(0, Math.min(pageView.points.height, y)))
+            }
 
             onExited: {
                 view.loupeAt = null
@@ -255,6 +312,20 @@ ListView {
                 const y = mouse.y / view.zoom
                 if (view.loupeEnabled)
                     view.loupeAt = { page: pageView.page, x: x, y: y }
+                if (inkPoints.length > 0) {
+                    const p = clamped(x, y)
+                    const last = inkPoints[inkPoints.length - 1]
+                    // Skip points closer than half a screen pixel.
+                    if (Math.hypot(p.x - last.x, p.y - last.y) * view.zoom >= 0.5)
+                        inkPoints = inkPoints.concat([p])
+                    return
+                }
+                if (drawingArea) {
+                    const p = clamped(x, y)
+                    areaRect = Qt.rect(Math.min(p.x, areaStart.x), Math.min(p.y, areaStart.y),
+                                       Math.abs(p.x - areaStart.x), Math.abs(p.y - areaStart.y))
+                    return
+                }
                 if (selecting) {
                     view.dragSelection(mapToItem(view, mouse.x, mouse.y))
                     return
@@ -277,7 +348,31 @@ ListView {
                 }
 
                 view.linkHovered(-1, -1)
-                pressedLink = mouse.modifiers === Qt.NoModifier ? pageView.linkAt(x, y) : -1
+                // A click on the page closes an open note (it saves itself).
+                view.closeNote()
+
+                if (view.tool === "ink") {
+                    view.selection.clear()
+                    inkPoints = [clamped(x, y)]
+                    return
+                }
+                if (view.tool === "area") {
+                    view.selection.clear()
+                    areaStart = clamped(x, y)
+                    areaRect = Qt.rect(areaStart.x, areaStart.y, 0, 0)
+                    drawingArea = true
+                    return
+                }
+                if (view.tool === "note") {
+                    view.selection.clear()
+                    const id = view.document.addNote(pageView.page, Qt.point(x, y), drawStyle.color)
+                    if (id > 0)
+                        view.editNote(pageView.page, id, true)
+                    return
+                }
+
+                // Links are followed with the reading tools only.
+                pressedLink = mouse.modifiers === Qt.NoModifier && !view.annotating ? pageView.linkAt(x, y) : -1
                 if (pressedLink >= 0)
                     return
 
@@ -299,6 +394,7 @@ ListView {
                                          : TextSelection.Characters)
                 }
                 selecting = true
+                view.selectingText = true
                 view.dragPoint = mapToItem(view, mouse.x, mouse.y)
                 view.focusPage = pageView.page
                 autoScroll.start()
@@ -306,16 +402,36 @@ ListView {
 
             onReleased: {
                 const link = pressedLink
+                const markup = selecting && view.markupTool
+                finishDrawing(true)
                 finish()
                 if (link >= 0)
                     view.followLink(pageView.page, link)
+                else if (markup && view.selection.hasSelection)
+                    view.selection.markup(view.markupKind(view.tool), drawStyle.color)
             }
-            onCanceled: finish()
+            onCanceled: {
+                finishDrawing(false)
+                finish()
+            }
 
             function finish() {
                 selecting = false
+                view.selectingText = false
                 pressedLink = -1
                 autoScroll.stop()
+            }
+
+            /// Adds what the pen or the area tool drew to the page (or drops it).
+            function finishDrawing(keep) {
+                if (keep && inkPoints.length > 1)
+                    view.document.addInk(pageView.page, [inkPoints], drawStyle.color, drawStyle.width)
+                // Too small to be meant: a click, not a box.
+                if (keep && drawingArea && areaRect.width * view.zoom > 4 && areaRect.height * view.zoom > 4)
+                    view.document.addArea(pageView.page, areaRect, drawStyle.color, drawStyle.width)
+                inkPoints = []
+                drawingArea = false
+                areaRect = Qt.rect(0, 0, 0, 0)
             }
         }
     }
@@ -484,6 +600,149 @@ ListView {
         }
     }
 
+    // ---- Notes ----------------------------------------------------------------------
+    // A note opens as a card beside its marker: type into it, change its colour or
+    // delete it. It saves when it closes (a click on the page, Esc, another tool).
+
+    /// The open note: { page, id, fresh (just placed) }, or null.
+    property var openNote: null
+
+    function editNote(page, id, fresh) {
+        closeNote()
+        const note = document.annotations(page).find(a => a.id === id)
+        if (!note)
+            return
+        openNote = { page: page, id: id, fresh: fresh === true, rect: Qt.rect(note.x, note.y, note.width, note.height),
+                     text: note.contents, color: note.color }
+        noteCard.text = note.contents
+        Qt.callLater(noteCard.focusText)
+    }
+
+    function closeNote() {
+        const note = openNote
+        if (!note)
+            return
+        openNote = null
+        const text = noteCard.text.trim() === "" ? "" : noteCard.text
+        if (text === "") {
+            // An empty note goes. Just placed and untouched: take back placing it.
+            if (note.fresh && document.undoName === "Add Note" && document.canUndo)
+                document.undo()
+            else
+                document.removeAnnotation(note.page, note.id)
+        } else if (text !== note.text) {
+            document.setAnnotationContents(note.page, note.id, text)
+        }
+        forceActiveFocus()
+    }
+
+    NoteCard {
+        id: noteCard
+        objectName: "noteCard"
+        parent: view
+        z: 11
+        visible: view.openNote !== null
+        // Right of the note, or left of it when there's no room; kept inside the view.
+        readonly property point marker: view.openNote
+            ? (view.viewPoint(view.openNote.page, view.openNote.rect.x, view.openNote.rect.y) || Qt.point(-1000, -1000))
+            : Qt.point(-1000, -1000)
+        readonly property real markerWidth: view.openNote ? view.openNote.rect.width * view.zoom : 0
+        x: marker.x + markerWidth + 8 + width <= view.width - 8
+           ? marker.x + markerWidth + 8 : Math.max(8, marker.x - width - 8)
+        y: Math.max(view.chromeInset + 8, Math.min(marker.y, view.height - height - 8))
+        tint: view.openNote ? view.openNote.color : "yellow"
+        onColorPicked: color => {
+            const note = view.openNote
+            if (note && view.document.setAnnotationColor(note.page, note.id, color))
+                view.openNote = Object.assign({}, note, { color: color, fresh: false })
+        }
+        onDeleteRequested: {
+            noteCard.text = ""
+            view.closeNote()
+        }
+        onCloseRequested: view.closeNote()
+    }
+
+    // ---- Markup bar ---------------------------------------------------------------
+    // Above finished text selected with the reading tools: highlight in a colour,
+    // underline, strike through, copy.
+
+    readonly property var selectionAnchor: {
+        if (selectingText || annotating || !selection.hasSelection || selection.revision < 0)
+            return null
+        const rects = selection.rectsOnPage(focusPage)
+        if (rects.length === 0)
+            return null
+        let top = rects[0]
+        for (const r of rects)
+            if (r.y < top.y)
+                top = r
+        return { page: focusPage, x: top.x, y: top.y, height: top.height }
+    }
+
+    Island {
+        id: markupBar
+        objectName: "markupBar"
+        parent: view
+        z: 10
+        readonly property point at: view.selectionAnchor
+            ? (view.viewPoint(view.selectionAnchor.page, view.selectionAnchor.x, view.selectionAnchor.y) || Qt.point(-1000, -1000))
+            : Qt.point(-1000, -1000)
+        visible: view.selectionAnchor !== null && at.x > -1000
+        x: Math.max(8, Math.min(at.x, view.width - width - 8))
+        // Above the selection, or below its first line when that's under the toolbar.
+        y: at.y - height - 8 >= view.chromeInset
+           ? at.y - height - 8
+           : at.y + (view.selectionAnchor ? view.selectionAnchor.height * view.zoom : 0) + 8
+
+        Repeater {
+            model: Theme.markupColors
+            AbstractButton {
+                required property var modelData
+                objectName: "markup-" + modelData.name
+                width: 26
+                height: 28
+                hoverEnabled: true
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                ToolTip.text: qsTr("Highlight %1").arg(modelData.title)
+                contentItem: Item {
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.parent.hovered ? 18 : 16
+                        height: width
+                        radius: width / 2
+                        color: modelData.color
+                        border.color: Qt.rgba(0, 0, 0, 0.15)
+                        border.width: 0.5
+                    }
+                }
+                background: null
+                onClicked: view.selection.markup("highlight", modelData.color)
+            }
+        }
+        Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
+        ChromeButton {
+            objectName: "markup-underline"
+            iconName: "underline"
+            tip: qsTr("Underline")
+            onClicked: view.selection.markup("underline", AppSettings.toolStyle("underline").color)
+        }
+        ChromeButton {
+            objectName: "markup-strikeout"
+            iconName: "strikethrough"
+            tip: qsTr("Strikethrough")
+            onClicked: view.selection.markup("strikeout", AppSettings.toolStyle("strikeOut").color)
+        }
+        Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
+        ChromeButton {
+            iconName: "copy"
+            tip: qsTr("Copy")
+            onClicked: view.selection.copy()
+        }
+    }
+
     // ---- Selection helpers ---------------------------------------------------
 
     /// Last pointer position during a selection drag, in view coordinates.
@@ -569,12 +828,39 @@ ListView {
         }
     }
 
+    Keys.onEscapePressed: event => {
+        if (openNote)
+            closeNote()
+        else if (selection.hasSelection)
+            selection.clear()
+        else
+            event.accepted = false
+    }
+
     Menu {
         id: contextMenu
         MenuItem {
             text: qsTr("Copy")
             enabled: view.selection.hasSelection
             onTriggered: view.selection.copy()
+        }
+        MenuItem {
+            text: qsTr("Highlight")
+            visible: view.selection.hasSelection
+            height: visible ? implicitHeight : 0
+            onTriggered: view.selection.markup("highlight", AppSettings.toolStyle("highlight").color)
+        }
+        MenuItem {
+            text: qsTr("Underline")
+            visible: view.selection.hasSelection
+            height: visible ? implicitHeight : 0
+            onTriggered: view.selection.markup("underline", AppSettings.toolStyle("underline").color)
+        }
+        MenuItem {
+            text: qsTr("Strikethrough")
+            visible: view.selection.hasSelection
+            height: visible ? implicitHeight : 0
+            onTriggered: view.selection.markup("strikeout", AppSettings.toolStyle("strikeOut").color)
         }
         MenuItem {
             text: qsTr("Select All")

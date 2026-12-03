@@ -20,6 +20,8 @@ QtObject {
     readonly property string nextTab: mac ? "Meta+Tab" : "Ctrl+Tab"
     readonly property string previousTab: mac ? "Meta+Shift+Tab" : "Ctrl+Shift+Tab"
     readonly property string fitWidth: "Ctrl+0"
+    /// ⇧⌘Z on macOS; elsewhere the platform's own (Ctrl+Y, plus Ctrl+Shift+Z in AppActions).
+    readonly property var redo: mac ? "Ctrl+Shift+Z" : StandardKey.Redo
     readonly property string documentInfo: "Ctrl+I"
     readonly property string loupe: controlCommand("L")
     readonly property string pageColours: controlCommand("I")

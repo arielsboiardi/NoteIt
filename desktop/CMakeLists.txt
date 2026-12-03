@@ -106,6 +106,7 @@ qt_add_qml_module(noteit_core
         qml/PageThumbnail.qml
         qml/PageOverview.qml
         qml/LinkPreview.qml
+        qml/NoteCard.qml
         qml/DocumentInfoWindow.qml
         qml/AppActions.qml
         qml/AppMenus.qml
@@ -162,7 +163,7 @@ option(NOTEIT_BUILD_TESTS "Build the tests" ON)
 if(NOTEIT_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    foreach(name selection workspace)
+    foreach(name selection workspace annotating)
         qt_add_executable(tst_${name} tests/tst_${name}.cpp)
         target_link_libraries(tst_${name} PRIVATE noteit_core noteit_coreplugin Qt6::Test)
         target_compile_definitions(tst_${name} PRIVATE

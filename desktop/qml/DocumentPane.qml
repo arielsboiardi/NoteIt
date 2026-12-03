@@ -217,8 +217,41 @@ Item {
         onVisibleChanged: if (visible) focusField()
     }
 
+    // Shown for a while when the file can't be saved.
+    Island {
+        id: saveError
+        objectName: "saveError"
+        property string message
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 20
+        padding: 10
+        visible: message !== ""
+        Icon { name: "triangle-alert"; color: Theme.danger; anchors.verticalCenter: parent.verticalCenter }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Your changes couldn't be saved: %1").arg(saveError.message)
+            font.pixelSize: Theme.smallFontSize
+            color: Theme.text
+        }
+        ChromeButton {
+            iconName: "x"
+            tip: qsTr("Dismiss")
+            onClicked: saveError.message = ""
+        }
+        Timer {
+            id: saveErrorTimer
+            interval: 8000
+            onTriggered: saveError.message = ""
+        }
+    }
+
     Connections {
         target: pane.document
+        function onSaveFailed(error) {
+            saveError.message = error
+            saveErrorTimer.restart()
+        }
         function onStatusChanged() {
             if (pane.document.status === PdfDocument.Ready)
                 Qt.callLater(pages.showFromStart)

@@ -4,7 +4,8 @@ The desktop version of NoteIt, built with **Qt 6 (Qt Quick)**, **C++17** and **M
 The Apple version (SwiftUI + PDFKit) lives at the root of this repository. Both save
 standard PDF annotations, so files move freely between them.
 
-**Status:** the reading interface is done; annotations come next.
+**Status:** reading is done; annotations can be made, and selecting and editing them
+comes next.
 
 - **Tabs** in the title bar: beside the system's window buttons on macOS; on Windows and
   Linux with the app's own window buttons in each system's style (via QWindowKit, which
@@ -21,11 +22,16 @@ standard PDF annotations, so files move freely between them.
   Shift-click to extend, Select All, Copy, right-click menu.
 - **Links:** click to follow; hover for a preview of the target. A citation linking to a
   page of numbered references previews just that reference.
+- **Annotations:** highlight, underline, strikethrough (drag over text), pen, note
+  (click, then type) and area (drag a box), each tool with its own colour; a bar over
+  selected text to highlight, underline or strike it. Undo and redo; changes are saved
+  to the file by themselves.
 - **Document Info** window (Ctrl+I), password-protected PDFs.
 - **Menus:** the menu bar on macOS; elsewhere a ≡ menu at the end of the tab bar, or
   (View ▸ Show Menu Bar) a menu bar above the tabs.
 
-Not yet: annotations (and the Annotations sidebar panel), saving.
+Not yet: selecting, moving and editing annotations; the Annotations sidebar panel;
+rotating and deleting pages.
 
 Shortcuts follow the Apple app with ⌘ as Ctrl; its ⌃⌘ shortcuts are Ctrl+Shift and its
 ⌥⌘ ones Ctrl+Alt (e.g. Ctrl+Shift+S for the sidebar, Ctrl+Alt+2 for two pages).

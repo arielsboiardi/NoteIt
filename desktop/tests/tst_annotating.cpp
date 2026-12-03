@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Making annotations in the real interface (offscreen): each tool with the mouse, the
+// markup bar, notes, undo, and saving. Works on a copy of the test PDF.
+
+#include "FileThumbnailProvider.h"
+#include "IconProvider.h"
+#include "PageImageProvider.h"
+#include "PdfDocument.h"
+#include "TextSelection.h"
+#include "engine/MuDocument.h"
+
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QSettings>
+#include <QStyleHints>
+#include <QTemporaryDir>
+#include <QtQml/qqmlextensionplugin.h>
+#include <QtTest>
+
+Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+
+namespace {
+
+const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
+// In text.pdf, line L has its baseline (187 + 17 (L - 1)) points from the top and starts
+// 72 points from the left.
+constexpr qreal kLeft = 72;
+qreal lineY(int line) { return 187 + 17 * (line - 1) - 4; }
+
+/// The item called `name` under `root` in the visual tree (Repeater items aren't
+/// QObject children, so findChild misses them).
+QQuickItem *findItem(QQuickItem *root, const QString &name)
+{
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    for (QQuickItem *child : root->childItems()) {
+        if (QQuickItem *found = findItem(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+class AnnotatingTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void cleanupTestCase();
+
+    void markupBarHighlightsSelection();
+    void highlightToolMarksDraggedText();
+    void penDraws();
+    void areaToolDragsBox();
+    void tinyAreaIsIgnored();
+    void notePlacedAndTyped();
+    void emptyNoteGoes();
+    void undoAndRedoFromKeyboard();
+    void savesToFile();
+
+private:
+    QPointF windowPoint(int page, qreal x, qreal y);
+    void selectTool(const QString &tool);
+    void drag(const QList<QPointF> &points);
+    void click(QQuickItem *item);
+    QVariantList annotations(int page) { return m_document->annotations(page); }
+    void waitBetweenClicks() { QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50); }
+
+    QTemporaryDir m_dir;
+    QString m_path;
+    std::unique_ptr<QQmlApplicationEngine> m_engine;
+    QQuickWindow *m_window = nullptr;
+    QQuickItem *m_pane = nullptr;
+    QQuickItem *m_pages = nullptr;
+    PdfDocument *m_document = nullptr;
+};
+
+void AnnotatingTest::initTestCase()
+{
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+    QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
+    QVERIFY(m_dir.isValid());
+    // Keep the tests' settings away from the app's own.
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.filePath(QStringLiteral("settings")));
+
+    // A copy: the fixture is never written.
+    m_path = m_dir.filePath(QStringLiteral("text.pdf"));
+    QVERIFY(QFile::copy(kText, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+
+    m_engine = std::make_unique<QQmlApplicationEngine>();
+    m_engine->addImageProvider(QStringLiteral("pages"), new PageImageProvider);
+    m_engine->addImageProvider(QStringLiteral("icon"), new IconProvider);
+    m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
+    m_engine->setInitialProperties({{QStringLiteral("initialFile"), QUrl::fromLocalFile(m_path)}});
+    m_engine->loadFromModule("NoteIt", "Main");
+    QVERIFY(!m_engine->rootObjects().isEmpty());
+    m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
+    QVERIFY(m_window);
+    QVERIFY(QTest::qWaitForWindowExposed(m_window));
+    QTRY_VERIFY(m_window->property("currentPane").value<QQuickItem *>());
+    m_pane = m_window->property("currentPane").value<QQuickItem *>();
+    m_pages = m_pane->property("view").value<QQuickItem *>();
+    m_document = m_pane->property("document").value<PdfDocument *>();
+    QVERIFY(m_pages && m_document);
+    QTRY_VERIFY(windowPoint(0, kLeft, lineY(1)).x() >= 0);
+    QVERIFY(m_document->canAnnotate());
+}
+
+void AnnotatingTest::cleanupTestCase()
+{
+    m_engine.reset();
+}
+
+QPointF AnnotatingTest::windowPoint(int page, qreal x, qreal y)
+{
+    QVariant result;
+    QMetaObject::invokeMethod(m_pages, "viewPoint", Q_RETURN_ARG(QVariant, result),
+                              Q_ARG(QVariant, page), Q_ARG(QVariant, x), Q_ARG(QVariant, y));
+    if (!result.isValid() || result.isNull())
+        return QPointF(-1, -1);
+    return m_pages->mapToScene(result.toPointF());
+}
+
+void AnnotatingTest::selectTool(const QString &tool)
+{
+    QMetaObject::invokeMethod(m_pane, "selectTool", Q_ARG(QVariant, tool));
+    QCOMPARE(m_pane->property("tool").toString(), tool);
+}
+
+/// A drag through page-0 points.
+void AnnotatingTest::drag(const QList<QPointF> &points)
+{
+    waitBetweenClicks();
+    const QPoint first = windowPoint(0, points.first().x(), points.first().y()).toPoint();
+    QTest::mousePress(m_window, Qt::LeftButton, {}, first);
+    QPoint last = first;
+    for (const QPointF &p : points.mid(1)) {
+        last = windowPoint(0, p.x(), p.y()).toPoint();
+        QTest::mouseMove(m_window, last);
+    }
+    QTest::mouseRelease(m_window, Qt::LeftButton, {}, last);
+}
+
+void AnnotatingTest::click(QQuickItem *item)
+{
+    QVERIFY(item);
+    QVERIFY(item->isVisible());
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+}
+
+void AnnotatingTest::markupBarHighlightsSelection()
+{
+    selectTool(QStringLiteral("hand"));
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("markupBar"));
+    QVERIFY(bar);
+    QVERIFY(!bar->isVisible());
+
+    drag({{kLeft + 1, lineY(1)}, {120, lineY(1)}, {200, lineY(1)}});
+    auto *selection = m_pages->property("selection").value<TextSelection *>();
+    QVERIFY(selection->hasSelection());
+    QTRY_VERIFY(bar->isVisible());
+
+    click(findItem(bar, QStringLiteral("markup-green")));
+    const QVariantList list = annotations(0);
+    QCOMPARE(list.size(), 1);
+    const QVariantMap a = list[0].toMap();
+    QCOMPARE(a["kind"].toString(), QStringLiteral("highlight"));
+    QCOMPARE(a["lines"].toList().size(), 1);
+    QCOMPARE(a["color"].value<QColor>().name(), QStringLiteral("#4dcc59"));
+    QVERIFY(!selection->hasSelection());
+    QVERIFY(!bar->isVisible());
+}
+
+void AnnotatingTest::highlightToolMarksDraggedText()
+{
+    selectTool(QStringLiteral("underline"));
+    QCOMPARE(m_pane->property("mode").toString(), QStringLiteral("annotate"));
+    // Two lines: one underline, a rectangle per line.
+    drag({{kLeft + 1, lineY(3)}, {200, lineY(4)}, {250, lineY(4)}});
+    const QVariantList list = annotations(0);
+    QCOMPARE(list.size(), 2);
+    const QVariantMap a = list[1].toMap();
+    QCOMPARE(a["kind"].toString(), QStringLiteral("underline"));
+    QCOMPARE(a["lines"].toList().size(), 2);
+    // Lines meet without overlapping, so the colour is even.
+    const QVariantMap first = a["lines"].toList()[0].toMap(), second = a["lines"].toList()[1].toMap();
+    QVERIFY(first["y"].toReal() + first["height"].toReal() <= second["y"].toReal() + 0.01);
+    QVERIFY(!m_pages->property("selection").value<TextSelection *>()->hasSelection());
+    // The bar is for the reading tools.
+    QVERIFY(!m_pages->findChild<QQuickItem *>(QStringLiteral("markupBar"))->isVisible());
+}
+
+void AnnotatingTest::penDraws()
+{
+    selectTool(QStringLiteral("ink"));
+    // Over the text too: the pen draws, it doesn't select.
+    drag({{100, lineY(6)}, {150, lineY(8)}, {200, lineY(6)}, {250, lineY(8)}});
+    const QVariantList list = annotations(0);
+    QCOMPARE(list.size(), 3);
+    const QVariantMap a = list[2].toMap();
+    QCOMPARE(a["kind"].toString(), QStringLiteral("ink"));
+    QCOMPARE(a["strokes"].toList().size(), 1);
+    QVERIFY(a["strokes"].toList()[0].toList().size() >= 4);
+    QCOMPARE(a["lineWidth"].toReal(), 2.0);
+    QVERIFY(!m_pages->property("selection").value<TextSelection *>()->hasSelection());
+}
+
+void AnnotatingTest::areaToolDragsBox()
+{
+    selectTool(QStringLiteral("area"));
+    drag({{100, lineY(12)}, {200, lineY(14)}, {300, lineY(16)}});
+    const QVariantList list = annotations(0);
+    QCOMPARE(list.size(), 4);
+    const QVariantMap a = list[3].toMap();
+    QCOMPARE(a["kind"].toString(), QStringLiteral("area"));
+    // The box plus half the line width each side; the mouse moves in whole pixels.
+    QVERIFY(qAbs(a["width"].toReal() - 202) < 3);
+    QVERIFY(qAbs(a["height"].toReal() - (lineY(16) - lineY(12) + 2)) < 3);
+}
+
+void AnnotatingTest::tinyAreaIsIgnored()
+{
+    drag({{400, lineY(20)}, {401, lineY(20)}});
+    QCOMPARE(annotations(0).size(), 4);
+}
+
+void AnnotatingTest::notePlacedAndTyped()
+{
+    selectTool(QStringLiteral("note"));
+    auto *card = m_pages->findChild<QQuickItem *>(QStringLiteral("noteCard"));
+    QVERIFY(card);
+    QVERIFY(!card->isVisible());
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, windowPoint(0, 560, lineY(18)).toPoint());
+    QCOMPARE(annotations(0).size(), 5);
+    QTRY_VERIFY(card->isVisible());
+    QTRY_VERIFY(card->findChild<QQuickItem *>(QStringLiteral("noteText"))->hasActiveFocus());
+    for (const QChar c : QStringLiteral("Read this")) {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+        QKeyEvent release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+        QCoreApplication::sendEvent(m_window, &press);
+        QCoreApplication::sendEvent(m_window, &release);
+    }
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QVERIFY(!card->isVisible());
+    const QVariantMap a = annotations(0)[4].toMap();
+    QCOMPARE(a["kind"].toString(), QStringLiteral("note"));
+    QCOMPARE(a["contents"].toString(), QStringLiteral("Read this"));
+    QCOMPARE(m_document->undoName(), QStringLiteral("Edit Note"));
+}
+
+void AnnotatingTest::emptyNoteGoes()
+{
+    auto *card = m_pages->findChild<QQuickItem *>(QStringLiteral("noteCard"));
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, windowPoint(0, 560, lineY(10)).toPoint());
+    QCOMPARE(annotations(0).size(), 6);
+    QTRY_VERIFY(card->isVisible());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QCOMPARE(annotations(0).size(), 5);
+    // Taken back, not deleted: nothing to undo about it.
+    QCOMPARE(m_document->undoName(), QStringLiteral("Edit Note"));
+}
+
+void AnnotatingTest::undoAndRedoFromKeyboard()
+{
+    selectTool(QStringLiteral("hand"));
+    m_pages->forceActiveFocus();
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier); // the note's text
+    QCOMPARE(annotations(0)[4].toMap()["contents"].toString(), QString());
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier); // the note
+    QCOMPARE(annotations(0).size(), 4);
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(annotations(0).size(), 5);
+    QCOMPARE(annotations(0)[4].toMap()["contents"].toString(), QStringLiteral("Read this"));
+}
+
+void AnnotatingTest::savesToFile()
+{
+    QTRY_VERIFY_WITH_TIMEOUT(!m_document->isModified(), 5000);
+    QString error;
+    const auto saved = MuDocument::open(m_path, &error);
+    QVERIFY2(saved, qPrintable(error));
+    QCOMPARE(saved->annotations(0).size(), 5);
+
+    // NOTEIT_TEST_SNAPSHOT=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT"); !path.isEmpty()) {
+        QTest::qWait(800);
+        m_window->grabWindow().save(path);
+    }
+}
+
+QTEST_MAIN(AnnotatingTest)
+#include "tst_annotating.moc"

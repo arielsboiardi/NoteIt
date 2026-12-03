@@ -108,6 +108,7 @@ qt_add_qml_module(noteit_core
         qml/PageOverview.qml
         qml/LinkPreview.qml
         qml/NoteCard.qml
+        qml/PostItIcon.qml
         qml/DocumentInfoWindow.qml
         qml/AppActions.qml
         qml/AppMenus.qml

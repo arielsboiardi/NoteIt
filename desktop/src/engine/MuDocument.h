@@ -139,6 +139,7 @@ public:
         qreal width = 0;               ///< border or pen width, in points
         QString contents;              ///< a note's text, or a comment on any annotation
         QDateTime modified;
+        bool hidden = false;           ///< left out of the page's drawing
     };
 
     /// Whether annotations can be added (PDFs only, not other formats MuPDF opens).
@@ -162,7 +163,11 @@ public:
     bool moveAnnotation(int index, int id, QPointF delta);
     /// Resizes an area (the rectangle the line is centred on).
     bool setAreaRect(int index, int id, QRectF rect);
-    bool removeAnnotation(int index, int id);
+    /// Changes the text that markup covers: one rectangle per line. `name` names the undo step.
+    bool setMarkupLines(int index, int id, const QList<QRectF> &lines, const char *name = "Change Range");
+    /// Hides an annotation from the page's drawing (its Hidden flag), or shows it again.
+    bool setAnnotationHidden(int index, int id, bool hidden);
+    bool removeAnnotation(int index, int id, const char *name = "Delete");
 
     /// Groups the changes until endChanges() into one undo step named `name` (e.g. a
     /// drag that moves an annotation in many small steps).

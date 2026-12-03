@@ -1035,10 +1035,12 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         const char *contents = nullptr;
         int quadCount = 0, strokeCount = 0;
         int id = 0;
+        int flags = 0;
         bool ok = true;
         fz_try(ctx)
         {
             type = pdf_annot_type(ctx, annot);
+            flags = pdf_annot_flags(ctx, annot);
             id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
             if (listed(type)) {
                 rect = isArea(ctx, annot) ? areaRect(ctx, annot)
@@ -1066,6 +1068,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             item.color = colorFrom(colorCount, color);
             item.width = width;
             item.contents = QString::fromUtf8(contents);
+            item.hidden = flags & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE);
             if (modified > 0)
                 item.modified = QDateTime::fromSecsSinceEpoch(modified);
 
@@ -1415,9 +1418,31 @@ bool MuDocument::setAreaRect(int index, int id, QRectF rect)
     });
 }
 
-bool MuDocument::removeAnnotation(int index, int id)
+bool MuDocument::setMarkupLines(int index, int id, const QList<QRectF> &lines, const char *name)
 {
-    return editPage(index, "Delete", [&](fz_context *ctx, pdf_page *page) {
+    if (lines.isEmpty())
+        return false;
+    const QPointF o = origin(index);
+    std::vector<fz_quad> quads;
+    for (const QRectF &line : lines)
+        quads.push_back(fz_quad_from_rect(fzRect(line, o)));
+    return editAnnotation(index, id, name, [&](fz_context *ctx, pdf_annot *annot) {
+        if (pdf_annot_has_quad_points(ctx, annot))
+            pdf_set_annot_quad_points(ctx, annot, int(quads.size()), quads.data());
+    });
+}
+
+bool MuDocument::setAnnotationHidden(int index, int id, bool hidden)
+{
+    return editAnnotation(index, id, hidden ? "Hide" : "Show", [&](fz_context *ctx, pdf_annot *annot) {
+        const int flags = pdf_annot_flags(ctx, annot);
+        pdf_set_annot_flags(ctx, annot, hidden ? flags | PDF_ANNOT_IS_HIDDEN : flags & ~PDF_ANNOT_IS_HIDDEN);
+    });
+}
+
+bool MuDocument::removeAnnotation(int index, int id, const char *name)
+{
+    return editPage(index, name, [&](fz_context *ctx, pdf_page *page) {
         pdf_annot *annot = findAnnot(ctx, page, id);
         if (!annot)
             return false;

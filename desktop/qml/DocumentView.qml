@@ -19,6 +19,8 @@ import NoteIt
 // Annotation tools: highlight, underline and strikethrough mark the text selected by a
 // drag when it ends; the pen draws, the area tool drags out a box, and the note tool
 // places a note and opens it for typing.
+//
+// Annotations: the select tool picks one with a click (see "Selected annotation").
 ListView {
     id: view
 
@@ -49,7 +51,11 @@ ListView {
         return tool === "strikeOut" ? "strikeout" : tool
     }
 
-    onToolChanged: closeNote()
+    onToolChanged: {
+        closeNote()
+        if (tool !== "select")
+            selectedAnnotation = null
+    }
 
     // ---- Layout ---------------------------------------------------------------
     // The list's rows hold one page, or two side by side. With the cover layout the first
@@ -174,6 +180,22 @@ ListView {
         readonly property string url: "image://pages/" + view.document.docId + "/" + page + "/" + AppSettings.pageAppearance
                                       + "/" + (view.document.revision, view.document.pageRevision(page))
         readonly property var links: view.document.status === PdfDocument.Ready ? view.document.links(page) : []
+        readonly property var annotations: view.document.status === PdfDocument.Ready && view.document.revision >= 0
+                                           ? view.document.annotations(page) : []
+        /// The selected annotation, when it is on this page.
+        readonly property var selected: view.selectedAnnotation && view.selectedAnnotation.page === page
+                                        ? view.selectedItem : null
+        /// `selected` as it is drawn: while its range is dragged, with the new lines.
+        readonly property var shown: selected && pointer.rangeLines ? withLines(selected, pointer.rangeLines) : selected
+
+        function withLines(a, lines) {
+            let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+            for (const l of lines) {
+                left = Math.min(left, l.x); top = Math.min(top, l.y)
+                right = Math.max(right, l.x + l.width); bottom = Math.max(bottom, l.y + l.height)
+            }
+            return Object.assign({}, a, { lines: lines, x: left, y: top, width: right - left, height: bottom - top })
+        }
 
         /// The index of the link at (x, y) in page points, or -1.
         function linkAt(x, y) {
@@ -210,6 +232,10 @@ ListView {
             // The last drawing stays up while the page is drawn again after a change.
             retainWhileLoading: true
             visible: status === Image.Ready || status === Image.Loading
+            onStatusChanged: {
+                if (status !== Image.Loading && pointer.drag && pointer.drag.waiting)
+                    pointer.applyDrag()
+            }
         }
 
         Rectangle {
@@ -244,6 +270,87 @@ ListView {
             }
         }
 
+        // The selected annotation: a dashed outline, grips on an area to resize it, and
+        // handles at the ends of a mark to change the text it covers.
+        Shape {
+            anchors.fill: parent
+            visible: pageView.shown !== null
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: Theme.accent
+                strokeWidth: 1.5
+                fillColor: "transparent"
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [4 / 1.5, 3 / 1.5]
+                PathRectangle {
+                    readonly property var a: pageView.shown
+                    x: a ? a.x * view.zoom - 4 : 0
+                    y: a ? a.y * view.zoom - 4 : 0
+                    width: a ? a.width * view.zoom + 8 : 0
+                    height: a ? a.height * view.zoom + 8 : 0
+                    radius: 3
+                }
+            }
+        }
+        Repeater {
+            model: pageView.selected && pageView.selected.kind === "area" ? view.resizeHandles : []
+            Rectangle {
+                required property var modelData
+                readonly property var a: pageView.selected
+                x: (a.x + a.width * (modelData.x + 1) / 2) * view.zoom - width / 2
+                y: (a.y + a.height * (modelData.y + 1) / 2) * view.zoom - height / 2
+                width: 8
+                height: 8
+                radius: 1.5
+                color: "white"
+                border.color: Theme.accent
+                border.width: 1.5
+            }
+        }
+        // While a mark's range is dragged, the mark itself is hidden from the page and
+        // drawn here, so it follows the pointer without waiting for the page to be drawn.
+        Repeater {
+            model: pointer.rangeLines || []
+            Item {
+                required property var modelData
+                readonly property var a: pageView.selected
+                readonly property real thickness: Math.max(1, modelData.height / 14 * view.zoom)
+                x: modelData.x * view.zoom
+                y: modelData.y * view.zoom
+                width: modelData.width * view.zoom
+                height: modelData.height * view.zoom
+                Rectangle {
+                    visible: a && a.kind === "highlight"
+                    anchors.fill: parent
+                    color: a ? a.color : "transparent"
+                    opacity: 0.45
+                }
+                Rectangle {
+                    visible: a && a.kind !== "highlight"
+                    width: parent.width
+                    height: parent.thickness
+                    y: a && a.kind === "underline" ? parent.height - 1.5 * height : (parent.height - height) / 2
+                    color: a ? a.color : "transparent"
+                }
+            }
+        }
+        RangeHandle {
+            readonly property var ends: pageView.shown && view.isMarkup(pageView.shown)
+                                        ? view.markupEnds(pageView.shown) : null
+            visible: ends !== null
+            isStart: true
+            line: ends ? view.scaled(ends.start) : Qt.rect(0, 0, 0, 0)
+            color: pageView.selected ? pageView.selected.color : "black"
+        }
+        RangeHandle {
+            readonly property var ends: pageView.shown && view.isMarkup(pageView.shown)
+                                        ? view.markupEnds(pageView.shown) : null
+            visible: ends !== null
+            isStart: false
+            line: ends ? view.scaled(ends.end) : Qt.rect(0, 0, 0, 0)
+            color: pageView.selected ? pageView.selected.color : "black"
+        }
+
         // What the pen or the area tool is drawing, until it's added to the page.
         Shape {
             anchors.fill: parent
@@ -271,11 +378,14 @@ ListView {
 
         MouseArea {
             id: pointer
+            objectName: "pagePointer"
             anchors.fill: parent
             hoverEnabled: true
             preventStealing: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: view.drawTool ? Qt.CrossCursor
+            cursorShape: dragCursor >= 0 ? dragCursor
+                       : hoverCursor >= 0 ? hoverCursor
+                       : view.drawTool ? Qt.CrossCursor
                        : overLink >= 0 && !selecting ? Qt.PointingHandCursor
                        : selecting || (overText && (!view.handTool || view.handSelectsText)) ? Qt.IBeamCursor
                        : view.handTool ? (view.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
@@ -293,6 +403,119 @@ ListView {
             /// The box being dragged out with the area tool, in page points.
             property rect areaRect
             readonly property var drawStyle: AppSettings.toolStylesJson, AppSettings.toolStyle(view.tool)
+            /// Moving, resizing or re-ranging an annotation: { mode ("move", "resize" or
+            /// "range"), item (as it was), start (page point), began, target, applied… }.
+            property var drag: null
+            property int dragCursor: -1
+            /// Over a grip, a handle or an annotation: the cursor for it, else -1.
+            property int hoverCursor: -1
+            /// With a markup tool, a press on a mark: released without moving, it selects it.
+            property var markupPress: null
+            /// While a mark's range is dragged: its new lines, drawn in its place.
+            property var rangeLines: null
+
+            /// The cursor for what's under page point (x, y), or -1 for the usual one.
+            function cursorAt(x, y) {
+                const selected = pageView.selected
+                if (selected && (view.tool === "select" || view.tool === "area")) {
+                    const handle = view.resizeHandleAt(selected, x, y)
+                    if (handle)
+                        return handle.cursor
+                }
+                if (selected && view.isMarkup(selected) && view.markupEndAt(selected, x, y))
+                    return Qt.SizeHorCursor
+                if (view.tool === "select" && overLink < 0) {
+                    const hit = view.annotationAt(pageView.annotations, x, y)
+                    if (hit)
+                        return view.isMovable(hit) ? Qt.OpenHandCursor : Qt.PointingHandCursor
+                }
+                return -1
+            }
+
+            function startDrag(mode, item, x, y, extra) {
+                drag = Object.assign({ mode: mode, item: item, start: Qt.point(x, y), began: false,
+                                       target: null, applied: Qt.point(0, 0) }, extra || {})
+                dragCursor = mode === "move" ? Qt.ClosedHandCursor
+                           : mode === "range" ? Qt.SizeHorCursor : extra.handle.cursor
+            }
+
+            function updateDrag(x, y) {
+                const d = drag
+                if (!d.began) {
+                    // A click on a note opens it; it only moves once the pointer does.
+                    if (Math.hypot(x - d.start.x, y - d.start.y) * view.zoom < 3)
+                        return
+                    d.began = true
+                    view.editingAnnotation = true
+                    view.document.beginChanges(d.mode === "move" ? "Move" : d.mode === "resize" ? "Resize" : "Change Range")
+                    if (d.mode === "range") {
+                        rangeLines = d.item.lines
+                        view.document.setAnnotationHidden(pageView.page, d.item.id, true)
+                    }
+                }
+                d.target = Qt.point(x, y)
+                // At most one change a frame: each one draws the page again.
+                if (!dragTimer.running)
+                    dragTimer.start()
+            }
+
+            /// With `now`, also while the page is being drawn (the last change, on release).
+            function applyDrag(now) {
+                const d = drag
+                if (!d || !d.began || !d.target)
+                    return
+                // A change while the page is being drawn would cancel that drawing: while the
+                // pointer keeps moving, none would finish. The next change waits for it.
+                d.waiting = !now && d.mode !== "range" && sharp.status === Image.Loading
+                if (d.waiting)
+                    return
+                const a = d.item
+                const doc = view.document
+                if (d.mode === "move") {
+                    // Kept on the page.
+                    const dx = Math.max(-a.x, Math.min(pageView.points.width - a.x - a.width, d.target.x - d.start.x))
+                    const dy = Math.max(-a.y, Math.min(pageView.points.height - a.y - a.height, d.target.y - d.start.y))
+                    if ((dx !== d.applied.x || dy !== d.applied.y)
+                            && doc.moveAnnotation(pageView.page, a.id, dx - d.applied.x, dy - d.applied.y))
+                        d.applied = Qt.point(dx, dy)
+                } else if (d.mode === "resize") {
+                    const r = view.resized(a, d.handle, d.target.x - d.start.x, d.target.y - d.start.y, pageView.points)
+                    // The line is centred on the box inside the outline's outer edge.
+                    const w = a.lineWidth
+                    doc.setAreaRect(pageView.page, a.id, Qt.rect(r.x + w / 2, r.y + w / 2, r.width - w, r.height - w))
+                } else {
+                    const p = clamped(d.target.x, d.target.y)
+                    const lines = d.end === "start" ? doc.markupLines(pageView.page, p, d.anchor)
+                                                    : doc.markupLines(pageView.page, d.anchor, p)
+                    if (lines.length > 0)
+                        rangeLines = lines
+                }
+            }
+
+            function finishDrag() {
+                const d = drag
+                dragTimer.stop()
+                if (d.began) {
+                    applyDrag(true)
+                    if (d.mode === "range") {
+                        view.document.setMarkupLines(pageView.page, d.item.id, rangeLines)
+                        view.document.setAnnotationHidden(pageView.page, d.item.id, false)
+                        rangeLines = null
+                    }
+                    view.document.endChanges()
+                    view.editingAnnotation = false
+                } else if (d.item.kind === "note") {
+                    view.editNote(pageView.page, d.item.id, false)
+                }
+                drag = null
+                dragCursor = -1
+            }
+
+            Timer {
+                id: dragTimer
+                interval: 16
+                onTriggered: pointer.applyDrag()
+            }
 
             /// A page point kept on the page.
             function clamped(x, y) {
@@ -312,6 +535,10 @@ ListView {
                 const y = mouse.y / view.zoom
                 if (view.loupeEnabled)
                     view.loupeAt = { page: pageView.page, x: x, y: y }
+                if (drag) {
+                    updateDrag(x, y)
+                    return
+                }
                 if (inkPoints.length > 0) {
                     const p = clamped(x, y)
                     const last = inkPoints[inkPoints.length - 1]
@@ -335,6 +562,7 @@ ListView {
                     pressedLink = -1
                 view.linkHovered(pressed ? -1 : pageView.page, overLink)
                 overText = overLink < 0 && view.selection.hasTextAt(pageView.page, x, y)
+                hoverCursor = pressed ? -1 : cursorAt(x, y)
             }
 
             onPressed: mouse => {
@@ -343,20 +571,48 @@ ListView {
                 view.forceActiveFocus()
 
                 if (mouse.button === Qt.RightButton) {
+                    const hit = view.annotationAt(pageView.annotations, x, y)
+                    view.contextAnnotation = hit ? { page: pageView.page, id: hit.id, name: view.displayName(hit) } : null
                     contextMenu.popup()
                     return
                 }
 
                 view.linkHovered(-1, -1)
+                hoverCursor = -1
                 // A click on the page closes an open note (it saves itself).
                 view.closeNote()
 
+                // The selected annotation's grips and handles, with the tools that show them.
+                const selected = pageView.selected
+                if (selected && (view.tool === "select" || view.tool === "area")) {
+                    const handle = view.resizeHandleAt(selected, x, y)
+                    if (handle) {
+                        startDrag("resize", selected, x, y, { handle: handle })
+                        return
+                    }
+                }
+                if (selected && view.isMarkup(selected) && view.tool !== "ink") {
+                    const end = view.markupEndAt(selected, x, y)
+                    if (end) {
+                        // Re-marked from just inside the other end to the pointer.
+                        const ends = view.markupEnds(selected)
+                        const anchor = end === "start"
+                            ? Qt.point(ends.end.x + ends.end.width - 0.5, ends.end.y + ends.end.height / 2)
+                            : Qt.point(ends.start.x + 0.5, ends.start.y + ends.start.height / 2)
+                        view.selection.clear()
+                        startDrag("range", selected, x, y, { end: end, anchor: anchor })
+                        return
+                    }
+                }
+
                 if (view.tool === "ink") {
+                    view.selectedAnnotation = null
                     view.selection.clear()
                     inkPoints = [clamped(x, y)]
                     return
                 }
                 if (view.tool === "area") {
+                    view.selectedAnnotation = null
                     view.selection.clear()
                     areaStart = clamped(x, y)
                     areaRect = Qt.rect(areaStart.x, areaStart.y, 0, 0)
@@ -366,15 +622,31 @@ ListView {
                 if (view.tool === "note") {
                     view.selection.clear()
                     const id = view.document.addNote(pageView.page, Qt.point(x, y), drawStyle.color)
+                    view.select(pageView.page, id)
                     if (id > 0)
                         view.editNote(pageView.page, id, true)
                     return
                 }
 
-                // Links are followed with the reading tools only.
+                // Links are followed with the reading tools only, and win over annotations
+                // drawn on top of them.
                 pressedLink = mouse.modifiers === Qt.NoModifier && !view.annotating ? pageView.linkAt(x, y) : -1
-                if (pressedLink >= 0)
+                if (pressedLink >= 0) {
+                    view.selectedAnnotation = null
                     return
+                }
+
+                const hit = view.tool === "select" || view.markupTool ? view.annotationAt(pageView.annotations, x, y) : null
+                if (hit && view.tool === "select" && mouse.modifiers === Qt.NoModifier) {
+                    view.selection.clear()
+                    view.select(pageView.page, hit.id)
+                    // Notes, drawings and areas move with a drag; a note opens with a click.
+                    if (view.isMovable(hit))
+                        startDrag("move", hit, x, y)
+                    return
+                }
+                view.selectedAnnotation = null
+                markupPress = hit && view.markupTool ? { item: hit, x: mouse.x, y: mouse.y } : null
 
                 if ((mouse.modifiers & Qt.ShiftModifier) && view.selection.hasSelection) {
                     view.selection.extend(pageView.page, x, y)
@@ -400,22 +672,36 @@ ListView {
                 autoScroll.start()
             }
 
-            onReleased: {
+            onReleased: mouse => {
+                if (drag) {
+                    finishDrag()
+                    return
+                }
                 const link = pressedLink
                 const markup = selecting && view.markupTool
+                const press = markupPress
                 finishDrawing(true)
                 finish()
+                // A click (not a drag) on a mark with a markup tool selects the mark.
+                if (press && Math.hypot(mouse.x - press.x, mouse.y - press.y) <= 4) {
+                    view.selection.clear()
+                    view.select(pageView.page, press.item.id)
+                    return
+                }
                 if (link >= 0)
                     view.followLink(pageView.page, link)
                 else if (markup && view.selection.hasSelection)
                     view.selection.markup(view.markupKind(view.tool), drawStyle.color)
             }
             onCanceled: {
+                if (drag)
+                    finishDrag()
                 finishDrawing(false)
                 finish()
             }
 
             function finish() {
+                markupPress = null
                 selecting = false
                 view.selectingText = false
                 pressedLink = -1
@@ -428,11 +714,70 @@ ListView {
                     view.document.addInk(pageView.page, [inkPoints], drawStyle.color, drawStyle.width)
                 // Too small to be meant: a click, not a box.
                 if (keep && drawingArea && areaRect.width * view.zoom > 4 && areaRect.height * view.zoom > 4)
-                    view.document.addArea(pageView.page, areaRect, drawStyle.color, drawStyle.width)
+                    view.select(pageView.page, view.document.addArea(pageView.page, areaRect, drawStyle.color, drawStyle.width))
                 inkPoints = []
                 drawingArea = false
                 areaRect = Qt.rect(0, 0, 0, 0)
             }
+        }
+
+        // Post-its in the margin for marks that carry a note; a click opens the note.
+        Repeater {
+            model: view.noteMarkers(pageView.page, pageView.annotations)
+            PostItIcon {
+                required property var modelData
+                objectName: "noteMarker"
+                x: modelData.x * view.zoom - width / 2
+                y: modelData.y * view.zoom - height / 2
+                size: view.markerSize
+                color: Qt.alpha(modelData.color, 1)
+                ToolTip.visible: markerArea.containsMouse && !view.openNote
+                ToolTip.delay: 400
+                ToolTip.text: modelData.contents
+                MouseArea {
+                    id: markerArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        view.forceActiveFocus()
+                        view.select(pageView.page, modelData.id)
+                        view.editNote(pageView.page, modelData.id, false)
+                    }
+                }
+            }
+        }
+    }
+
+    // One end of a mark's text: a line the height of the line of text, with a small
+    // triangle outside it pointing into the mark: above at the start, below at the end.
+    // In a darker shade of the mark's colour.
+    component RangeHandle: Shape {
+        id: handle
+        /// The line it ends, in the page item's pixels.
+        property rect line
+        property bool isStart
+        property color color
+        readonly property color shade: Qt.rgba(color.r * 0.7, color.g * 0.7, color.b * 0.7, 1)
+        readonly property real hx: isStart ? line.x : line.x + line.width
+        readonly property real base: isStart ? hx - 1 : hx + 1
+        readonly property real triangleTop: isStart ? line.y - 7 : line.y + line.height
+        readonly property real tip: isStart ? base + 6 : base - 6
+
+        anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            fillColor: handle.shade
+            strokeColor: "transparent"
+            PathRectangle { x: handle.hx - 1; y: handle.line.y; width: 2; height: handle.line.height }
+        }
+        ShapePath {
+            fillColor: handle.shade
+            strokeColor: "transparent"
+            startX: handle.base; startY: handle.triangleTop
+            PathLine { x: handle.tip; y: handle.triangleTop + 3.5 }
+            PathLine { x: handle.base; y: handle.triangleTop + 7 }
+            PathLine { x: handle.base; y: handle.triangleTop }
         }
     }
 
@@ -600,11 +945,328 @@ ListView {
         }
     }
 
+    // ---- Selected annotation -------------------------------------------------------
+    // With the select tool a click picks an annotation: it's outlined, with a bar above it
+    // for its colour, line width, note and delete. Notes, drawings and areas move with a
+    // drag; an area has grips to resize it, and a mark handles at its ends to change the
+    // text it covers. With a markup tool, a click (not a drag) on a mark selects it.
+
+    /// The selected annotation: { page, id }, or null.
+    property var selectedAnnotation: null
+    /// The selected annotation as the document has it now (see PdfDocument.annotations).
+    readonly property var selectedItem: {
+        const s = selectedAnnotation
+        if (!s || document.status !== PdfDocument.Ready || document.revision < 0)
+            return null
+        return document.annotations(s.page).find(a => a.id === s.id) || null
+    }
+    // Deleted, or its adding undone: nothing is selected.
+    onSelectedItemChanged: if (selectedAnnotation && !selectedItem) Qt.callLater(dropMissingSelection)
+    function dropMissingSelection() {
+        if (selectedAnnotation && !selectedItem)
+            selectedAnnotation = null
+    }
+    /// True while the selected annotation is being dragged.
+    property bool editingAnnotation: false
+
+    function select(page, id) {
+        selectedAnnotation = id > 0 ? { page: page, id: id } : null
+    }
+
+    function deleteSelected() {
+        const s = selectedAnnotation
+        if (!s)
+            return false
+        selectedAnnotation = null
+        return document.removeAnnotation(s.page, s.id)
+    }
+
+    function isMarkup(a) { return a.kind === "highlight" || a.kind === "underline" || a.kind === "strikeout" }
+    /// Notes, drawings and areas move; marks stay on their text.
+    function isMovable(a) { return a.kind === "note" || a.kind === "ink" || a.kind === "area" }
+    function displayName(a) {
+        switch (a.kind) {
+        case "highlight": return qsTr("Highlight")
+        case "underline": return qsTr("Underline")
+        case "strikeout": return qsTr("Strikethrough")
+        case "note": return qsTr("Note")
+        case "ink": return qsTr("Drawing")
+        case "area": return qsTr("Area")
+        }
+        return qsTr("Annotation")
+    }
+
+    function sameColor(a, b) {
+        a = Qt.lighter(a, 1)
+        b = Qt.lighter(b, 1)
+        return Math.abs(a.r - b.r) < 0.01 && Math.abs(a.g - b.g) < 0.01 && Math.abs(a.b - b.b) < 0.01
+    }
+
+    /// A page rectangle in the page item's pixels.
+    function scaled(r) { return Qt.rect(r.x * zoom, r.y * zoom, r.width * zoom, r.height * zoom) }
+
+    function inside(r, x, y, reach) {
+        return x >= r.x - reach && x <= r.x + r.width + reach && y >= r.y - reach && y <= r.y + r.height + reach
+    }
+
+    /// Whether page point (x, y) is on annotation `a`: on a marked line, near a drawing's
+    /// strokes, near an area's outline (so the text inside it stays selectable).
+    function hits(a, x, y) {
+        const reach = 3
+        if (a.kind === "area") {
+            if (!inside(a, x, y, reach))
+                return false
+            const inset = a.lineWidth + reach
+            return a.width <= 2 * inset || a.height <= 2 * inset
+                || !inside(Qt.rect(a.x + inset, a.y + inset, a.width - 2 * inset, a.height - 2 * inset), x, y, 0)
+        }
+        if (a.lines.length > 0)
+            return a.lines.some(line => inside(line, x, y, reach))
+        if (a.kind === "ink") {
+            if (!inside(a, x, y, reach))
+                return false
+            const near = a.lineWidth / 2 + reach
+            for (const stroke of a.strokes) {
+                for (let k = 0; k < stroke.length; ++k) {
+                    const p = stroke[k]
+                    const q = stroke[Math.max(0, k - 1)]
+                    // Distance from (x, y) to the segment q–p.
+                    const dx = p.x - q.x, dy = p.y - q.y
+                    const length = dx * dx + dy * dy
+                    const t = length > 0 ? Math.max(0, Math.min(1, ((x - q.x) * dx + (y - q.y) * dy) / length)) : 0
+                    if (Math.hypot(x - q.x - t * dx, y - q.y - t * dy) <= near)
+                        return true
+                }
+            }
+            return false
+        }
+        return inside(a, x, y, reach)
+    }
+
+    /// The topmost annotation of `annotations` at page point (x, y), or null.
+    function annotationAt(annotations, x, y) {
+        for (let i = annotations.length - 1; i >= 0; --i) {
+            if (hits(annotations[i], x, y))
+                return annotations[i]
+        }
+        return null
+    }
+
+    /// The eight grips of a selected area: x and y say which sides they move (-1 left or
+    /// top, 1 right or bottom, 0 neither).
+    readonly property var resizeHandles: [
+        { x: -1, y: -1, cursor: Qt.SizeFDiagCursor }, { x: 0, y: -1, cursor: Qt.SizeVerCursor },
+        { x: 1, y: -1, cursor: Qt.SizeBDiagCursor }, { x: 1, y: 0, cursor: Qt.SizeHorCursor },
+        { x: 1, y: 1, cursor: Qt.SizeFDiagCursor }, { x: 0, y: 1, cursor: Qt.SizeVerCursor },
+        { x: -1, y: 1, cursor: Qt.SizeBDiagCursor }, { x: -1, y: 0, cursor: Qt.SizeHorCursor }
+    ]
+
+    /// The grip of area `a` at page point (x, y), or null.
+    function resizeHandleAt(a, x, y) {
+        if (a.kind !== "area")
+            return null
+        const reach = 7 / zoom
+        return resizeHandles.find(h => Math.hypot(a.x + a.width * (h.x + 1) / 2 - x,
+                                                  a.y + a.height * (h.y + 1) / 2 - y) <= reach) || null
+    }
+
+    /// Area `a`'s outer rectangle with grip `h`'s sides moved by (dx, dy). Sides stop a
+    /// little apart (they don't cross over) and stay on the page.
+    function resized(a, h, dx, dy, page) {
+        const minimum = 4 + a.lineWidth * 2
+        let left = a.x, right = a.x + a.width, top = a.y, bottom = a.y + a.height
+        if (h.x < 0) left = Math.min(Math.max(left + dx, 0), right - minimum)
+        if (h.x > 0) right = Math.max(Math.min(right + dx, page.width), left + minimum)
+        if (h.y < 0) top = Math.min(Math.max(top + dy, 0), bottom - minimum)
+        if (h.y > 0) bottom = Math.max(Math.min(bottom + dy, page.height), top + minimum)
+        return Qt.rect(left, top, right - left, bottom - top)
+    }
+
+    /// A mark's first and last lines: { start, end }.
+    function markupEnds(a) {
+        const lines = a.lines.length > 0 ? a.lines.slice() : [Qt.rect(a.x, a.y, a.width, a.height)]
+        lines.sort((p, q) => Math.abs(p.y - q.y) > 2 ? p.y - q.y : p.x - q.x)
+        return { start: lines[0], end: lines[lines.length - 1] }
+    }
+
+    /// "start" or "end" when page point (x, y) is on that end's handle of mark `a`: the
+    /// line at the start of its first line or the end of its last, with its triangle.
+    function markupEndAt(a, x, y) {
+        const ends = markupEnds(a)
+        const reach = 7 / zoom
+        const triangle = 9 / zoom
+        const slack = 3 / zoom
+        const near = (line, atStart) => {
+            const top = line.y - (atStart ? triangle : slack)
+            const bottom = line.y + line.height + (atStart ? slack : triangle)
+            if (y < top || y > bottom)
+                return -1
+            const d = Math.abs(x - (atStart ? line.x : line.x + line.width))
+            return d <= reach ? d : -1
+        }
+        const start = near(ends.start, true)
+        const end = near(ends.end, false)
+        if (start >= 0 && (end < 0 || start <= end))
+            return "start"
+        return end >= 0 ? "end" : ""
+    }
+
+    /// The selected annotation's bar: colour, line width, note, delete.
+    Island {
+        id: annotationBar
+        objectName: "annotationBar"
+        parent: view
+        z: 10
+        readonly property var item: view.selectedAnnotation ? view.selectedItem : null
+        readonly property point at: item
+            ? (view.viewPoint(view.selectedAnnotation.page, item.x, item.y) || Qt.point(-1000, -1000))
+            : Qt.point(-1000, -1000)
+        readonly property bool hasNote: item !== null && item.contents.trim() !== ""
+        visible: item !== null && view.openNote === null && !view.editingAnnotation && at.x > -1000
+        // Centred above it, or below it when that's under the toolbar.
+        x: item ? Math.max(8, Math.min(at.x + item.width * view.zoom / 2 - width / 2, view.width - width - 8)) : 0
+        y: !item ? 0
+           : at.y - 4 - height - 8 >= view.chromeInset ? at.y - 4 - height - 8
+           : at.y + item.height * view.zoom + 4 + 8
+
+        Repeater {
+            model: Theme.markupColors
+            AbstractButton {
+                required property var modelData
+                objectName: "annotationColor-" + modelData.name
+                readonly property bool current: annotationBar.item !== null
+                                                && view.sameColor(annotationBar.item.color, modelData.color)
+                width: 24
+                height: 28
+                hoverEnabled: true
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                ToolTip.text: modelData.title
+                contentItem: Item {
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.parent.hovered ? 17 : 15
+                        height: width
+                        radius: width / 2
+                        color: modelData.color
+                        border.color: parent.parent.current ? Theme.text : Qt.rgba(0, 0, 0, 0.15)
+                        border.width: parent.parent.current ? 2 : 0.5
+                    }
+                }
+                background: null
+                onClicked: {
+                    const s = view.selectedAnnotation
+                    if (s)
+                        view.document.setAnnotationColor(s.page, s.id, modelData.color)
+                }
+            }
+        }
+        Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
+        ChromeButton {
+            objectName: "annotationWidth"
+            visible: annotationBar.item !== null && (annotationBar.item.kind === "ink" || annotationBar.item.kind === "area")
+            iconName: "line-weight"
+            tip: widthMenu.visible ? "" : qsTr("Thickness")
+            onClicked: widthMenu.popup(0, height + 4)
+            Menu {
+                id: widthMenu
+                Repeater {
+                    model: [1, 2, 4, 8]
+                    MenuItem {
+                        required property real modelData
+                        text: qsTr("%1 pt").arg(modelData)
+                        checkable: true
+                        checked: annotationBar.item !== null && Math.abs(annotationBar.item.lineWidth - modelData) < 0.01
+                        onTriggered: {
+                            const s = view.selectedAnnotation
+                            if (s)
+                                view.document.setAnnotationLineWidth(s.page, s.id, modelData)
+                        }
+                    }
+                }
+            }
+        }
+        ChromeButton {
+            objectName: "annotationNote"
+            // A sticky note is its note: it opens with a click.
+            visible: annotationBar.item !== null && annotationBar.item.kind !== "note"
+            iconName: "sticky-note"
+            tip: annotationBar.hasNote ? qsTr("Edit Note") : qsTr("Add Note")
+            onClicked: {
+                const s = view.selectedAnnotation
+                if (s)
+                    view.editNote(s.page, s.id, false)
+            }
+        }
+        ChromeButton {
+            objectName: "annotationDelete"
+            iconName: "trash-2"
+            tip: annotationBar.item ? qsTr("Delete %1").arg(view.displayName(annotationBar.item)) : ""
+            onClicked: view.deleteSelected()
+        }
+    }
+
     // ---- Notes ----------------------------------------------------------------------
     // A note opens as a card beside its marker: type into it, change its colour or
-    // delete it. It saves when it closes (a click on the page, Esc, another tool).
+    // delete it. It saves when it closes (a click on the page, Esc, another tool). Marks,
+    // drawings and areas carry a note too, shown as a post-it in the page margin.
 
-    /// The open note: { page, id, fresh (just placed) }, or null.
+    /// The post-its' size, in pixels.
+    readonly property real markerSize: 18
+
+    /// Where the post-it of annotation `a` goes (its centre, in page points): in the
+    /// margin beside the text on the side nearer the annotation, level with its first
+    /// line, and never off the page.
+    function markerCentre(page, a) {
+        const size = markerSize / zoom
+        const lines = a.lines.length > 0 ? a.lines : [Qt.rect(a.x, a.y, a.width, a.height)]
+        let first = lines[0]
+        for (const line of lines)
+            if (line.y < first.y)
+                first = line
+        const pageSize = document.pageSize(page)
+        const edges = document.textEdges(page)
+        const onLeft = a.x + a.width / 2 < pageSize.width / 2
+        const x = onLeft ? Math.max(edges.left - 10 / zoom - size / 2, size / 2 + 4 / zoom)
+                         : Math.min(edges.right + 10 / zoom + size / 2, pageSize.width - size / 2 - 4 / zoom)
+        return Qt.point(x, first.y + first.height / 2)
+    }
+
+    /// The post-its of a page's annotations that carry a note (sticky notes are already
+    /// one): { id, x, y (centre, page points), color, contents }. Post-its that would
+    /// overlap on one side stack downwards.
+    function noteMarkers(page, annotations) {
+        const markers = []
+        for (const a of annotations) {
+            if (a.kind !== "note" && a.contents.trim() !== "") {
+                const centre = markerCentre(page, a)
+                markers.push({ id: a.id, x: centre.x, y: centre.y, color: a.color, contents: a.contents })
+            }
+        }
+        markers.sort((p, q) => p.y - q.y)
+        const nextFree = {}
+        for (const m of markers) {
+            const side = m.x.toFixed(2)
+            m.y = Math.max(m.y, nextFree[side] !== undefined ? nextFree[side] : -Infinity)
+            nextFree[side] = m.y + (markerSize + 4) / zoom
+        }
+        return markers
+    }
+
+    /// What an open note's card sits beside (page points): a sticky note itself, or the
+    /// post-it of another annotation (where it will be, for a note not written yet).
+    function noteAnchor(page, a) {
+        if (a.kind === "note")
+            return Qt.rect(a.x, a.y, a.width, a.height)
+        const marker = noteMarkers(page, document.annotations(page)).find(m => m.id === a.id)
+        const centre = marker ? Qt.point(marker.x, marker.y) : markerCentre(page, a)
+        const size = markerSize / zoom
+        return Qt.rect(centre.x - size / 2, centre.y - size / 2, size, size)
+    }
+
+    /// The open note: { page, id, kind, fresh (just placed), rect (its anchor), text,
+    /// color }, or null.
     property var openNote: null
 
     function editNote(page, id, fresh) {
@@ -612,7 +1274,7 @@ ListView {
         const note = document.annotations(page).find(a => a.id === id)
         if (!note)
             return
-        openNote = { page: page, id: id, fresh: fresh === true, rect: Qt.rect(note.x, note.y, note.width, note.height),
+        openNote = { page: page, id: id, kind: note.kind, fresh: fresh === true, rect: noteAnchor(page, note),
                      text: note.contents, color: note.color }
         noteCard.text = note.contents
         Qt.callLater(noteCard.focusText)
@@ -624,7 +1286,11 @@ ListView {
             return
         openNote = null
         const text = noteCard.text.trim() === "" ? "" : noteCard.text
-        if (text === "") {
+        if (text === "" && note.kind !== "note") {
+            // A mark's note emptied: the mark stays.
+            if (note.text.trim() !== "")
+                document.setAnnotationContents(note.page, note.id, "")
+        } else if (text === "") {
             // An empty note goes. Just placed and untouched: take back placing it.
             if (note.fresh && document.undoName === "Add Note" && document.canUndo)
                 document.undo()
@@ -831,14 +1497,40 @@ ListView {
     Keys.onEscapePressed: event => {
         if (openNote)
             closeNote()
+        else if (selectedAnnotation)
+            selectedAnnotation = null
         else if (selection.hasSelection)
             selection.clear()
         else
             event.accepted = false
     }
+    Keys.onPressed: event => {
+        if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && selectedAnnotation) {
+            deleteSelected()
+            event.accepted = true
+        }
+    }
+
+    /// The annotation a context menu was opened on: { page, id, name }, or null.
+    property var contextAnnotation: null
 
     Menu {
         id: contextMenu
+        MenuItem {
+            text: view.contextAnnotation ? qsTr("Delete %1").arg(view.contextAnnotation.name) : ""
+            visible: view.contextAnnotation !== null
+            height: visible ? implicitHeight : 0
+            onTriggered: {
+                const a = view.contextAnnotation
+                if (view.selectedAnnotation && view.selectedAnnotation.id === a.id && view.selectedAnnotation.page === a.page)
+                    view.selectedAnnotation = null
+                view.document.removeAnnotation(a.page, a.id)
+            }
+        }
+        MenuSeparator {
+            visible: view.contextAnnotation !== null
+            height: visible ? implicitHeight : 0
+        }
         MenuItem {
             text: qsTr("Copy")
             enabled: view.selection.hasSelection

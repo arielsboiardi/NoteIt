@@ -4,8 +4,8 @@ The desktop version of NoteIt, built with **Qt 6 (Qt Quick)**, **C++17** and **M
 The Apple version (SwiftUI + PDFKit) lives at the root of this repository. Both save
 standard PDF annotations, so files move freely between them.
 
-**Status:** reading is done; annotations can be made, and selecting and editing them
-comes next.
+**Status:** reading is done; annotations can be made and edited. The Annotations
+panel and page editing come next.
 
 - **Tabs** in the title bar: beside the system's window buttons on macOS; on Windows and
   Linux with the app's own window buttons in each system's style (via QWindowKit, which
@@ -24,14 +24,17 @@ comes next.
   page of numbered references previews just that reference.
 - **Annotations:** highlight, underline, strikethrough (drag over text), pen, note
   (click, then type) and area (drag a box), each tool with its own colour; a bar over
-  selected text to highlight, underline or strike it. Undo and redo; changes are saved
-  to the file by themselves.
+  selected text to highlight, underline or strike it; marks that touch one of the same
+  kind and colour join it. With the select tool, click an annotation for a bar to change
+  its colour, line width or note, or delete it (Delete works too); drag notes, drawings
+  and areas to move them, an area's grips to resize it, and the handles at a mark's ends
+  to change the text it covers. Marks with a note show a post-it in the margin. Undo and
+  redo; changes are saved to the file by themselves.
 - **Document Info** window (Ctrl+I), password-protected PDFs.
 - **Menus:** the menu bar on macOS; elsewhere a ≡ menu at the end of the tab bar, or
   (View ▸ Show Menu Bar) a menu bar above the tabs.
 
-Not yet: selecting, moving and editing annotations; the Annotations sidebar panel;
-rotating and deleting pages.
+Not yet: the Annotations sidebar panel; rotating and deleting pages.
 
 Shortcuts follow the Apple app with ⌘ as Ctrl; its ⌃⌘ shortcuts are Ctrl+Shift and its
 ⌥⌘ ones Ctrl+Alt (e.g. Ctrl+Shift+S for the sidebar, Ctrl+Alt+2 for two pages).

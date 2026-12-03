@@ -70,6 +70,9 @@ private slots:
     void documentSavesByItself();
     void documentSavesWhenClosed();
     void documentGroupsDrags();
+    void documentJoinsTouchingMarks();
+    void documentChangesMarkedText();
+    void documentNamesDeletions();
 
 private:
     std::shared_ptr<MuDocument> openCopy();
@@ -418,6 +421,71 @@ void AnnotationsTest::documentGroupsDrags()
     const QVariantList strokes = doc.annotations(0)[0].toMap()["strokes"].toList();
     QVERIFY(near(strokes[0].toList()[0].toPointF().x(), 100));
     QVERIFY(!doc.isModified()); // back where it was saved
+}
+
+void AnnotationsTest::documentJoinsTouchingMarks()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const qreal y = kLine1.center().y();
+    const auto lines = [&](qreal from, qreal to) { return doc.markupLines(0, QPointF(from, y), QPointF(to, y)); };
+
+    // Two yellow highlights apart on line 1, and a blue one that touches the first.
+    const int first = doc.addMarkup(0, QStringLiteral("highlight"), lines(73, 110), kYellow);
+    const int second = doc.addMarkup(0, QStringLiteral("highlight"), lines(160, 200), kYellow);
+    QVERIFY(first > 0 && second > 0 && first != second);
+    QVERIFY(doc.setAnnotationContents(0, first, QStringLiteral("One")));
+    QVERIFY(doc.setAnnotationContents(0, second, QStringLiteral("Two")));
+    QVERIFY(doc.addMarkup(0, QStringLiteral("highlight"), lines(100, 130), kBlue) > 0);
+    QCOMPARE(doc.annotations(0).size(), 3);
+
+    // Yellow from the first to the second: one highlight over all of it, both notes kept.
+    QCOMPARE(doc.addMarkup(0, QStringLiteral("highlight"), lines(105, 165), kYellow), first);
+    const QVariantList list = doc.annotations(0);
+    QCOMPARE(list.size(), 2);
+    const QVariantMap joined = list[0].toMap();
+    QCOMPARE(joined["id"].toInt(), first);
+    QCOMPARE(joined["lines"].toList().size(), 1);
+    const QVariantMap m = joined["lines"].toList()[0].toMap();
+    const QRectF line(m["x"].toReal(), m["y"].toReal(), m["width"].toReal(), m["height"].toReal());
+    QVERIFY2(line.left() < 75 && line.right() > 195, qPrintable(QStringLiteral("%1..%2").arg(line.left()).arg(line.right())));
+    QCOMPARE(joined["contents"].toString(), QStringLiteral("One\n\nTwo"));
+    QCOMPARE(doc.undoName(), QStringLiteral("Highlight"));
+
+    // One step undoes the whole join.
+    QVERIFY(doc.undo());
+    QCOMPARE(doc.annotations(0).size(), 3);
+
+    // An underline isn't a highlight: it doesn't join.
+    QVERIFY(doc.addMarkup(0, QStringLiteral("underline"), lines(73, 110), kYellow) > 0);
+    QCOMPARE(doc.annotations(0).size(), 4);
+}
+
+void AnnotationsTest::documentChangesMarkedText()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const qreal y = kLine1.center().y();
+    const int id = doc.addMarkup(0, QStringLiteral("highlight"),
+                                 doc.markupLines(0, QPointF(73, y), QPointF(110, y)), kYellow);
+    QVERIFY(id > 0);
+    // From the same start to line 2: two lines.
+    const QVariantList lines = doc.markupLines(0, QPointF(73, y), QPointF(150, kLine2.center().y()));
+    QCOMPARE(lines.size(), 2);
+    QVERIFY(doc.setMarkupLines(0, id, lines));
+    QCOMPARE(doc.annotations(0)[0].toMap()["lines"].toList().size(), 2);
+    QCOMPARE(doc.undoName(), QStringLiteral("Change Range"));
+}
+
+void AnnotationsTest::documentNamesDeletions()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const int area = doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2);
+    QVERIFY(doc.removeAnnotation(0, area));
+    QCOMPARE(doc.undoName(), QStringLiteral("Delete Area"));
+    QVERIFY(doc.undo());
+    QCOMPARE(doc.annotations(0).size(), 1);
 }
 
 QTEST_GUILESS_MAIN(AnnotationsTest)

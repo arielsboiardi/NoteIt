@@ -14,7 +14,7 @@ Item {
     property real thumbWidth: 120
     property bool selected: false
 
-    readonly property size points: document.pageSize(page)
+    readonly property size points: document.pageSize(page, document.layoutRevision)
     readonly property real scale: Math.min(thumbWidth / points.width, thumbWidth * 1.4 / points.height)
 
     implicitWidth: thumbWidth + 8

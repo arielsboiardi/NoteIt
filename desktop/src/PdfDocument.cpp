@@ -17,6 +17,10 @@
 namespace {
 /// Seconds of quiet after an edit before it is written to the file.
 constexpr int kAutosaveDelay = 1500;
+/// Milliseconds after a change on disk before it is looked at.
+constexpr int kFileSettleDelay = 400;
+/// How often to look again for a file that is gone (being replaced, say), before giving up.
+constexpr int kFileRetries = 20;
 } // namespace
 
 PdfDocument::PdfDocument(QObject *parent)
@@ -28,6 +32,15 @@ PdfDocument::PdfDocument(QObject *parent)
         // Not in the middle of a drag: its end saves.
         if (m_openChanges == 0)
             save();
+    });
+
+    // A change on disk is looked at once it settles (an app saving may write in steps).
+    m_fileCheck.setSingleShot(true);
+    m_fileCheck.setInterval(kFileSettleDelay);
+    connect(&m_fileCheck, &QTimer::timeout, this, &PdfDocument::checkFile);
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] {
+        m_fileRetries = 0;
+        m_fileCheck.start();
     });
 }
 
@@ -60,6 +73,8 @@ void PdfDocument::setSource(const QUrl &source)
         return;
     }
     m_docId = DocumentRegistry::add(m_doc);
+    m_fileStamp = fileStamp();
+    watchFile();
     setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
 }
 
@@ -96,7 +111,7 @@ QString PdfDocument::fileName() const
     return QFileInfo(m_source.toLocalFile()).completeBaseName();
 }
 
-QSizeF PdfDocument::pageSize(int index) const
+QSizeF PdfDocument::pageSize(int index, int) const
 {
     return m_doc && m_status == Ready ? m_doc->pageSize(index) : QSizeF();
 }
@@ -104,11 +119,20 @@ QSizeF PdfDocument::pageSize(int index) const
 void PdfDocument::close()
 {
     m_textEdges.clear();
+    m_annotationLists.clear();
     while (m_openChanges > 0)
         endChanges();
-    if (m_doc && m_status == Ready && m_doc->isModified())
+    // Not over a version changed on disk that the user hasn't chosen to replace.
+    if (m_doc && m_status == Ready && m_doc->isModified() && !m_changedOnDisk)
         save();
     m_autosave.stop();
+    m_fileCheck.stop();
+    if (!m_watcher.files().isEmpty())
+        m_watcher.removePaths(m_watcher.files());
+    if (m_changedOnDisk) {
+        m_changedOnDisk = false;
+        emit changedOnDiskChanged();
+    }
     if (m_docId)
         DocumentRegistry::remove(m_docId);
     m_docId = 0;
@@ -119,11 +143,38 @@ void PdfDocument::setStatus(Status status, const QString &error)
 {
     m_status = status;
     m_error = error;
-    const bool ready = status == Ready && m_doc;
+    engineReplaced();
+    emit statusChanged();
+    emit layoutChanged();
+}
+
+void PdfDocument::engineReplaced()
+{
+    const bool ready = m_status == Ready && m_doc;
     m_outline.setItems(ready ? m_doc->outline() : std::vector<MuDocument::OutlineItem>());
     m_search.setEngine(ready ? m_doc : nullptr);
     m_previewer = ready ? std::make_unique<LinkPreviewer>(m_doc) : nullptr;
-    emit statusChanged();
+    m_textEdges.clear();
+    m_annotationLists.clear();
+    m_engineLayout = ready ? m_doc->layoutRevision() : 0;
+    ++m_layoutRevision;
+}
+
+void PdfDocument::pagesRearranged(bool force)
+{
+    if (!engine())
+        return;
+    m_textEdges.clear();
+    const quint64 layout = m_doc->layoutRevision();
+    if (!force && layout == m_engineLayout)
+        return;
+    m_engineLayout = layout;
+    ++m_layoutRevision;
+    m_annotationLists.clear();
+    // Outline targets and search results are by page number.
+    m_outline.setItems(m_doc->outline());
+    m_search.setEngine(m_doc);
+    emit layoutChanged();
 }
 
 QVariantList PdfDocument::links(int page) const
@@ -391,6 +442,47 @@ QVariantList PdfDocument::annotations(int page) const
         if (a.modified.isValid())
             item.insert(QStringLiteral("modified"), a.modified);
         result.append(item);
+    }
+    return result;
+}
+
+QVariantList PdfDocument::annotationList() const
+{
+    QVariantList result;
+    if (!engine())
+        return result;
+    for (int page = 0; page < m_doc->pageCount(); ++page) {
+        // Only pages changed since the last call are read again.
+        const QString revision = pageRevision(page);
+        auto cached = m_annotationLists.find(page);
+        if (cached == m_annotationLists.end() || cached->first != revision) {
+            QVariantList items = annotations(page);
+            for (QVariant &item : items) {
+                QVariantMap map = item.toMap();
+                QStringList text;
+                for (const QVariant &line : map.value(QStringLiteral("lines")).toList()) {
+                    // The middle of the line only: its box may reach into the next line.
+                    const QRectF r = toRect(line);
+                    const QRectF middle(r.x(), r.y() + r.height() * 0.3, r.width(), r.height() * 0.4);
+                    const QString part = m_doc->textInRect(page, middle).simplified();
+                    if (!part.isEmpty())
+                        text.append(part);
+                }
+                map.insert(QStringLiteral("text"), text.join(QLatin1Char(' ')));
+                item = map;
+            }
+            // Top to bottom, then left to right.
+            std::stable_sort(items.begin(), items.end(), [](const QVariant &a, const QVariant &b) {
+                const QVariantMap p = a.toMap(), q = b.toMap();
+                const qreal py = p.value(QStringLiteral("y")).toReal(), qy = q.value(QStringLiteral("y")).toReal();
+                if (std::abs(py - qy) > 2)
+                    return py < qy;
+                return p.value(QStringLiteral("x")).toReal() < q.value(QStringLiteral("x")).toReal();
+            });
+            cached = m_annotationLists.insert(page, { revision, items });
+        }
+        if (!cached->second.isEmpty())
+            result.append(QVariantMap{ { QStringLiteral("page"), page }, { QStringLiteral("items"), cached->second } });
     }
     return result;
 }
@@ -696,16 +788,50 @@ bool PdfDocument::isModified() const
 bool PdfDocument::undo()
 {
     const bool ok = canUndo() && m_doc->undo();
-    if (ok)
+    if (ok) {
+        pagesRearranged(false);
         edited(-1);
+    }
     return ok;
 }
 
 bool PdfDocument::redo()
 {
     const bool ok = canRedo() && m_doc->redo();
-    if (ok)
+    if (ok) {
+        pagesRearranged(false);
         edited(-1);
+    }
+    return ok;
+}
+
+namespace {
+QList<int> pageNumbers(const QVariantList &pages)
+{
+    QList<int> result;
+    for (const QVariant &page : pages)
+        result.append(page.toInt());
+    return result;
+}
+} // namespace
+
+bool PdfDocument::rotatePages(const QVariantList &pages, int degrees)
+{
+    const bool ok = engine() && m_openChanges == 0 && m_doc->rotatePages(pageNumbers(pages), degrees);
+    if (ok) {
+        pagesRearranged(true);
+        edited(-1);
+    }
+    return ok;
+}
+
+bool PdfDocument::deletePages(const QVariantList &pages)
+{
+    const bool ok = engine() && m_openChanges == 0 && m_doc->deletePages(pageNumbers(pages));
+    if (ok) {
+        pagesRearranged(true);
+        edited(-1);
+    }
     return ok;
 }
 
@@ -714,13 +840,111 @@ bool PdfDocument::save()
     m_autosave.stop();
     if (!engine() || !m_doc->isModified())
         return true;
+    // The file changed on disk: nothing is written over it until the user chooses.
+    if (m_changedOnDisk)
+        return false;
     QString error;
     if (!m_doc->save(m_source.toLocalFile(), &error)) {
         emit saveFailed(error.isEmpty() ? tr("The file could not be saved.") : error);
         return false;
     }
+    // Our own write isn't a change on disk. The file was replaced, so watch the new one.
+    m_fileStamp = fileStamp();
+    watchFile();
     emit historyChanged();
     return true;
+}
+
+// ---- The file ----
+
+QPair<QDateTime, qint64> PdfDocument::fileStamp() const
+{
+    const QFileInfo info(m_source.toLocalFile());
+    if (!info.exists())
+        return {};
+    return { info.lastModified(QTimeZone::UTC), info.size() };
+}
+
+void PdfDocument::watchFile()
+{
+    const QString path = m_source.toLocalFile();
+    if (!path.isEmpty() && !m_watcher.files().contains(path) && QFileInfo::exists(path))
+        m_watcher.addPath(path);
+}
+
+void PdfDocument::checkFile()
+{
+    if (!m_doc)
+        return;
+    if (!QFileInfo::exists(m_source.toLocalFile())) {
+        // Being replaced (saved by another app), or gone: look again for a while.
+        if (++m_fileRetries <= kFileRetries)
+            m_fileCheck.start();
+        return;
+    }
+    watchFile();
+    if (fileStamp() == m_fileStamp || m_changedOnDisk)
+        return;
+    if (m_openChanges > 0 || m_status == NeedsPassword) {
+        // After the drag, or once unlocked.
+        m_fileCheck.start();
+        return;
+    }
+    if (m_status != Ready || !m_doc->isModified()) {
+        reload();
+        return;
+    }
+    m_autosave.stop();
+    m_changedOnDisk = true;
+    emit changedOnDiskChanged();
+}
+
+bool PdfDocument::reload()
+{
+    const QString path = m_source.toLocalFile();
+    if (path.isEmpty() || m_openChanges > 0)
+        return false;
+    QString error;
+    std::shared_ptr<MuDocument> doc = MuDocument::open(path, &error);
+    if (!doc) {
+        // Half written, perhaps: the next change on disk tries again.
+        qWarning("Could not read the file again: %s", qPrintable(error));
+        return false;
+    }
+    m_autosave.stop();
+    if (m_docId)
+        DocumentRegistry::remove(m_docId);
+    m_doc = std::move(doc);
+    m_docId = DocumentRegistry::add(m_doc);
+    m_fileStamp = fileStamp();
+    watchFile();
+    if (m_changedOnDisk) {
+        m_changedOnDisk = false;
+        emit changedOnDiskChanged();
+    }
+    if (m_doc->needsPassword() || m_status != Ready) {
+        setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
+    } else {
+        // The same document read again: the view stays where it is.
+        engineReplaced();
+        ++m_revision;
+        emit layoutChanged();
+        emit pagesChanged(-1);
+        emit revisionChanged();
+        emit annotationsChanged(-1);
+        emit historyChanged();
+    }
+    emit reloaded();
+    return true;
+}
+
+void PdfDocument::keepChanges()
+{
+    if (!m_changedOnDisk)
+        return;
+    m_changedOnDisk = false;
+    emit changedOnDiskChanged();
+    save();
 }
 
 void PdfDocument::edited(int page)

@@ -217,6 +217,39 @@ Item {
         onVisibleChanged: if (visible) focusField()
     }
 
+    // The file changed on disk while there were changes here not yet saved: which to keep.
+    // (Without changes here, it is simply read again.)
+    Island {
+        objectName: "changedOnDisk"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 20
+        padding: 10
+        visible: pane.document.changedOnDisk
+        z: 1
+        Icon { name: "triangle-alert"; color: Theme.danger; anchors.verticalCenter: parent.verticalCenter }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            rightPadding: 6
+            text: qsTr("This file was changed by another app.")
+            font.pixelSize: Theme.smallFontSize
+            color: Theme.text
+        }
+        ChromeButton {
+            objectName: "useFileVersion"
+            text: qsTr("Use Theirs")
+            tip: qsTr("Read the file again, dropping your latest changes")
+            onClicked: pane.document.reload()
+        }
+        ChromeButton {
+            objectName: "keepMyVersion"
+            text: qsTr("Keep Mine")
+            active: true
+            tip: qsTr("Save your version over theirs")
+            onClicked: pane.document.keepChanges()
+        }
+    }
+
     // Shown for a while when the file can't be saved.
     Island {
         id: saveError

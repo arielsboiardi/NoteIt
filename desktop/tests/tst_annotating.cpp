@@ -74,6 +74,10 @@ private slots:
     void rangeHandleChangesText();
     void noteOnMark();
     void savesToFile();
+    void annotationsPanelLists();
+    void overviewRotatesAndDeletes();
+    void readsFileChangedOnDisk();
+    void asksWhenBothChanged();
 
 private:
     QPointF windowPoint(int page, qreal x, qreal y);
@@ -501,6 +505,108 @@ void AnnotatingTest::savesToFile()
         QTest::qWait(800);
         m_window->grabWindow().save(path);
     }
+}
+
+void AnnotatingTest::annotationsPanelLists()
+{
+    m_pane->setProperty("sidebarVisible", true);
+    m_pane->setProperty("sidebarTab", QStringLiteral("annotations"));
+    QQuickItem *root = m_window->contentItem();
+    QTRY_VERIFY(findItem(root, QStringLiteral("annotationRow")));
+    int count = 0;
+    for (const QVariant &group : m_document->annotationList())
+        count += group.toMap()["items"].toList().size();
+    QVERIFY(count >= 5);
+
+    // A click selects it on the page; its note is then edited in place.
+    QQuickItem *row = findItem(root, QStringLiteral("annotationRow"));
+    click(row);
+    const int id = row->property("item").toMap()["id"].toInt();
+    QTRY_COMPARE(selectedId(), id);
+    QQuickItem *field = findItem(row, QStringLiteral("annotationComment"));
+    QTRY_VERIFY(field && field->isVisible());
+    click(field);
+    QTRY_VERIFY(field->hasActiveFocus());
+    QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+    for (const QChar c : QStringLiteral("Side")) {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+        QKeyEvent release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+        QCoreApplication::sendEvent(m_window, &press);
+        QCoreApplication::sendEvent(m_window, &release);
+    }
+    QTest::keyClick(m_window, Qt::Key_Return);
+    QTRY_COMPARE(annotation(id)["contents"].toString().right(4), QStringLiteral("Side"));
+    m_pane->setProperty("sidebarTab", QStringLiteral("pages"));
+}
+
+void AnnotatingTest::overviewRotatesAndDeletes()
+{
+    const int count = m_document->pageCount();
+    const QSizeF size = m_document->pageSize(0);
+    m_pane->setProperty("overviewVisible", true);
+    QQuickItem *overview = findItem(m_window->contentItem(), QStringLiteral("overview"));
+    QTRY_VERIFY(overview && overview->isVisible());
+    overview->setProperty("selection", QVariantList{0});
+
+    click(findItem(overview, QStringLiteral("rotateRight")));
+    QCOMPARE(m_document->pageSize(0), size.transposed());
+    QCOMPARE(m_document->undoName(), QStringLiteral("Rotate Page"));
+    QVERIFY(m_document->undo());
+    QCOMPARE(m_document->pageSize(0), size);
+
+    overview->setProperty("selection", QVariantList{1, 2});
+    click(findItem(overview, QStringLiteral("deletePages")));
+    QCOMPARE(m_document->pageCount(), count - 2);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Delete Pages"));
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(m_document->pageCount(), count);
+
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!overview->isVisible());
+}
+
+void AnnotatingTest::readsFileChangedOnDisk()
+{
+    QTRY_VERIFY_WITH_TIMEOUT(!m_document->isModified(), 5000);
+    const int before = annotations(3).size();
+    {
+        QString error;
+        auto other = MuDocument::open(m_path, &error);
+        QVERIFY2(other, qPrintable(error));
+        QVERIFY(other->addArea(3, QRectF(100, 400, 100, 50), Qt::red, 2) > 0);
+        QVERIFY(other->save(m_path, &error));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(annotations(3).size(), before + 1, 5000);
+    QVERIFY(!m_document->changedOnDisk());
+}
+
+void AnnotatingTest::asksWhenBothChanged()
+{
+    const int before = annotations(4).size();
+    QVERIFY(m_document->addArea(4, QRectF(100, 400, 100, 50), Qt::blue, 2) > 0);
+    {
+        QString error;
+        auto other = MuDocument::open(m_path, &error);
+        QVERIFY2(other, qPrintable(error));
+        QVERIFY(other->addArea(5, QRectF(100, 400, 100, 50), Qt::red, 2) > 0);
+        QVERIFY(other->save(m_path, &error));
+    }
+    QQuickItem *banner = findItem(m_window->contentItem(), QStringLiteral("changedOnDisk"));
+    QVERIFY(banner);
+    QTRY_VERIFY_WITH_TIMEOUT(banner->isVisible(), 5000);
+
+    // NOTEIT_TEST_SNAPSHOT2=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT2"); !path.isEmpty()) {
+        QTest::qWait(500);
+        m_window->grabWindow().save(path);
+    }
+
+    // Theirs: the change made here goes, theirs comes in.
+    click(findItem(banner, QStringLiteral("useFileVersion")));
+    QTRY_VERIFY(!banner->isVisible());
+    QCOMPARE(annotations(4).size(), before);
+    QCOMPARE(annotations(5).size(), 1);
+    QVERIFY(!m_document->isModified());
 }
 
 QTEST_MAIN(AnnotatingTest)

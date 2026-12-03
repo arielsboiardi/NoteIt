@@ -73,6 +73,11 @@ private slots:
     void documentJoinsTouchingMarks();
     void documentChangesMarkedText();
     void documentNamesDeletions();
+    void documentRotatesPages();
+    void documentDeletesPages();
+    void documentListsAnnotations();
+    void documentReloadsChangedFile();
+    void documentWaitsWhenBothChanged();
 
 private:
     std::shared_ptr<MuDocument> openCopy();
@@ -486,6 +491,140 @@ void AnnotationsTest::documentNamesDeletions()
     QCOMPARE(doc.undoName(), QStringLiteral("Delete Area"));
     QVERIFY(doc.undo());
     QCOMPARE(doc.annotations(0).size(), 1);
+}
+
+void AnnotationsTest::documentRotatesPages()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const QSizeF size = doc.pageSize(0);
+    QSignalSpy layout(&doc, &PdfDocument::layoutChanged);
+    QVERIFY(doc.rotatePages({0}, 90));
+    QCOMPARE(doc.pageSize(0), size.transposed());
+    QCOMPARE(doc.pageSize(1), size);
+    QCOMPARE(layout.size(), 1);
+    QCOMPARE(doc.undoName(), QStringLiteral("Rotate Page"));
+
+    QVERIFY(doc.undo());
+    QCOMPARE(doc.pageSize(0), size);
+    QCOMPARE(layout.size(), 2);
+    QVERIFY(doc.redo());
+    QCOMPARE(doc.pageSize(0), size.transposed());
+
+    // Twice to the left: upside down, as tall as before.
+    QVERIFY(doc.rotatePages({1, 2}, -90));
+    QVERIFY(doc.rotatePages({1, 2}, -90));
+    QCOMPARE(doc.pageSize(2), size);
+    QCOMPARE(doc.undoName(), QStringLiteral("Rotate Pages"));
+
+    QVERIFY(doc.save());
+    QCOMPARE(reopen()->pageSize(0), size.transposed());
+}
+
+void AnnotationsTest::documentDeletesPages()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const int count = doc.pageCount();
+    QVERIFY(count > 3);
+    QVERIFY(doc.deletePages({1, 2}));
+    QCOMPARE(doc.pageCount(), count - 2);
+    QCOMPARE(doc.undoName(), QStringLiteral("Delete Pages"));
+    // What was the fourth page is now the second.
+    QVERIFY(doc.engine()->textLines(1).first().text.contains(QStringLiteral("Page 4")));
+
+    QVERIFY(doc.undo());
+    QCOMPARE(doc.pageCount(), count);
+    QVERIFY(doc.engine()->textLines(1).first().text.contains(QStringLiteral("Page 2")));
+
+    // The last page always stays.
+    QVariantList all;
+    for (int page = 0; page < count; ++page)
+        all.append(page);
+    QVERIFY(!doc.deletePages(all));
+    QCOMPARE(doc.pageCount(), count);
+
+    QVERIFY(doc.redo());
+    QVERIFY(doc.save());
+    QCOMPARE(reopen()->pageCount(), count - 2);
+}
+
+void AnnotationsTest::documentListsAnnotations()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    QVERIFY(doc.annotationList().isEmpty());
+    const QVariantList lines = doc.markupLines(2, QPointF(72, 182), QPointF(600, 182));
+    QVERIFY(!lines.isEmpty());
+    doc.addMarkup(2, QStringLiteral("highlight"), lines, kYellow);
+    doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2);
+    doc.addNote(0, QPointF(300, 100), kYellow, QStringLiteral("Hello"));
+
+    const QVariantList list = doc.annotationList();
+    QCOMPARE(list.size(), 2);
+    const QVariantMap first = list[0].toMap();
+    QCOMPARE(first["page"].toInt(), 0);
+    const QVariantList items = first["items"].toList();
+    QCOMPARE(items.size(), 2);
+    // Top to bottom.
+    QCOMPARE(items[0].toMap()["kind"].toString(), QStringLiteral("note"));
+    QCOMPARE(items[1].toMap()["kind"].toString(), QStringLiteral("area"));
+    const QVariantMap mark = list[1].toMap()["items"].toList()[0].toMap();
+    QVERIFY(mark["text"].toString().contains(QStringLiteral("page 3")));
+    // Only the marked line, not the start of the next.
+    QVERIFY(!mark["text"].toString().contains(QStringLiteral("Line 2")));
+}
+
+void AnnotationsTest::documentReloadsChangedFile()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    QSignalSpy reloaded(&doc, &PdfDocument::reloaded);
+    const int docId = doc.docId();
+
+    // Another app adds an area and saves.
+    {
+        auto other = openCopy();
+        QVERIFY(other->addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QString error;
+        QVERIFY(other->save(m_path, &error));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(reloaded.size(), 1, 5000);
+    QCOMPARE(doc.annotations(0).size(), 1);
+    QVERIFY(doc.docId() != docId);
+    QVERIFY(!doc.isModified());
+    QVERIFY(!doc.changedOnDisk());
+
+    // Our own saves aren't changes on disk.
+    doc.addArea(1, QRectF(100, 400, 100, 50), kBlue, 2);
+    QVERIFY(doc.save());
+    QTest::qWait(1000);
+    QCOMPARE(reloaded.size(), 1);
+}
+
+void AnnotationsTest::documentWaitsWhenBothChanged()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2);
+    QVERIFY(doc.isModified());
+    {
+        auto other = openCopy();
+        QVERIFY(other->addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QString error;
+        QVERIFY(other->save(m_path, &error));
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(doc.changedOnDisk(), 5000);
+    // Nothing is saved over the other version meanwhile.
+    QTest::qWait(2000);
+    QCOMPARE(reopen()->annotations(0).size(), 0);
+    QCOMPARE(reopen()->annotations(1).size(), 1);
+
+    doc.keepChanges();
+    QVERIFY(!doc.changedOnDisk());
+    QVERIFY(!doc.isModified());
+    QCOMPARE(reopen()->annotations(0).size(), 1);
+    QCOMPARE(reopen()->annotations(1).size(), 0);
 }
 
 QTEST_GUILESS_MAIN(AnnotationsTest)

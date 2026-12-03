@@ -57,6 +57,17 @@ QString caught(fz_context *ctx)
     return QString::fromUtf8(fz_caught_message(ctx));
 }
 
+/// The PDF behind `doc`, or nullptr for other formats.
+pdf_document *pdfDocument(fz_context *ctx, fz_document *doc)
+{
+    pdf_document *pdf = nullptr;
+    fz_try(ctx)
+        pdf = pdf_specifics(ctx, doc);
+    fz_catch(ctx)
+        pdf = nullptr;
+    return pdf;
+}
+
 } // namespace
 
 fz_context *MuContext::forThisThread()
@@ -158,8 +169,12 @@ bool MuDocument::authenticate(const QString &password)
 bool MuDocument::loadLayout(QString *error)
 {
     QMutexLocker lock(&m_mutex);
-    fz_context *ctx = MuContext::forThisThread();
+    return readLayout(MuContext::forThisThread(), error);
+}
 
+bool MuDocument::readLayout(fz_context *ctx, QString *error)
+{
+    pdf_document *pdf = pdfDocument(ctx, m_doc);
     int count = 0;
     fz_try(ctx)
         count = fz_count_pages(ctx, m_doc);
@@ -171,14 +186,26 @@ bool MuDocument::loadLayout(QString *error)
 
     std::vector<QSizeF> sizes(std::size_t(std::max(count, 0)));
     std::vector<QPointF> origins(sizes.size());
+    std::vector<int> rotations(sizes.size());
     for (int i = 0; i < count; ++i) {
         fz_page *page = nullptr;
         fz_rect bounds = fz_empty_rect;
+        int rotation = 0;
         fz_var(page);
         fz_try(ctx)
         {
-            page = fz_load_page(ctx, m_doc, i);
-            bounds = fz_bound_page(ctx, page);
+            if (pdf) {
+                rotation = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, pdf_lookup_page_obj(ctx, pdf, i), PDF_NAME(Rotate)));
+                // What fz_bound_page gives, without loading the page (its annotations
+                // and links): quick enough to do again after every undo.
+                fz_rect box;
+                fz_matrix ctm;
+                pdf_page_obj_transform(ctx, pdf_lookup_page_obj(ctx, pdf, i), &box, &ctm);
+                bounds = fz_transform_rect(box, ctm);
+            } else {
+                page = fz_load_page(ctx, m_doc, i);
+                bounds = fz_bound_page(ctx, page);
+            }
         }
         fz_always(ctx)
             fz_drop_page(ctx, page);
@@ -189,14 +216,28 @@ bool MuDocument::loadLayout(QString *error)
         }
         sizes[std::size_t(i)] = QSizeF(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
         origins[std::size_t(i)] = QPointF(bounds.x0, bounds.y0);
+        rotations[std::size_t(i)] = rotation;
     }
 
+    // A square page turned keeps its size, but not where its text is.
+    if (sizes != m_sizes || origins != m_origins || rotations != m_rotations) {
+        ++m_layoutRevision;
+        // Links are kept by page number, which may now be another page.
+        m_links.clear();
+    }
     m_sizes = std::move(sizes);
     m_origins = std::move(origins);
+    m_rotations = std::move(rotations);
     m_maxPageWidth = 0;
     for (const QSizeF &size : m_sizes)
         m_maxPageWidth = std::max(m_maxPageWidth, size.width());
     return true;
+}
+
+quint64 MuDocument::layoutRevision() const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_layoutRevision;
 }
 
 int MuDocument::pageCount() const
@@ -754,15 +795,6 @@ QString MuDocument::metadata(const char *key) const
 
 namespace {
 
-pdf_document *pdfDocument(fz_context *ctx, fz_document *doc)
-{
-    pdf_document *pdf = nullptr;
-    fz_try(ctx)
-        pdf = pdf_specifics(ctx, doc);
-    fz_catch(ctx)
-        pdf = nullptr;
-    return pdf;
-}
 
 MuDocument::AnnotationKind kindOf(enum pdf_annot_type type)
 {
@@ -1432,6 +1464,90 @@ bool MuDocument::setMarkupLines(int index, int id, const QList<QRectF> &lines, c
     });
 }
 
+template<typename Edit>
+bool MuDocument::editDocument(const char *name, Edit &&edit)
+{
+    QMutexLocker textLock(&m_textMutex);
+    QMutexLocker lock(&m_mutex);
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *pdf = pdfDocument(ctx, m_doc);
+    if (!pdf || m_locked)
+        return false;
+    if (m_openChanges == 0 && undoPosition() < m_savedPosition)
+        m_savedPosition = -1;
+
+    bool began = false;
+    bool ok = false;
+    fz_var(began);
+    fz_var(ok);
+    fz_try(ctx)
+    {
+        pdf_begin_operation(ctx, pdf, name);
+        began = true;
+        // `edit` makes MuPDF calls only.
+        ok = edit(ctx, pdf);
+        if (ok)
+            pdf_end_operation(ctx, pdf);
+        else
+            pdf_abandon_operation(ctx, pdf);
+        began = false;
+    }
+    fz_catch(ctx)
+    {
+        if (began)
+            pdf_abandon_operation(ctx, pdf);
+        ok = false;
+        qWarning("Could not change the pages: %s", qPrintable(caught(ctx)));
+    }
+    if (ok) {
+        pageChanged(-1);
+        QString ignored;
+        readLayout(ctx, &ignored);
+    }
+    return ok;
+}
+
+bool MuDocument::rotatePages(const QList<int> &indices, int degrees)
+{
+    const int count = pageCount();
+    std::vector<int> pages;
+    for (int index : indices) {
+        if (index >= 0 && index < count && std::find(pages.begin(), pages.end(), index) == pages.end())
+            pages.push_back(index);
+    }
+    if (pages.empty() || degrees % 90 != 0)
+        return false;
+    const char *name = pages.size() == 1 ? "Rotate Page" : "Rotate Pages";
+    return editDocument(name, [&](fz_context *ctx, pdf_document *pdf) {
+        for (int index : pages) {
+            pdf_obj *page = pdf_lookup_page_obj(ctx, pdf, index);
+            const int rotation = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, page, PDF_NAME(Rotate)));
+            pdf_dict_put_int(ctx, page, PDF_NAME(Rotate), ((rotation + degrees) % 360 + 360) % 360);
+        }
+        return true;
+    });
+}
+
+bool MuDocument::deletePages(const QList<int> &indices)
+{
+    const int count = pageCount();
+    std::vector<int> pages;
+    for (int index : indices) {
+        if (index >= 0 && index < count && std::find(pages.begin(), pages.end(), index) == pages.end())
+            pages.push_back(index);
+    }
+    if (pages.empty() || int(pages.size()) >= count)
+        return false;
+    // From the last, so the numbers of those still to go don't change.
+    std::sort(pages.rbegin(), pages.rend());
+    const char *name = pages.size() == 1 ? "Delete Page" : "Delete Pages";
+    return editDocument(name, [&](fz_context *ctx, pdf_document *pdf) {
+        for (int index : pages)
+            pdf_delete_page(ctx, pdf, index);
+        return true;
+    });
+}
+
 bool MuDocument::setAnnotationHidden(int index, int id, bool hidden)
 {
     return editAnnotation(index, id, hidden ? "Hide" : "Show", [&](fz_context *ctx, pdf_annot *annot) {
@@ -1569,9 +1685,13 @@ bool MuDocument::undo()
         fz_catch(ctx)
             ok = false;
     }
-    // Which pages it touched isn't known: redraw them all.
-    if (ok)
+    // Which pages it touched isn't known: redraw them all, and it may have been a
+    // change to the pages themselves.
+    if (ok) {
         pageChanged(-1);
+        QString ignored;
+        readLayout(ctx, &ignored);
+    }
     return ok;
 }
 
@@ -1593,8 +1713,11 @@ bool MuDocument::redo()
         fz_catch(ctx)
             ok = false;
     }
-    if (ok)
+    if (ok) {
         pageChanged(-1);
+        QString ignored;
+        readLayout(ctx, &ignored);
+    }
     return ok;
 }
 

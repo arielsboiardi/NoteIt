@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Effects
 import QtQuick.Layouts
+import QtQuick.Window
 import NoteIt
 
 // The floating sidebar: page thumbnails, the outline, annotations and search.
@@ -84,15 +85,7 @@ Item {
 
             ThumbnailsPanel { document: sidebar.document; view: sidebar.view }
             OutlinePanel { document: sidebar.document; view: sidebar.view }
-            Item {
-                EmptyPanel {
-                    anchors.centerIn: parent
-                    width: parent.width
-                    iconName: "highlighter"
-                    title: qsTr("No Annotations")
-                    message: qsTr("Highlights, notes and drawings will appear here.")
-                }
-            }
+            AnnotationsPanel { document: sidebar.document; view: sidebar.view }
             SearchPanel { id: searchPanel; document: sidebar.document; view: sidebar.view }
         }
     }
@@ -221,6 +214,266 @@ Item {
                             outlinePanel.document.outline.toggle(row.index)
                     }
                     onDoubleTapped: if (row.hasChildren) outlinePanel.document.outline.toggle(row.index)
+                }
+            }
+        }
+    }
+
+    // Every annotation, by page, top to bottom: a click shows it on the page and selects
+    // it; the selected one's note can be edited in place; right-click deletes.
+    component AnnotationsPanel: Item {
+        id: annotationsPanel
+
+        required property PdfDocument document
+        required property DocumentView view
+        /// [{ page, items }], read again after every change while the panel is shown.
+        readonly property var groups: visible && document.status === PdfDocument.Ready
+                                      && document.revision >= 0 && document.layoutRevision >= 0
+                                      ? document.annotationList() : []
+
+        function iconFor(kind) {
+            switch (kind) {
+            case "highlight": return "highlighter"
+            case "underline": return "underline"
+            case "strikeout": return "strikethrough"
+            case "note": return "sticky-note"
+            case "ink": return "pencil"
+            case "area": return "square-dashed"
+            default: return "square"
+            }
+        }
+
+        function reveal(page, item) {
+            view.goTo(page, Math.max(0, item.y - 80))
+            view.select(page, item.id)
+        }
+
+        EmptyPanel {
+            anchors.centerIn: parent
+            width: parent.width
+            visible: annotationsPanel.groups.length === 0
+            iconName: "highlighter"
+            title: qsTr("No Annotations")
+            message: qsTr("Highlights, notes and drawings will appear here.")
+        }
+
+        Flickable {
+            id: annotationsList
+            objectName: "annotationsList"
+            anchors.fill: parent
+            clip: true
+            contentHeight: groupColumn.height
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+
+            Column {
+                id: groupColumn
+                width: annotationsList.width
+                bottomPadding: 6
+
+                Repeater {
+                    model: annotationsPanel.groups
+                    Column {
+                        id: group
+                        required property var modelData
+                        width: groupColumn.width
+
+                        Text {
+                            x: 12
+                            topPadding: 10
+                            bottomPadding: 4
+                            text: qsTr("PAGE %1").arg(group.modelData.page + 1)
+                            font.pixelSize: Theme.captionFontSize
+                            font.weight: Font.DemiBold
+                            color: Theme.secondaryText
+                        }
+                        Repeater {
+                            model: group.modelData.items
+                            AnnotationRow {
+                                required property var modelData
+                                width: group.width
+                                page: group.modelData.page
+                                item: modelData
+                                panel: annotationsPanel
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    component AnnotationRow: Rectangle {
+        id: annotationRow
+        objectName: "annotationRow"
+
+        required property int page
+        required property var item
+        required property Item panel
+        readonly property DocumentView view: sidebar.view
+        readonly property bool selected: view.selectedAnnotation !== null
+                                         && view.selectedAnnotation.page === page
+                                         && view.selectedAnnotation.id === item.id
+        readonly property bool isNote: item.kind === "note"
+        readonly property string contents: (item.contents || "").trim()
+
+        height: rowColumn.implicitHeight + 14
+        color: selected ? Theme.selection : rowHover.hovered ? Theme.hover : "transparent"
+
+        Rectangle {
+            id: colorBar
+            x: 12
+            y: 7
+            width: 3
+            height: parent.height - 14
+            radius: 1.5
+            color: Qt.rgba(annotationRow.item.color.r, annotationRow.item.color.g, annotationRow.item.color.b, 1)
+        }
+
+        HoverHandler { id: rowHover }
+        TapHandler {
+            acceptedButtons: Qt.LeftButton
+            onTapped: annotationRow.panel.reveal(annotationRow.page, annotationRow.item)
+        }
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: rowMenu.popup()
+        }
+        Menu {
+            id: rowMenu
+            MenuItem {
+                text: qsTr("Delete %1").arg(annotationRow.view.displayName(annotationRow.item))
+                onTriggered: {
+                    if (annotationRow.selected)
+                        annotationRow.view.selectedAnnotation = null
+                    annotationRow.panel.document.removeAnnotation(annotationRow.page, annotationRow.item.id)
+                }
+            }
+        }
+
+        Column {
+            id: rowColumn
+            x: colorBar.x + colorBar.width + 10
+            y: 7
+            width: parent.width - x - 12
+            spacing: 3
+
+            Row {
+                visible: annotationRow.item.kind !== "area"
+                spacing: 5
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: annotationRow.panel.iconFor(annotationRow.item.kind)
+                    size: 13
+                    color: Theme.secondaryText
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: annotationRow.view.displayName(annotationRow.item)
+                    font.pixelSize: 12
+                    color: Theme.secondaryText
+                }
+            }
+
+            // What an area outlines, drawn from the page.
+            Rectangle {
+                id: areaPreview
+                readonly property var a: annotationRow.item
+                readonly property real inset: a.lineWidth || 0
+                readonly property rect region: Qt.rect(a.x + inset, a.y + inset,
+                                                       Math.max(1, a.width - 2 * inset), Math.max(1, a.height - 2 * inset))
+                // Its own size, shrunk to fit; never more than twice as large.
+                readonly property real scale: Math.min(rowColumn.width / region.width, 180 / region.height, 2)
+                visible: a.kind === "area"
+                width: visible ? Math.round(region.width * scale) : 0
+                height: visible ? Math.round(region.height * scale) : 0
+                radius: 3
+                color: Theme.paper
+                border.color: Theme.separator
+                clip: true
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    asynchronous: true
+                    smooth: true
+                    retainWhileLoading: true
+                    sourceSize.width: Math.round(parent.width * 2 * Screen.devicePixelRatio)
+                    source: areaPreview.visible
+                            ? "image://pages/" + annotationRow.panel.document.docId + "/" + annotationRow.page + "/"
+                              + AppSettings.pageAppearance + "/" + annotationRow.panel.document.pageRevision(annotationRow.page)
+                              + "?clip=" + [areaPreview.region.x, areaPreview.region.y,
+                                            areaPreview.region.width, areaPreview.region.height].join(",")
+                            : ""
+                }
+            }
+
+            Text {
+                width: parent.width
+                visible: text !== ""
+                text: annotationRow.item.text || ""
+                wrapMode: Text.Wrap
+                maximumLineCount: 4
+                elide: Text.ElideRight
+                font.pixelSize: Theme.smallFontSize
+                color: Theme.text
+            }
+
+            // The note: read here, and edited in place while the annotation is selected.
+            Text {
+                width: parent.width
+                visible: !commentField.visible && annotationRow.contents !== ""
+                text: annotationRow.contents
+                wrapMode: Text.Wrap
+                maximumLineCount: annotationRow.isNote ? 4 : 3
+                elide: Text.ElideRight
+                font.pixelSize: 12
+                font.italic: !annotationRow.isNote
+                color: annotationRow.isNote ? Theme.text : Theme.secondaryText
+            }
+            TextArea {
+                id: commentField
+                objectName: "annotationComment"
+                width: parent.width
+                visible: annotationRow.selected || activeFocus
+                padding: 0
+                topPadding: 2
+                bottomPadding: 2
+                wrapMode: TextEdit.Wrap
+                placeholderText: annotationRow.isNote ? qsTr("Note") : qsTr("Add a comment…")
+                placeholderTextColor: Theme.tertiaryText
+                font.pixelSize: 12
+                font.italic: !annotationRow.isNote
+                color: annotationRow.isNote ? Theme.text : Theme.secondaryText
+                background: null
+
+                function commit() {
+                    const text = commentField.text.trim() === "" ? "" : commentField.text
+                    if (text !== (annotationRow.item.contents || ""))
+                        annotationRow.panel.document.setAnnotationContents(annotationRow.page, annotationRow.item.id, text)
+                }
+                onVisibleChanged: if (visible) text = annotationRow.item.contents || ""
+                Component.onCompleted: text = annotationRow.item.contents || ""
+                onActiveFocusChanged: {
+                    if (activeFocus) {
+                        // Not edited in two places: the card on the page closes.
+                        annotationRow.view.closeNote()
+                        text = annotationRow.item.contents || ""
+                    } else {
+                        commit()
+                    }
+                }
+                // Return saves (Shift+Return starts a new line); Esc puts it back.
+                Keys.onReturnPressed: event => {
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        event.accepted = false
+                        return
+                    }
+                    annotationRow.view.forceActiveFocus()
+                }
+                Keys.onEnterPressed: annotationRow.view.forceActiveFocus()
+                Keys.onEscapePressed: {
+                    text = annotationRow.item.contents || ""
+                    annotationRow.view.forceActiveFocus()
                 }
             }
         }

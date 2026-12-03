@@ -92,7 +92,7 @@ ListView {
 
     /// Left edge of a page in its row.
     function pageX(page, column) {
-        const width = document.pageSize(page).width * zoom
+        const width = document.pageSize(page, document.layoutRevision).width * zoom
         const available = contentWidth - leftInset
         if (columns === 1)
             return leftInset + Math.max(Theme.islandMargin, (available - width) / 2)
@@ -154,7 +154,7 @@ ListView {
         height: {
             let tallest = 0
             for (const entry of pages)
-                tallest = Math.max(tallest, view.document.pageSize(entry.page).height)
+                tallest = Math.max(tallest, view.document.pageSize(entry.page, view.document.layoutRevision).height)
             return tallest * view.zoom
         }
 
@@ -175,11 +175,12 @@ ListView {
         id: pageView
 
         property int page: 0
-        readonly property size points: view.document.pageSize(page)
+        readonly property size points: view.document.pageSize(page, view.document.layoutRevision)
         // The last part changes when the page is edited, so it is drawn again.
         readonly property string url: "image://pages/" + view.document.docId + "/" + page + "/" + AppSettings.pageAppearance
                                       + "/" + (view.document.revision, view.document.pageRevision(page))
-        readonly property var links: view.document.status === PdfDocument.Ready ? view.document.links(page) : []
+        readonly property var links: view.document.status === PdfDocument.Ready && view.document.layoutRevision >= 0
+                                     ? view.document.links(page) : []
         readonly property var annotations: view.document.status === PdfDocument.Ready && view.document.revision >= 0
                                            ? view.document.annotations(page) : []
         /// The selected annotation, when it is on this page.
@@ -867,7 +868,7 @@ ListView {
         readonly property var at: view.loupeAt
         readonly property point centre: at ? (view.viewPoint(at.page, at.x, at.y) || Qt.point(-1000, -1000))
                                            : Qt.point(-1000, -1000)
-        readonly property size points: at ? view.document.pageSize(at.page) : Qt.size(1, 1)
+        readonly property size points: at ? view.document.pageSize(at.page, view.document.layoutRevision) : Qt.size(1, 1)
         readonly property real scale: view.zoom * magnification
 
         visible: view.loupeEnabled && at !== null
@@ -968,6 +969,17 @@ ListView {
     }
     /// True while the selected annotation is being dragged.
     property bool editingAnnotation: false
+
+    // Pages added, removed or turned, or the file read again: what was picked by page
+    // number may now be elsewhere.
+    Connections {
+        target: view.document
+        function onLayoutChanged() {
+            view.closeNote()
+            view.selectedAnnotation = null
+            view.selection.clear()
+        }
+    }
 
     function select(page, id) {
         selectedAnnotation = id > 0 ? { page: page, id: id } : null
@@ -1225,7 +1237,7 @@ ListView {
         for (const line of lines)
             if (line.y < first.y)
                 first = line
-        const pageSize = document.pageSize(page)
+        const pageSize = document.pageSize(page, document.layoutRevision)
         const edges = document.textEdges(page)
         const onLeft = a.x + a.width / 2 < pageSize.width / 2
         const x = onLeft ? Math.max(edges.left - 10 / zoom - size / 2, size / 2 + 4 / zoom)

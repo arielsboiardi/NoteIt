@@ -13,7 +13,8 @@ import UIKit
 ///   Selecting text shows the floating markup bar (Mac).
 /// - Highlight / Underline / Strikethrough: select text and the markup is applied when
 ///   the drag ends (on iOS: drag one finger across the text; two fingers scroll).
-/// - Pen: drag to draw. Note: click to place a note. Area: drag to outline a region.
+/// - Pen: drag to draw; with the Line stroke, click to place the points of a smooth line.
+///   Note: click to place a note. Area: drag to outline a region.
 final class AnnotatingPDFView: PDFView {
     weak var editor: EditorState?
 
@@ -28,6 +29,12 @@ final class AnnotatingPDFView: PDFView {
 
     private var move: (annotation: PDFAnnotation, page: PDFPage, start: CGPoint, origin: CGRect)?
     private var resize: (annotation: PDFAnnotation, page: PDFPage, handle: ResizeHandle, start: CGPoint, origin: CGRect)?
+    /// A Line being drawn: its page, the points placed so far, and where the next would go.
+    private var lineDraft: (page: PDFPage, points: [CGPoint], next: CGPoint?)?
+    private var linePreview: PDFAnnotation?
+    /// Dragging one point of the selected Line.
+    private var linePointEdit: (annotation: PDFAnnotation, page: PDFPage, index: Int)?
+
     /// Dragging one end of selected text markup: the other end stays at `anchor` (page space).
     private var rangeEdit: (annotation: PDFAnnotation, page: PDFPage, end: MarkupEnd, anchor: CGPoint)?
 
@@ -202,7 +209,7 @@ final class AnnotatingPDFView: PDFView {
             editor.addNote(at: convert(viewPoint, to: page), on: page)
             return true
         case .select:
-            if beginResize(at: viewPoint) { return true }
+            if beginResize(at: viewPoint) || beginLinePointEdit(at: viewPoint) { return true }
             // Links win over annotations drawn on top of them: let PDFView follow the link.
             if linkAnnotation(at: viewPoint) != nil {
                 editor.selectedAnnotation = nil
@@ -271,6 +278,151 @@ final class AnnotatingPDFView: PDFView {
         inkPage = nil
         inkPoints = []
         inkPreview = nil
+    }
+
+    // MARK: Lines
+
+    /// Whether the Pen places the points of a Line instead of drawing freehand.
+    var drawsLines: Bool { tool == .ink && editor?.penStroke == .line }
+
+    private func clamped(_ point: CGPoint, to page: PDFPage) -> CGPoint {
+        let box = page.bounds(for: displayBox)
+        return CGPoint(x: min(max(point.x, box.minX), box.maxX), y: min(max(point.y, box.minY), box.maxY))
+    }
+
+    /// A press with the Line stroke: starts a line, or finishes the one being drawn on a
+    /// double click or a click on its last point. On the selected Line's points, starts
+    /// moving that point instead.
+    func pressLine(at viewPoint: CGPoint, clickCount: Int) {
+        if let draft = lineDraft, let lastPoint = draft.points.last {
+            let last = convert(lastPoint, from: draft.page)
+            if clickCount >= 2 || hypot(last.x - viewPoint.x, last.y - viewPoint.y) <= 6 { finishLine() }
+            return
+        }
+        if beginLinePointEdit(at: viewPoint) { return }
+        guard let page = page(for: viewPoint, nearest: true) else { return }
+        editor?.selectedAnnotation = nil
+        editor?.noteEditingAnnotation = nil
+        clearSelection()
+        lineDraft = (page, [clamped(convert(viewPoint, to: page), to: page)], nil)
+        updateLinePreview()
+    }
+
+    /// The pointer moved while drawing a line: preview the segment to it.
+    func moveLine(to viewPoint: CGPoint) {
+        guard var draft = lineDraft else { return }
+        draft.next = clamped(convert(viewPoint, to: draft.page), to: draft.page)
+        lineDraft = draft
+        updateLinePreview()
+    }
+
+    /// The end of a click or drag while drawing a line: places a point there, unless it's
+    /// on the last one (a plain click to start, or the end of a double click).
+    func releaseLine(at viewPoint: CGPoint) {
+        guard var draft = lineDraft, let lastPoint = draft.points.last else { return }
+        let last = convert(lastPoint, from: draft.page)
+        guard hypot(last.x - viewPoint.x, last.y - viewPoint.y) > 4 else { return }
+        draft.points.append(clamped(convert(viewPoint, to: draft.page), to: draft.page))
+        draft.next = nil
+        lineDraft = draft
+        updateLinePreview()
+    }
+
+    /// Takes back the last point placed; with none left, stops drawing.
+    func removeLastLinePoint() {
+        guard var draft = lineDraft else { return }
+        draft.points.removeLast()
+        if draft.points.isEmpty { return finishLine(commit: false) }
+        lineDraft = draft
+        updateLinePreview()
+    }
+
+    /// Adds the line drawn so far (two points or more) and stops drawing.
+    func finishLine(commit: Bool = true) {
+        guard let draft = lineDraft else { return }
+        if let preview = linePreview { draft.page.removeAnnotation(preview) }
+        lineDraft = nil
+        linePreview = nil
+        if commit, draft.points.count > 1 {
+            editor?.addLine(through: draft.points, on: draft.page)
+        } else {
+            editor?.refreshOverlays()
+        }
+    }
+
+    /// Live preview: a temporary annotation that isn't registered for undo.
+    private func updateLinePreview() {
+        guard let draft = lineDraft, let editor else { return }
+        if let preview = linePreview { draft.page.removeAnnotation(preview) }
+        linePreview = nil
+        var points = draft.points
+        if let next = draft.next, let last = points.last, hypot(next.x - last.x, next.y - last.y) > 0.5 {
+            points.append(next)
+        }
+        let style = editor.style(for: .ink)
+        if points.count > 1,
+           let preview = AnnotationFactory.line(through: points, color: style.platformColor, width: style.width) {
+            draft.page.addAnnotation(preview)
+            linePreview = preview
+        }
+        editor.refreshOverlays()
+    }
+
+    /// Where the overlay draws point handles: on the line being drawn, or the selected Line.
+    func linePointHandles() -> LinePoints? {
+        let page: PDFPage, points: [CGPoint], color: PlatformColor
+        if let draft = lineDraft, let editor {
+            (page, points, color) = (draft.page, draft.points, editor.style(for: .ink).platformColor)
+        } else if let annotation = editor?.selectedAnnotation, let annotationPage = annotation.page,
+                  let splinePoints = annotation.splinePoints {
+            (page, points, color) = (annotationPage, splinePoints, annotation.color)
+        } else {
+            return nil
+        }
+        return LinePoints(points: points.map { swiftUIRect(fromPage: CGRect(origin: $0, size: .zero), on: page).origin },
+                          color: color)
+    }
+
+    /// The point of the selected Line under a point (view coordinates), if any.
+    func linePoint(at viewPoint: CGPoint) -> Int? {
+        guard lineDraft == nil, let annotation = editor?.selectedAnnotation,
+              let points = annotation.splinePoints, let page = annotation.page else { return nil }
+        let reach: CGFloat = 8 // view points
+        let distances = points.map { point -> CGFloat in
+            let p = convert(point, from: page)
+            return hypot(p.x - viewPoint.x, p.y - viewPoint.y)
+        }
+        guard let nearest = distances.indices.min(by: { distances[$0] < distances[$1] }),
+              distances[nearest] <= reach else { return nil }
+        return nearest
+    }
+
+    /// Starts moving a point of the selected Line if the press is on one.
+    func beginLinePointEdit(at viewPoint: CGPoint) -> Bool {
+        guard let index = linePoint(at: viewPoint), let editor,
+              let annotation = editor.selectedAnnotation, let page = annotation.page else { return false }
+        editor.noteEditingAnnotation = nil
+        clearSelection()
+        linePointEdit = (annotation, page, index)
+        editor.beginLiveEdit(annotation)
+        return true
+    }
+
+    @discardableResult
+    func continueLinePointEdit(to viewPoint: CGPoint) -> Bool {
+        guard let edit = linePointEdit, let editor else { return false }
+        guard var points = edit.annotation.splinePoints, points.indices.contains(edit.index) else { return true }
+        points[edit.index] = clamped(convert(viewPoint, to: edit.page), to: edit.page)
+        editor.liveEdit(edit.annotation) { AnnotationFactory.setSpline(points, of: $0) }
+        return true
+    }
+
+    @discardableResult
+    func endLinePointEdit() -> Bool {
+        guard linePointEdit != nil else { return false }
+        linePointEdit = nil
+        editor?.endLiveEdit(actionName: "Move Point")
+        return true
     }
 
     // MARK: Resizing areas
@@ -603,6 +755,7 @@ final class AnnotatingPDFView: PDFView {
     func toolDidChange() {
         guard tool != lastTool else { return }
         lastTool = tool
+        finishLine()
         if tool != .select {
             clearSelection()
             editor?.hideTextBar()
@@ -616,6 +769,10 @@ final class AnnotatingPDFView: PDFView {
         cancelLinkHover()
         editor?.hideLinkPreview()
         let point = convert(event.locationInWindow, from: nil)
+        if drawsLines {
+            pressLine(at: point, clickCount: event.clickCount)
+            return
+        }
         if tool == .ink {
             isInking = true
             beginInk(at: point)
@@ -677,6 +834,8 @@ final class AnnotatingPDFView: PDFView {
         }
         let point = convert(event.locationInWindow, from: nil)
         if isInking { return continueInk(to: point) }
+        if continueLinePointEdit(to: point) { return }
+        if lineDraft != nil { return moveLine(to: point) }
         if continueResize(to: point) { return }
         if continueRangeEdit(to: point) { return }
         if isMarkingArea { return continueArea(to: point) }
@@ -705,7 +864,11 @@ final class AnnotatingPDFView: PDFView {
             endArea(at: convert(event.locationInWindow, from: nil))
             return
         }
-        if endMove() || endResize() || endRangeEdit() { return }
+        if endLinePointEdit() || endMove() || endResize() || endRangeEdit() { return }
+        if drawsLines {
+            releaseLine(at: convert(event.locationInWindow, from: nil))
+            return
+        }
         super.mouseUp(with: event)
         if let press = markupPress {
             markupPress = nil
@@ -742,7 +905,8 @@ final class AnnotatingPDFView: PDFView {
         case .area:
             (resizeHandle(at: point)?.cursor ?? NSCursor.crosshair).set()
         case .ink:
-            NSCursor.crosshair.set()
+            if drawsLines { moveLine(to: point) }
+            (drawsLines && linePoint(at: point) != nil ? NSCursor.openHand : NSCursor.crosshair).set()
         case .note:
             let overNote = userAnnotation(at: point)?.subtypeName == "Text"
             (overNote ? NSCursor.pointingHand : NSCursor.crosshair).set()
@@ -751,6 +915,8 @@ final class AnnotatingPDFView: PDFView {
         case .select:
             if let handle = resizeHandle(at: point) {
                 handle.cursor.set()
+            } else if linePoint(at: point) != nil {
+                NSCursor.openHand.set()
             } else if markupEnd(at: point) != nil {
                 NSCursor.resizeLeftRight.set()
             } else if isOverLink(point) {
@@ -848,6 +1014,13 @@ final class AnnotatingPDFView: PDFView {
 
     override func keyDown(with event: NSEvent) {
         guard let editor else { return super.keyDown(with: event) }
+        if lineDraft != nil {
+            switch event.keyCode {
+            case 36, 76, 53: return finishLine() // return, enter, escape
+            case 51, 117: return removeLastLinePoint() // delete, forward delete
+            default: break
+            }
+        }
         switch event.keyCode {
         case 51, 117: // delete, forward delete
             if let annotation = editor.selectedAnnotation {
@@ -939,6 +1112,7 @@ final class AnnotatingPDFView: PDFView {
     func toolDidChange() {
         guard tool != lastTool else { return }
         lastTool = tool
+        finishLine()
         if tool != .select { clearSelection() }
         configureGestures()
     }
@@ -965,6 +1139,12 @@ final class AnnotatingPDFView: PDFView {
             follow(link)
             return
         }
+        // With the Line stroke, each tap places a point; tapping the last one finishes.
+        if drawsLines {
+            pressLine(at: location, clickCount: 1)
+            releaseLine(at: location)
+            return
+        }
         // With a text-markup tool, tapping an existing annotation selects it.
         if tool.isTextMarkup, let annotation = userAnnotation(at: location) {
             editor?.noteEditingAnnotation = nil
@@ -977,6 +1157,28 @@ final class AnnotatingPDFView: PDFView {
 
     @objc private func handleDrawPan(_ gesture: UIPanGestureRecognizer) {
         let location = gesture.location(in: self)
+        if drawsLines {
+            // Dragging a point of the selected Line moves it; elsewhere a drag places the
+            // next point where it ends (starting the line where it began).
+            switch gesture.state {
+            case .began:
+                let translation = gesture.translation(in: self)
+                let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+                if beginLinePointEdit(at: start) {
+                    continueLinePointEdit(to: location)
+                    return
+                }
+                if lineDraft == nil { pressLine(at: start, clickCount: 1) }
+                moveLine(to: location)
+            case .changed:
+                if !continueLinePointEdit(to: location) { moveLine(to: location) }
+            case .ended:
+                if !endLinePointEdit() { releaseLine(at: location) }
+            default:
+                endLinePointEdit()
+            }
+            return
+        }
         if tool == .ink {
             switch gesture.state {
             case .began: beginInk(at: location)

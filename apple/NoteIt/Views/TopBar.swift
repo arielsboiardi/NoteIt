@@ -256,9 +256,24 @@ private struct AnnotateTools: View {
     var body: some View {
         HStack(spacing: 3) {
             ForEach(AnnotationTool.annotateTools) { tool in
-                Button { editor.toggle(tool) } label: { Image(systemName: tool.systemImage).frame(width: 20) }
-                    .buttonStyle(.chrome(active: editor.tool == tool))
-                    .help(tool.shortcut.map { "\(tool.title) (⌃⌘\($0.character))" } ?? tool.title)
+                if tool == .ink {
+                    // The Pen draws freehand or places the points of a smooth line.
+                    SplitToolButton(systemImage: editor.penStroke.systemImage, isActive: editor.tool == .ink,
+                                    help: "\(help(for: tool)): \(editor.penStroke.help)") {
+                        editor.toggle(.ink)
+                    } menu: {
+                        Picker("Stroke", selection: $editor.penStroke) {
+                            ForEach(PenStroke.allCases) { stroke in
+                                Label(stroke.title, systemImage: stroke.systemImage).tag(stroke)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    }
+                } else {
+                    Button { editor.toggle(tool) } label: { Image(systemName: tool.systemImage).frame(width: 20) }
+                        .buttonStyle(.chrome(active: editor.tool == tool))
+                        .help(help(for: tool))
+                }
             }
 
             Button { showsStyle.toggle() } label: {
@@ -274,6 +289,10 @@ private struct AnnotateTools: View {
                 StylePopover(editor: editor, tool: styledTool)
             }
         }
+    }
+
+    private func help(for tool: AnnotationTool) -> String {
+        tool.shortcut.map { "\(tool.title) (⌃⌘\($0.character))" } ?? tool.title
     }
 
     /// With no tool picked, the colour button shows (and sets) the highlighter's colour.

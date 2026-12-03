@@ -242,6 +242,25 @@ struct AnnotatePalette: View {
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
+
+            if styledTool == .ink {
+                PaletteDivider()
+                HStack(spacing: 2) {
+                    ForEach(PenStroke.allCases) { stroke in
+                        Button { editor.penStroke = stroke } label: {
+                            Image(systemName: stroke.systemImage)
+                                .font(.system(size: 17))
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(editor.penStroke == stroke ? Theme.pressed : Color.clear))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityLabel(stroke.title)
+                        .accessibilityAddTraits(editor.penStroke == stroke ? .isSelected : [])
+                    }
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

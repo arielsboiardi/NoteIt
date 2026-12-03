@@ -96,6 +96,34 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the Pen draws: following the pointer, or a smooth line through points placed one by one.
+enum PenStroke: String, CaseIterable, Identifiable {
+    case freehand, line
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .freehand: "Freehand"
+        case .line: "Line"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .freehand: "pencil.tip"
+        case .line: "point.topleft.down.to.point.bottomright.curvepath"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .freehand: "Drag to draw"
+        case .line: "Click to place points, double-click or press Return to finish; drag a point to move it"
+        }
+    }
+}
+
 /// Colour, opacity and line width for a tool. Each tool remembers its own.
 struct ToolStyle: Equatable {
     /// A palette colour or any colour picked with the colour picker.

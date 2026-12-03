@@ -145,8 +145,38 @@ enum AnnotationFactory {
 
     /// A freehand stroke through `points` (page coordinates).
     static func ink(points: [CGPoint], color: PlatformColor, width: CGFloat) -> PDFAnnotation? {
-        guard let first = points.first else { return nil }
+        guard !points.isEmpty else { return nil }
+        let annotation = PDFAnnotation(bounds: .zero, forType: .ink, withProperties: nil)
+        let border = PDFBorder()
+        border.lineWidth = width
+        annotation.border = border
+        annotation.color = color
+        setStroke(points, of: annotation)
+        annotation.modificationDate = Date()
+        return annotation
+    }
 
+    /// A smooth line through `points` (page coordinates) whose points can be moved later.
+    static func line(through points: [CGPoint], color: PlatformColor, width: CGFloat) -> PDFAnnotation? {
+        guard let annotation = ink(points: points, color: color, width: width) else { return nil }
+        setSpline(points, of: annotation)
+        return annotation
+    }
+
+    /// Redraws a Line through new points (page coordinates).
+    static func setSpline(_ points: [CGPoint], of annotation: PDFAnnotation) {
+        guard !points.isEmpty else { return }
+        setStroke(Spline.samples(through: points), of: annotation)
+        let origin = annotation.bounds.origin
+        let values = points.flatMap { [$0.x - origin.x, $0.y - origin.y] }
+        annotation.setValue(values.map { NSNumber(value: Double($0)) } as NSArray, forAnnotationKey: .splinePoints)
+    }
+
+    /// Replaces an ink annotation's stroke with the polyline through `points` (page
+    /// coordinates), fitting its bounds around it.
+    private static func setStroke(_ points: [CGPoint], of annotation: PDFAnnotation) {
+        guard let first = points.first else { return }
+        let width = annotation.lineWidth
         var minX = first.x, minY = first.y, maxX = first.x, maxY = first.y
         for p in points {
             minX = min(minX, p.x); minY = min(minY, p.y)
@@ -164,14 +194,9 @@ enum AnnotationFactory {
         }
         path.lineWidth = width
 
-        let annotation = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
-        let border = PDFBorder()
-        border.lineWidth = width
-        annotation.border = border
-        annotation.color = color
+        for old in annotation.paths ?? [] { annotation.remove(old) }
+        annotation.bounds = bounds
         annotation.add(path)
-        annotation.modificationDate = Date()
-        return annotation
     }
 
     /// An outlined rectangle around an area of the page (a figure, an equation),

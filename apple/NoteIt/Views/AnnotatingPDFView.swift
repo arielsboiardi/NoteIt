@@ -191,6 +191,13 @@ final class AnnotatingPDFView: PDFView {
         editor.noteEditingAnnotation = nil
         switch tool {
         case .note:
+            // Clicking an existing sticky note opens it instead of adding another.
+            if let note = userAnnotation(at: viewPoint), note.subtypeName == "Text" {
+                clearSelection()
+                editor.selectedAnnotation = note
+                editor.noteEditingAnnotation = note
+                return true
+            }
             guard let page = page(for: viewPoint, nearest: false) else { return false }
             editor.addNote(at: convert(viewPoint, to: page), on: page)
             return true
@@ -734,8 +741,11 @@ final class AnnotatingPDFView: PDFView {
             }
         case .area:
             (resizeHandle(at: point)?.cursor ?? NSCursor.crosshair).set()
-        case .ink, .note:
+        case .ink:
             NSCursor.crosshair.set()
+        case .note:
+            let overNote = userAnnotation(at: point)?.subtypeName == "Text"
+            (overNote ? NSCursor.pointingHand : NSCursor.crosshair).set()
         case .highlight, .underline, .strikeOut:
             (markupEnd(at: point) != nil ? NSCursor.resizeLeftRight : NSCursor.iBeam).set()
         case .select:

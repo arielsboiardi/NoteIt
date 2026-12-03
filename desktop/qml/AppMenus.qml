@@ -51,6 +51,9 @@ QtObject {
         },
         Menu {
             title: qsTr("&Edit")
+            MenuItem { action: appMenus.actions.undo }
+            MenuItem { action: appMenus.actions.redo }
+            MenuSeparator {}
             MenuItem { action: appMenus.actions.copy }
             MenuItem { action: appMenus.actions.selectAll }
             MenuSeparator {}

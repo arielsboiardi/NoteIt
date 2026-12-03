@@ -38,6 +38,37 @@ QtObject {
     }
 
     // ---- Edit -------------------------------------------------------------------
+    readonly property PdfDocument document: hasDocument ? pane.document : null
+    /// Text fields keep their own Undo, Redo and Select All.
+    readonly property bool typing: actions.window.activeFocusItem !== null
+                                   && actions.window.activeFocusItem.hasOwnProperty("cursorPosition")
+
+    property Action undo: Action {
+        text: actions.document && actions.document.canUndo && actions.document.undoName !== ""
+              ? qsTr("Undo %1").arg(actions.document.undoName) : qsTr("Undo")
+        shortcut: StandardKey.Undo
+        enabled: actions.document !== null && actions.document.canUndo && !actions.typing
+        onTriggered: {
+            actions.view.closeNote()
+            actions.document.undo()
+        }
+    }
+    property Action redo: Action {
+        text: actions.document && actions.document.canRedo && actions.document.redoName !== ""
+              ? qsTr("Redo %1").arg(actions.document.redoName) : qsTr("Redo")
+        shortcut: Shortcuts.redo
+        enabled: actions.document !== null && actions.document.canRedo && !actions.typing
+        onTriggered: {
+            actions.view.closeNote()
+            actions.document.redo()
+        }
+    }
+    /// Windows and Linux: Ctrl+Shift+Z redoes too, besides Ctrl+Y.
+    property Shortcut redoAlternative: Shortcut {
+        sequences: ["Ctrl+Shift+Z"]
+        enabled: actions.redo.enabled && !Shortcuts.mac
+        onActivated: actions.redo.trigger()
+    }
     property Action copy: Action {
         text: qsTr("Copy")
         shortcut: StandardKey.Copy

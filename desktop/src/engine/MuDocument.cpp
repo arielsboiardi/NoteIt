@@ -820,6 +820,157 @@ pdf_annot *findAnnot(fz_context *ctx, pdf_page *page, int id)
     return nullptr;
 }
 
+// ---- Areas: the same geometry as the Apple app --------------------------------------
+//
+// An area's line is centred on the box the user dragged. The Apple app (PDFKit) stores
+// /Rect as that box grown by half the line width and draws the line just inside it;
+// MuPDF centres the line on /Rect less /RD and pads /Rect further. So areas carry /RD of
+// half the line width, and after MuPDF draws one its /Rect is brought back to the box
+// grown by half the width: both apps then draw the line in the same place (otherwise
+// each draws its own line, a point apart). All in PDF space, as the dictionaries are.
+
+/// An area's box (where its line is centred): /Rect less /RD, or less half the line
+/// width when there's no /RD (as the Apple app writes it).
+fz_rect areaBox(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    const fz_rect r = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
+    const float half = pdf_annot_border_width(ctx, annot) / 2;
+    pdf_obj *rd = pdf_dict_get(ctx, obj, PDF_NAME(RD));
+    // /RD is [left top right bottom]; in PDF space the top is y1.
+    float d[4] = {half, half, half, half};
+    if (pdf_array_len(ctx, rd) == 4) {
+        for (int i = 0; i < 4; ++i)
+            d[i] = pdf_array_get_real(ctx, rd, i);
+    }
+    return fz_make_rect(r.x0 + d[0], r.y0 + d[3], r.x1 - d[2], r.y1 - d[1]);
+}
+
+/// Sets an area's /Rect to `box` grown by half of `width`, and /RD to match.
+void setAreaGeometry(fz_context *ctx, pdf_annot *annot, fz_rect box, float width)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    const float half = width / 2;
+    pdf_dict_put_rect(ctx, obj, PDF_NAME(Rect), fz_make_rect(box.x0 - half, box.y0 - half, box.x1 + half, box.y1 + half));
+    pdf_obj *rd = pdf_dict_put_array(ctx, obj, PDF_NAME(RD), 4);
+    for (int i = 0; i < 4; ++i)
+        pdf_array_push_real(ctx, rd, half);
+}
+
+bool isArea(fz_context *ctx, pdf_annot *annot)
+{
+    return pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE;
+}
+
+/// From PDF space to MuPDF's page space (ours plus the page origin).
+fz_matrix pageTransform(fz_context *ctx, pdf_annot *annot)
+{
+    fz_matrix ctm;
+    pdf_page_transform(ctx, pdf_annot_page(ctx, annot), nullptr, &ctm);
+    return ctm;
+}
+
+/// An area's /Rect in page space. pdf_annot_rect() and pdf_set_annot_rect() aren't used
+/// for areas: they adjust the rectangle for /RD and the border on the way.
+fz_rect areaRect(fz_context *ctx, pdf_annot *annot)
+{
+    return fz_transform_rect(pdf_dict_get_rect(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(Rect)),
+                             pageTransform(ctx, annot));
+}
+
+/// Places an area's line on `box`, in page space.
+void setAreaBox(fz_context *ctx, pdf_annot *annot, fz_rect box)
+{
+    setAreaGeometry(ctx, annot, fz_transform_rect(box, fz_invert_matrix(pageTransform(ctx, annot))),
+                    pdf_annot_border_width(ctx, annot));
+    pdf_dirty_annot(ctx, annot);
+}
+
+/// After MuPDF drew an area: its /Rect back to the box grown by half the line width.
+void fixAreaAppearance(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    const float half = pdf_annot_border_width(ctx, annot) / 2;
+    pdf_obj *rd = pdf_dict_get(ctx, obj, PDF_NAME(RD));
+    bool matches = pdf_array_len(ctx, rd) == 4;
+    for (int i = 0; matches && i < 4; ++i)
+        matches = std::abs(pdf_array_get_real(ctx, rd, i) - half) < 0.01f;
+    if (matches || !rd)
+        return; // not redrawn by MuPDF
+    setAreaGeometry(ctx, annot, areaBox(ctx, annot), 2 * half);
+    // MuPDF's drawing is in page space, framed by its /BBox: frame it by the new /Rect.
+    pdf_obj *form = pdf_dict_getp(ctx, obj, "AP/N");
+    if (pdf_is_stream(ctx, form))
+        pdf_dict_put_rect(ctx, form, PDF_NAME(BBox), pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect)));
+}
+
+// ---- Notes: the Apple app's icon ---------------------------------------------------
+//
+// A post-it in the note's colour with a folded corner and two lines of writing, like
+// PostItIcon in the Apple app (MuPDF's own "Note" icon is a dark box of lines). Drawn in
+// a 20-point square that readers fit to the note's /Rect.
+
+constexpr char kNoteIconMark[] = "%NoteIt note icon\n";
+
+void fixNoteAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    pdf_obj *current = pdf_dict_getp(ctx, obj, "AP/N");
+    if (pdf_is_stream(ctx, current)) {
+        fz_buffer *existing = pdf_load_stream(ctx, current);
+        unsigned char *data = nullptr;
+        const size_t length = fz_buffer_storage(ctx, existing, &data);
+        const size_t mark = sizeof(kNoteIconMark) - 1;
+        const bool ours = length >= mark && memcmp(data, kNoteIconMark, mark) == 0;
+        fz_drop_buffer(ctx, existing);
+        if (ours)
+            return;
+    }
+
+    int n = 0;
+    float c[4] = {1, 0.82f, 0.1f, 0};
+    pdf_annot_color(ctx, annot, &n, c);
+    if (n == 1)
+        c[1] = c[2] = c[0];
+    else if (n != 3)
+        c[0] = 1, c[1] = 0.82f, c[2] = 0.1f;
+    // The Apple icon's black overlays at 25%, 18% and 35%, mixed into the colour.
+    auto shade = [&](float keep, int i) { return c[i] * keep; };
+
+    fz_buffer *buffer = fz_new_buffer(ctx, 512);
+    pdf_obj *res = nullptr;
+    pdf_obj *form = nullptr;
+    fz_var(res);
+    fz_var(form);
+    fz_try(ctx)
+    {
+        fz_append_string(ctx, buffer, kNoteIconMark);
+        // The note, its bottom-right corner cut off for the fold.
+        fz_append_printf(ctx, buffer, "%g %g %g rg %g %g %g RG 0.5 w 1 j\n",
+                         c[0], c[1], c[2], shade(0.75f, 0), shade(0.75f, 1), shade(0.75f, 2));
+        fz_append_string(ctx, buffer, "1 19 m 19 19 l 19 6.4 l 13.6 1 l 1 1 l h B\n");
+        // The fold.
+        fz_append_printf(ctx, buffer, "%g %g %g rg\n", shade(0.82f, 0), shade(0.82f, 1), shade(0.82f, 2));
+        fz_append_string(ctx, buffer, "13.6 1 m 13.6 6.4 l 19 6.4 l h B\n");
+        // Two lines of writing.
+        fz_append_printf(ctx, buffer, "%g %g %g RG 1.2 w 1 J\n", shade(0.65f, 0), shade(0.65f, 1), shade(0.65f, 2));
+        fz_append_string(ctx, buffer, "4.6 14 m 14.5 14 l S 4.6 10.3 m 11.8 10.3 l S\n");
+
+        res = pdf_new_dict(ctx, pdf, 0);
+        form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, 20, 20), fz_identity, res, buffer);
+        pdf_obj *ap = pdf_dict_put_dict(ctx, obj, PDF_NAME(AP), 1);
+        pdf_dict_put(ctx, ap, PDF_NAME(N), form);
+    }
+    fz_always(ctx)
+    {
+        pdf_drop_obj(ctx, form);
+        pdf_drop_obj(ctx, res);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
 /// Gives every appearance on `page` a /Resources entry. MuPDF leaves it out when a
 /// drawing needs none, which the PDF format allows, but PDFKit (Preview, Safari, the
 /// Apple app) then draws the annotation in black or white.
@@ -890,7 +1041,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             type = pdf_annot_type(ctx, annot);
             id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
             if (listed(type)) {
-                rect = pdf_annot_has_rect(ctx, annot) ? pdf_annot_rect(ctx, annot) : pdf_bound_annot(ctx, annot);
+                rect = isArea(ctx, annot) ? areaRect(ctx, annot)
+                     : pdf_annot_has_rect(ctx, annot) ? pdf_annot_rect(ctx, annot) : pdf_bound_annot(ctx, annot);
                 pdf_annot_color(ctx, annot, &colorCount, color);
                 if (pdf_annot_has_border(ctx, annot))
                     width = pdf_annot_border_width(ctx, annot);
@@ -1029,6 +1181,12 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
         ok = edit(ctx, page);
         if (ok) {
             pdf_update_page(ctx, page);
+            for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+                if (isArea(ctx, a))
+                    fixAreaAppearance(ctx, a);
+                else if (pdf_annot_type(ctx, a) == PDF_ANNOT_TEXT)
+                    fixNoteAppearance(ctx, pdf, a);
+            }
             addMissingResources(ctx, page);
             pdf_end_operation(ctx, pdf);
         } else {
@@ -1057,6 +1215,10 @@ bool MuDocument::editAnnotation(int index, int id, const char *name, Edit &&edit
         pdf_annot *annot = findAnnot(ctx, page, id);
         if (!annot)
             return false;
+        // An area from the Apple app (no /RD): give it one, so MuPDF redraws its line
+        // where the Apple app has it.
+        if (isArea(ctx, annot) && !pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(RD)))
+            setAreaGeometry(ctx, annot, areaBox(ctx, annot), pdf_annot_border_width(ctx, annot));
         edit(ctx, annot);
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         return true;
@@ -1153,16 +1315,15 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
 {
     if (rect.isEmpty())
         return 0;
-    // Readers draw the border just inside the rectangle: grow it by half the line width
-    // so the line is centred on `rect`.
-    const fz_rect bounds = fzRect(rect.adjusted(-width / 2, -width / 2, width / 2, width / 2), origin(index));
+    // The line is centred on `rect` (see "Areas" above).
+    const fz_rect box = fzRect(rect, origin(index));
     const Rgb rgb = rgbOf(color);
 
     int id = 0;
     editPage(index, "Mark Area", [&](fz_context *ctx, pdf_page *page) {
         pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_SQUARE);
-        pdf_set_annot_rect(ctx, annot, bounds);
         pdf_set_annot_border_width(ctx, annot, float(width));
+        setAreaBox(ctx, annot, box);
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
@@ -1184,13 +1345,10 @@ bool MuDocument::setAnnotationWidth(int index, int id, qreal width)
 {
     return editAnnotation(index, id, "Change Width", [&](fz_context *ctx, pdf_annot *annot) {
         // An area keeps its line centred where it was.
-        if (pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE) {
-            const float grow = float(width - pdf_annot_border_width(ctx, annot)) / 2;
-            fz_rect r = pdf_annot_rect(ctx, annot);
-            r = fz_make_rect(r.x0 - grow, r.y0 - grow, r.x1 + grow, r.y1 + grow);
-            pdf_set_annot_rect(ctx, annot, r);
-        }
+        const fz_rect box = isArea(ctx, annot) ? areaBox(ctx, annot) : fz_empty_rect;
         pdf_set_annot_border_width(ctx, annot, float(width));
+        if (isArea(ctx, annot))
+            setAreaGeometry(ctx, annot, box, float(width));
     });
 }
 
@@ -1234,6 +1392,10 @@ bool MuDocument::moveAnnotation(int index, int id, QPointF delta)
             }
             fz_catch(ctx)
                 fz_rethrow(ctx);
+        } else if (isArea(ctx, annot)) {
+            const fz_rect r = areaRect(ctx, annot);
+            const float half = pdf_annot_border_width(ctx, annot) / 2;
+            setAreaBox(ctx, annot, fz_make_rect(r.x0 + half + dx, r.y0 + half + dy, r.x1 - half + dx, r.y1 - half + dy));
         } else {
             const fz_rect r = pdf_annot_rect(ctx, annot);
             pdf_set_annot_rect(ctx, annot, fz_make_rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy));
@@ -1247,10 +1409,9 @@ bool MuDocument::setAreaRect(int index, int id, QRectF rect)
         return false;
     const QPointF o = origin(index);
     return editAnnotation(index, id, "Resize", [&](fz_context *ctx, pdf_annot *annot) {
-        const float half = pdf_annot_border_width(ctx, annot) / 2;
-        fz_rect r = fzRect(rect, o);
-        r = fz_make_rect(r.x0 - half, r.y0 - half, r.x1 + half, r.y1 + half);
-        pdf_set_annot_rect(ctx, annot, r);
+        // `rect` is the box the line is centred on (see "Areas" above).
+        if (isArea(ctx, annot))
+            setAreaBox(ctx, annot, fzRect(rect, o));
     });
 }
 
@@ -1446,6 +1607,8 @@ bool MuDocument::save(const QString &path, QString *error)
             // A full rewrite that keeps the objects, their compression and any encryption.
             pdf_write_options options = pdf_default_write_options;
             options.do_encrypt = PDF_ENCRYPT_KEEP;
+            // Drop what edits left unused (replaced appearances, deleted annotations).
+            options.do_garbage = 1;
             buffer = fz_new_buffer(ctx, 1 << 20);
             out = fz_new_output_with_buffer(ctx, buffer);
             pdf_write_document(ctx, pdf, out, &options);

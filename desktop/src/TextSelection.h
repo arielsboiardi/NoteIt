@@ -48,6 +48,10 @@ public:
     Q_INVOKABLE QVariantList rectsOnPage(int page) const;
     Q_INVOKABLE QString text() const;
     Q_INVOKABLE void copy() const;
+    /// Marks the selected text with a "highlight", "underline" or "strikeout" annotation
+    /// (one per page, one rectangle per line), as one undo step, and clears the
+    /// selection. Returns false if nothing was marked.
+    Q_INVOKABLE bool markup(const QString &kind, const QColor &color);
 
 signals:
     void documentChanged();

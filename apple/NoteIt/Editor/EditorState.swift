@@ -195,6 +195,8 @@ final class EditorState: ObservableObject {
     /// The document's PDF view, created on first use.
     func hostedPDFView() -> AnnotatingPDFView {
         if let view = pdfView { return view }
+        // Sticky notes are drawn as the app's post-it rather than PDFKit's icon.
+        StickyNoteDrawing.install()
         let view = AnnotatingPDFView()
         view.document = document
         applyPageLayout(to: view)

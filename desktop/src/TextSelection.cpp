@@ -191,55 +191,6 @@ void TextSelection::notify()
     emit changed();
 }
 
-namespace {
-
-/// The selection's rectangles joined into one per line, trimmed so lines don't overlap.
-///
-/// Pieces that share most of their height and sit close together are on the same line
-/// (pieces side by side further apart are separate columns). Text boxes are usually
-/// taller than the line spacing; where two lines overlap they meet halfway instead, so a
-/// highlight is one even colour rather than darker between the lines.
-QList<QRectF> joinLines(QList<QRectF> rects)
-{
-    std::sort(rects.begin(), rects.end(), [](const QRectF &a, const QRectF &b) {
-        return a.center().y() < b.center().y();
-    });
-    QList<QRectF> lines;
-    for (const QRectF &rect : std::as_const(rects)) {
-        if (rect.isEmpty())
-            continue;
-        bool joined = false;
-        for (QRectF &line : lines) {
-            const qreal height = std::min(line.height(), rect.height());
-            const qreal overlap = std::min(line.bottom(), rect.bottom()) - std::max(line.top(), rect.top());
-            const qreal gap = std::max(line.left(), rect.left()) - std::min(line.right(), rect.right());
-            if (overlap > 0.5 * height && gap < 2 * height) {
-                line = line.united(rect);
-                joined = true;
-                break;
-            }
-        }
-        if (!joined)
-            lines.append(rect);
-    }
-    std::sort(lines.begin(), lines.end(), [](const QRectF &a, const QRectF &b) { return a.top() < b.top(); });
-    for (qsizetype i = 0; i < lines.size(); ++i) {
-        for (qsizetype j = i + 1; j < lines.size(); ++j) {
-            QRectF &upper = lines[i];
-            QRectF &lower = lines[j];
-            const bool sideBySide = upper.right() <= lower.left() || lower.right() <= upper.left();
-            if (sideBySide || upper.bottom() <= lower.top())
-                continue;
-            const qreal middle = (upper.bottom() + lower.top()) / 2;
-            upper.setBottom(middle);
-            lower.setTop(middle);
-        }
-    }
-    return lines;
-}
-
-} // namespace
-
 bool TextSelection::markup(const QString &kind, const QColor &color)
 {
     const auto engine = m_document ? m_document->engine() : nullptr;
@@ -256,7 +207,7 @@ bool TextSelection::markup(const QString &kind, const QColor &color)
         QPointF a, b;
         if (!spanOnPage(page, &a, &b))
             continue;
-        const QList<QRectF> lines = joinLines(engine->selectionRects(page, a, b));
+        const QList<QRectF> lines = PdfDocument::joinLines(engine->selectionRects(page, a, b));
         if (lines.isEmpty())
             continue;
         QVariantList list;

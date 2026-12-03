@@ -139,6 +139,7 @@ public:
         qreal width = 0;               ///< border or pen width, in points
         QString contents;              ///< a note's text, or a comment on any annotation
         QDateTime modified;
+        bool hidden = false;           ///< left out of the page's drawing
     };
 
     /// Whether annotations can be added (PDFs only, not other formats MuPDF opens).
@@ -162,7 +163,18 @@ public:
     bool moveAnnotation(int index, int id, QPointF delta);
     /// Resizes an area (the rectangle the line is centred on).
     bool setAreaRect(int index, int id, QRectF rect);
-    bool removeAnnotation(int index, int id);
+    /// Changes the text that markup covers: one rectangle per line. `name` names the undo step.
+    bool setMarkupLines(int index, int id, const QList<QRectF> &lines, const char *name = "Change Range");
+    /// Hides an annotation from the page's drawing (its Hidden flag), or shows it again.
+    bool setAnnotationHidden(int index, int id, bool hidden);
+    bool removeAnnotation(int index, int id, const char *name = "Delete");
+
+    /// Turns pages by `degrees` (a multiple of 90), one undo step.
+    bool rotatePages(const QList<int> &indices, int degrees);
+    /// Removes pages, one undo step. At least one page always stays.
+    bool deletePages(const QList<int> &indices);
+    /// Counts changes to the page count or sizes (rotating, deleting, undoing those).
+    quint64 layoutRevision() const;
 
     /// Groups the changes until endChanges() into one undo step named `name` (e.g. a
     /// drag that moves an annotation in many small steps).
@@ -189,6 +201,11 @@ private:
     MuDocument() = default;
     /// Reads the page count and sizes. Called once the document is unlocked.
     bool loadLayout(QString *error);
+    /// The same, with `m_mutex` held. Bumps the layout revision if anything changed.
+    bool readLayout(fz_context *ctx, QString *error);
+    /// A change to the document as a whole (its pages), as one undo step.
+    template<typename Edit>
+    bool editDocument(const char *name, Edit &&edit);
     /// A kept reference to the page's display list (created and cached on first use),
     /// or nullptr on failure. The caller drops it.
     fz_display_list *keepDisplayList(fz_context *ctx, int index, QString *error) const;
@@ -201,6 +218,8 @@ private:
     std::vector<QSizeF> m_sizes;
     /// Top-left corner of each page's bounds in MuPDF's page space (usually 0, 0).
     std::vector<QPointF> m_origins;
+    /// Each page's /Rotate, to notice a page turned without changing its size.
+    std::vector<int> m_rotations;
     qreal m_maxPageWidth = 0;
     bool m_locked = false;
 
@@ -232,5 +251,6 @@ private:
     QByteArray m_changesName;
     std::map<int, quint64> m_pageRevisions;
     quint64 m_allPagesRevision = 0;
+    quint64 m_layoutRevision = 0;
     static constexpr std::size_t kMaxCachedTexts = 24;
 };

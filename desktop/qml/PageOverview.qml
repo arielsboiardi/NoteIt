@@ -4,10 +4,8 @@ import QtQuick.Controls.Basic
 import NoteIt
 
 // All pages in a grid: click to select (Ctrl/⌘-click adds, Shift-click extends),
-// double-click or Enter to open one. The header is an island the grid scrolls under.
-//
-// Rotating and deleting pages, which the Apple app's overview also offers, come with
-// document editing.
+// double-click or Enter to open one; rotate or delete the selected pages from the header,
+// a page's context menu, or Delete. The header is an island the grid scrolls under.
 FocusScope {
     id: overview
 
@@ -41,6 +39,30 @@ FocusScope {
         grid.currentIndex = page
     }
 
+    /// Whether pages can be changed (PDFs, not other formats).
+    readonly property bool canEdit: document.canAnnotate
+
+    /// The pages a context-menu action applies to: the selection, if `page` is in it.
+    function targets(page) { return isSelected(page) ? selection : [page] }
+
+    function rotate(pages, degrees) {
+        if (canEdit && pages.length > 0)
+            document.rotatePages(pages, degrees)
+    }
+
+    function remove(pages) {
+        if (!canEdit || pages.length === 0 || pages.length >= document.pageCount)
+            return
+        const first = Math.min.apply(null, pages)
+        if (document.deletePages(pages)) {
+            // The page that took the first one's place, or the new last one.
+            const page = Math.min(first, document.pageCount - 1)
+            selection = [page]
+            anchorPage = page
+            grid.currentIndex = page
+        }
+    }
+
     function open(page) {
         closeRequested()
         Qt.callLater(view.goTo, page)
@@ -57,6 +79,12 @@ FocusScope {
         grid.forceActiveFocus()
     }
     onDocumentChanged: selection = []
+    Connections {
+        target: overview.document
+        function onLayoutChanged() {
+            overview.selection = overview.selection.filter(p => p < overview.document.pageCount)
+        }
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -117,6 +145,24 @@ FocusScope {
                 Menu {
                     id: cellMenu
                     MenuItem { text: qsTr("Open Page"); onTriggered: overview.open(cell.index) }
+                    MenuSeparator { visible: overview.canEdit }
+                    MenuItem {
+                        text: qsTr("Rotate Left")
+                        visible: overview.canEdit
+                        onTriggered: overview.rotate(overview.targets(cell.index), -90)
+                    }
+                    MenuItem {
+                        text: qsTr("Rotate Right")
+                        visible: overview.canEdit
+                        onTriggered: overview.rotate(overview.targets(cell.index), 90)
+                    }
+                    MenuSeparator { visible: overview.canEdit }
+                    MenuItem {
+                        text: overview.targets(cell.index).length > 1 ? qsTr("Delete Pages") : qsTr("Delete Page")
+                        visible: overview.canEdit
+                        enabled: overview.targets(cell.index).length < overview.document.pageCount
+                        onTriggered: overview.remove(overview.targets(cell.index))
+                    }
                 }
             }
         }
@@ -131,6 +177,13 @@ FocusScope {
         Keys.onReturnPressed: if (overview.selection.length > 0) overview.open(overview.selection[0])
         Keys.onEnterPressed: if (overview.selection.length > 0) overview.open(overview.selection[0])
         Keys.onEscapePressed: overview.closeRequested()
+        Keys.onDeletePressed: overview.remove(overview.selection)
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Backspace) {
+                overview.remove(overview.selection)
+                event.accepted = true
+            }
+        }
     }
 
     Island {
@@ -143,13 +196,50 @@ FocusScope {
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            width: header.width - 2 * header.padding - doneButton.width
+            width: header.width - 2 * header.padding - pageActions.width - doneButton.width - 4
             leftPadding: 4
             text: overview.selection.length === 0
                 ? qsTr("%n page(s)", "", overview.document.pageCount)
                 : qsTr("%1 of %2 selected").arg(overview.selection.length).arg(overview.document.pageCount)
             font.pixelSize: Theme.smallFontSize
             color: Theme.secondaryText
+        }
+        Row {
+            id: pageActions
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+            visible: overview.canEdit
+            width: visible ? implicitWidth : 0
+
+            ChromeButton {
+                objectName: "rotateLeft"
+                iconName: "rotate-ccw"
+                text: qsTr("Rotate Left")
+                enabled: overview.selection.length > 0
+                onClicked: overview.rotate(overview.selection, -90)
+            }
+            ChromeButton {
+                objectName: "rotateRight"
+                iconName: "rotate-cw"
+                text: qsTr("Rotate Right")
+                enabled: overview.selection.length > 0
+                onClicked: overview.rotate(overview.selection, 90)
+            }
+            ChromeButton {
+                objectName: "deletePages"
+                iconName: "trash-2"
+                text: qsTr("Delete")
+                tip: qsTr("Delete the selected pages")
+                enabled: overview.selection.length > 0 && overview.selection.length < overview.document.pageCount
+                onClicked: overview.remove(overview.selection)
+            }
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 13
+                height: 16
+                color: "transparent"
+                Rectangle { anchors.centerIn: parent; width: 1; height: 16; color: Theme.separator }
+            }
         }
         ChromeButton {
             id: doneButton

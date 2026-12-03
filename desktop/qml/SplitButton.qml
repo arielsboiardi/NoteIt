@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+// After Controls: the app's Menu, not the Basic style's.
+import NoteIt
 
 // A tool button with a small ▾ that opens its options.
 Row {
@@ -31,7 +33,8 @@ Row {
         iconName: "chevron-down"
         iconSize: 10
         foreground: Theme.secondaryText
-        tip: qsTr("Options")
+        // Not over its own open menu.
+        tip: menu.visible ? "" : qsTr("Options")
         background: Rectangle {
             implicitWidth: 13
             implicitHeight: 28

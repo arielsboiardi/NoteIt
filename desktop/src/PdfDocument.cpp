@@ -11,11 +11,16 @@
 #include <QRegularExpression>
 #include <QTimeZone>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
 /// Seconds of quiet after an edit before it is written to the file.
 constexpr int kAutosaveDelay = 1500;
+/// Milliseconds after a change on disk before it is looked at.
+constexpr int kFileSettleDelay = 400;
+/// How often to look again for a file that is gone (being replaced, say), before giving up.
+constexpr int kFileRetries = 20;
 } // namespace
 
 PdfDocument::PdfDocument(QObject *parent)
@@ -27,6 +32,15 @@ PdfDocument::PdfDocument(QObject *parent)
         // Not in the middle of a drag: its end saves.
         if (m_openChanges == 0)
             save();
+    });
+
+    // A change on disk is looked at once it settles (an app saving may write in steps).
+    m_fileCheck.setSingleShot(true);
+    m_fileCheck.setInterval(kFileSettleDelay);
+    connect(&m_fileCheck, &QTimer::timeout, this, &PdfDocument::checkFile);
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] {
+        m_fileRetries = 0;
+        m_fileCheck.start();
     });
 }
 
@@ -59,6 +73,8 @@ void PdfDocument::setSource(const QUrl &source)
         return;
     }
     m_docId = DocumentRegistry::add(m_doc);
+    m_fileStamp = fileStamp();
+    watchFile();
     setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
 }
 
@@ -95,18 +111,28 @@ QString PdfDocument::fileName() const
     return QFileInfo(m_source.toLocalFile()).completeBaseName();
 }
 
-QSizeF PdfDocument::pageSize(int index) const
+QSizeF PdfDocument::pageSize(int index, int) const
 {
     return m_doc && m_status == Ready ? m_doc->pageSize(index) : QSizeF();
 }
 
 void PdfDocument::close()
 {
+    m_textEdges.clear();
+    m_annotationLists.clear();
     while (m_openChanges > 0)
         endChanges();
-    if (m_doc && m_status == Ready && m_doc->isModified())
+    // Not over a version changed on disk that the user hasn't chosen to replace.
+    if (m_doc && m_status == Ready && m_doc->isModified() && !m_changedOnDisk)
         save();
     m_autosave.stop();
+    m_fileCheck.stop();
+    if (!m_watcher.files().isEmpty())
+        m_watcher.removePaths(m_watcher.files());
+    if (m_changedOnDisk) {
+        m_changedOnDisk = false;
+        emit changedOnDiskChanged();
+    }
     if (m_docId)
         DocumentRegistry::remove(m_docId);
     m_docId = 0;
@@ -117,11 +143,38 @@ void PdfDocument::setStatus(Status status, const QString &error)
 {
     m_status = status;
     m_error = error;
-    const bool ready = status == Ready && m_doc;
+    engineReplaced();
+    emit statusChanged();
+    emit layoutChanged();
+}
+
+void PdfDocument::engineReplaced()
+{
+    const bool ready = m_status == Ready && m_doc;
     m_outline.setItems(ready ? m_doc->outline() : std::vector<MuDocument::OutlineItem>());
     m_search.setEngine(ready ? m_doc : nullptr);
     m_previewer = ready ? std::make_unique<LinkPreviewer>(m_doc) : nullptr;
-    emit statusChanged();
+    m_textEdges.clear();
+    m_annotationLists.clear();
+    m_engineLayout = ready ? m_doc->layoutRevision() : 0;
+    ++m_layoutRevision;
+}
+
+void PdfDocument::pagesRearranged(bool force)
+{
+    if (!engine())
+        return;
+    m_textEdges.clear();
+    const quint64 layout = m_doc->layoutRevision();
+    if (!force && layout == m_engineLayout)
+        return;
+    m_engineLayout = layout;
+    ++m_layoutRevision;
+    m_annotationLists.clear();
+    // Outline targets and search results are by page number.
+    m_outline.setItems(m_doc->outline());
+    m_search.setEngine(m_doc);
+    emit layoutChanged();
 }
 
 QVariantList PdfDocument::links(int page) const
@@ -314,6 +367,41 @@ QPointF toPoint(const QVariant &value)
     return QPointF(map.value(QStringLiteral("x")).toReal(), map.value(QStringLiteral("y")).toReal());
 }
 
+/// Whether two annotation colours are the same (they go through the file as fractions).
+bool sameColor(const QColor &a, const QColor &b)
+{
+    return std::abs(a.red() - b.red()) <= 2 && std::abs(a.green() - b.green()) <= 2
+        && std::abs(a.blue() - b.blue()) <= 2;
+}
+
+/// Whether some line of `a` overlaps or touches some line of `b` on the same line of text.
+bool touches(const QList<QRectF> &a, const QList<QRectF> &b)
+{
+    for (const QRectF &line : a) {
+        for (const QRectF &other : b) {
+            const qreal overlap = std::min(line.bottom(), other.bottom()) - std::max(line.top(), other.top());
+            const qreal gap = std::max(line.left(), other.left()) - std::min(line.right(), other.right());
+            if (overlap > 0.5 * std::min(line.height(), other.height()) && gap <= 2)
+                return true;
+        }
+    }
+    return false;
+}
+
+QString markupName(Kind kind)
+{
+    switch (kind) {
+    case Kind::Highlight: return QStringLiteral("Highlight");
+    case Kind::Underline: return QStringLiteral("Underline");
+    case Kind::StrikeOut: return QStringLiteral("Strikethrough");
+    case Kind::Note: return QStringLiteral("Note");
+    case Kind::Ink: return QStringLiteral("Drawing");
+    case Kind::Area: return QStringLiteral("Area");
+    case Kind::Other: break;
+    }
+    return QStringLiteral("Annotation");
+}
+
 } // namespace
 
 bool PdfDocument::canAnnotate() const
@@ -349,10 +437,52 @@ QVariantList PdfDocument::annotations(int page) const
         item.insert(QStringLiteral("strokes"), strokes);
         item.insert(QStringLiteral("color"), a.color);
         item.insert(QStringLiteral("lineWidth"), a.width);
+        item.insert(QStringLiteral("hidden"), a.hidden);
         item.insert(QStringLiteral("contents"), a.contents);
         if (a.modified.isValid())
             item.insert(QStringLiteral("modified"), a.modified);
         result.append(item);
+    }
+    return result;
+}
+
+QVariantList PdfDocument::annotationList() const
+{
+    QVariantList result;
+    if (!engine())
+        return result;
+    for (int page = 0; page < m_doc->pageCount(); ++page) {
+        // Only pages changed since the last call are read again.
+        const QString revision = pageRevision(page);
+        auto cached = m_annotationLists.find(page);
+        if (cached == m_annotationLists.end() || cached->first != revision) {
+            QVariantList items = annotations(page);
+            for (QVariant &item : items) {
+                QVariantMap map = item.toMap();
+                QStringList text;
+                for (const QVariant &line : map.value(QStringLiteral("lines")).toList()) {
+                    // The middle of the line only: its box may reach into the next line.
+                    const QRectF r = toRect(line);
+                    const QRectF middle(r.x(), r.y() + r.height() * 0.3, r.width(), r.height() * 0.4);
+                    const QString part = m_doc->textInRect(page, middle).simplified();
+                    if (!part.isEmpty())
+                        text.append(part);
+                }
+                map.insert(QStringLiteral("text"), text.join(QLatin1Char(' ')));
+                item = map;
+            }
+            // Top to bottom, then left to right.
+            std::stable_sort(items.begin(), items.end(), [](const QVariant &a, const QVariant &b) {
+                const QVariantMap p = a.toMap(), q = b.toMap();
+                const qreal py = p.value(QStringLiteral("y")).toReal(), qy = q.value(QStringLiteral("y")).toReal();
+                if (std::abs(py - qy) > 2)
+                    return py < qy;
+                return p.value(QStringLiteral("x")).toReal() < q.value(QStringLiteral("x")).toReal();
+            });
+            cached = m_annotationLists.insert(page, { revision, items });
+        }
+        if (!cached->second.isEmpty())
+            result.append(QVariantMap{ { QStringLiteral("page"), page }, { QStringLiteral("items"), cached->second } });
     }
     return result;
 }
@@ -373,10 +503,54 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
     QList<QRectF> rects;
     for (const QVariant &line : lines)
         rects.append(toRect(line));
-    const int id = m_doc->addMarkup(page, k, rects, color);
-    if (id)
-        edited(page);
-    return id;
+    if (rects.isEmpty())
+        return 0;
+
+    // Marks that overlap or touch one of the same kind and colour join it, so marking
+    // past the end of a highlight extends it instead of stacking a second one on top.
+    QList<MuDocument::Annotation> joining;
+    for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
+        if (a.kind == k && sameColor(a.color, color) && touches(a.lines, rects))
+            joining.append(a);
+    }
+    if (joining.isEmpty()) {
+        const int id = m_doc->addMarkup(page, k, rects, color);
+        if (id)
+            edited(page);
+        return id;
+    }
+
+    // The text under the new lines and under every line of the marks joined, as one set
+    // of lines. Where there's no text (a mark over a picture), the line as it is.
+    QList<QRectF> pieces;
+    const auto addText = [&](const QRectF &line) {
+        const qreal y = line.center().y();
+        const QList<QRectF> text = m_doc->selectionRects(page, QPointF(line.left() + 0.5, y),
+                                                         QPointF(line.right() - 0.5, y));
+        pieces += text.isEmpty() ? QList<QRectF>{line} : text;
+    };
+    for (const QRectF &line : std::as_const(rects))
+        addText(line);
+    QStringList notes;
+    for (const MuDocument::Annotation &a : std::as_const(joining)) {
+        for (const QRectF &line : a.lines)
+            addText(line);
+        if (!a.contents.trimmed().isEmpty())
+            notes.append(a.contents);
+    }
+
+    const QByteArray name = markupName(k).toUtf8();
+    const MuDocument::Annotation &keeper = joining.first();
+    beginChanges(QString::fromUtf8(name));
+    bool ok = m_doc->setMarkupLines(page, keeper.id, joinLines(pieces), name.constData());
+    const QString note = notes.join(QStringLiteral("\n\n"));
+    if (ok && note != keeper.contents)
+        m_doc->setAnnotationContents(page, keeper.id, note);
+    for (qsizetype i = 1; ok && i < joining.size(); ++i)
+        m_doc->removeAnnotation(page, joining[i].id, name.constData());
+    edited(page);
+    endChanges();
+    return ok ? keeper.id : 0;
 }
 
 int PdfDocument::addNote(int page, QPointF centre, const QColor &color, const QString &text)
@@ -452,12 +626,116 @@ bool PdfDocument::setAreaRect(int page, int id, QRectF rect)
     return ok;
 }
 
-bool PdfDocument::removeAnnotation(int page, int id)
+bool PdfDocument::setMarkupLines(int page, int id, const QVariantList &lines)
 {
-    const bool ok = engine() && m_doc->removeAnnotation(page, id);
+    QList<QRectF> rects;
+    for (const QVariant &line : lines)
+        rects.append(toRect(line));
+    const bool ok = engine() && m_doc->setMarkupLines(page, id, rects);
     if (ok)
         edited(page);
     return ok;
+}
+
+bool PdfDocument::setAnnotationHidden(int page, int id, bool hidden)
+{
+    const bool ok = engine() && m_doc->setAnnotationHidden(page, id, hidden);
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+bool PdfDocument::removeAnnotation(int page, int id)
+{
+    if (!engine())
+        return false;
+    // Named for what goes, e.g. "Delete Highlight".
+    Kind kind = Kind::Other;
+    for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
+        if (a.id == id)
+            kind = a.kind;
+    }
+    const QByteArray name = ("Delete " + markupName(kind)).toUtf8();
+    const bool ok = m_doc->removeAnnotation(page, id, name.constData());
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+QVariantList PdfDocument::markupLines(int page, QPointF from, QPointF to) const
+{
+    QVariantList result;
+    if (!engine())
+        return result;
+    for (const QRectF &line : joinLines(m_doc->selectionRects(page, from, to)))
+        result.append(line);
+    return result;
+}
+
+QVariantMap PdfDocument::textEdges(int page) const
+{
+    if (!engine())
+        return {};
+    const auto cached = m_textEdges.constFind(page);
+    if (cached != m_textEdges.constEnd())
+        return *cached;
+    qreal left = qInf(), right = -qInf();
+    for (const MuDocument::TextLine &line : m_doc->textLines(page)) {
+        left = std::min(left, line.bounds.left());
+        right = std::max(right, line.bounds.right());
+    }
+    const QSizeF size = m_doc->pageSize(page);
+    // No text: an inch in from the sides.
+    if (left > right) {
+        left = std::min<qreal>(72, size.width() / 4);
+        right = size.width() - left;
+    }
+    QVariantMap edges{{QStringLiteral("left"), left}, {QStringLiteral("right"), right}};
+    m_textEdges.insert(page, edges);
+    return edges;
+}
+
+QList<QRectF> PdfDocument::joinLines(QList<QRectF> rects)
+{
+    // Pieces that share most of their height and sit close together are on the same line
+    // (pieces side by side further apart are separate columns). Text boxes are usually
+    // taller than the line spacing; where two lines overlap they meet halfway instead, so
+    // a highlight is one even colour rather than darker between the lines.
+    std::sort(rects.begin(), rects.end(), [](const QRectF &a, const QRectF &b) {
+        return a.center().y() < b.center().y();
+    });
+    QList<QRectF> lines;
+    for (const QRectF &rect : std::as_const(rects)) {
+        if (rect.isEmpty())
+            continue;
+        bool joined = false;
+        for (QRectF &line : lines) {
+            const qreal height = std::min(line.height(), rect.height());
+            const qreal overlap = std::min(line.bottom(), rect.bottom()) - std::max(line.top(), rect.top());
+            const qreal gap = std::max(line.left(), rect.left()) - std::min(line.right(), rect.right());
+            if (overlap > 0.5 * height && gap < 2 * height) {
+                line = line.united(rect);
+                joined = true;
+                break;
+            }
+        }
+        if (!joined)
+            lines.append(rect);
+    }
+    std::sort(lines.begin(), lines.end(), [](const QRectF &a, const QRectF &b) { return a.top() < b.top(); });
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        for (qsizetype j = i + 1; j < lines.size(); ++j) {
+            QRectF &upper = lines[i];
+            QRectF &lower = lines[j];
+            const bool sideBySide = upper.right() <= lower.left() || lower.right() <= upper.left();
+            if (sideBySide || upper.bottom() <= lower.top())
+                continue;
+            const qreal middle = (upper.bottom() + lower.top()) / 2;
+            upper.setBottom(middle);
+            lower.setTop(middle);
+        }
+    }
+    return lines;
 }
 
 void PdfDocument::beginChanges(const QString &name)
@@ -510,16 +788,50 @@ bool PdfDocument::isModified() const
 bool PdfDocument::undo()
 {
     const bool ok = canUndo() && m_doc->undo();
-    if (ok)
+    if (ok) {
+        pagesRearranged(false);
         edited(-1);
+    }
     return ok;
 }
 
 bool PdfDocument::redo()
 {
     const bool ok = canRedo() && m_doc->redo();
-    if (ok)
+    if (ok) {
+        pagesRearranged(false);
         edited(-1);
+    }
+    return ok;
+}
+
+namespace {
+QList<int> pageNumbers(const QVariantList &pages)
+{
+    QList<int> result;
+    for (const QVariant &page : pages)
+        result.append(page.toInt());
+    return result;
+}
+} // namespace
+
+bool PdfDocument::rotatePages(const QVariantList &pages, int degrees)
+{
+    const bool ok = engine() && m_openChanges == 0 && m_doc->rotatePages(pageNumbers(pages), degrees);
+    if (ok) {
+        pagesRearranged(true);
+        edited(-1);
+    }
+    return ok;
+}
+
+bool PdfDocument::deletePages(const QVariantList &pages)
+{
+    const bool ok = engine() && m_openChanges == 0 && m_doc->deletePages(pageNumbers(pages));
+    if (ok) {
+        pagesRearranged(true);
+        edited(-1);
+    }
     return ok;
 }
 
@@ -528,13 +840,111 @@ bool PdfDocument::save()
     m_autosave.stop();
     if (!engine() || !m_doc->isModified())
         return true;
+    // The file changed on disk: nothing is written over it until the user chooses.
+    if (m_changedOnDisk)
+        return false;
     QString error;
     if (!m_doc->save(m_source.toLocalFile(), &error)) {
         emit saveFailed(error.isEmpty() ? tr("The file could not be saved.") : error);
         return false;
     }
+    // Our own write isn't a change on disk. The file was replaced, so watch the new one.
+    m_fileStamp = fileStamp();
+    watchFile();
     emit historyChanged();
     return true;
+}
+
+// ---- The file ----
+
+QPair<QDateTime, qint64> PdfDocument::fileStamp() const
+{
+    const QFileInfo info(m_source.toLocalFile());
+    if (!info.exists())
+        return {};
+    return { info.lastModified(QTimeZone::UTC), info.size() };
+}
+
+void PdfDocument::watchFile()
+{
+    const QString path = m_source.toLocalFile();
+    if (!path.isEmpty() && !m_watcher.files().contains(path) && QFileInfo::exists(path))
+        m_watcher.addPath(path);
+}
+
+void PdfDocument::checkFile()
+{
+    if (!m_doc)
+        return;
+    if (!QFileInfo::exists(m_source.toLocalFile())) {
+        // Being replaced (saved by another app), or gone: look again for a while.
+        if (++m_fileRetries <= kFileRetries)
+            m_fileCheck.start();
+        return;
+    }
+    watchFile();
+    if (fileStamp() == m_fileStamp || m_changedOnDisk)
+        return;
+    if (m_openChanges > 0 || m_status == NeedsPassword) {
+        // After the drag, or once unlocked.
+        m_fileCheck.start();
+        return;
+    }
+    if (m_status != Ready || !m_doc->isModified()) {
+        reload();
+        return;
+    }
+    m_autosave.stop();
+    m_changedOnDisk = true;
+    emit changedOnDiskChanged();
+}
+
+bool PdfDocument::reload()
+{
+    const QString path = m_source.toLocalFile();
+    if (path.isEmpty() || m_openChanges > 0)
+        return false;
+    QString error;
+    std::shared_ptr<MuDocument> doc = MuDocument::open(path, &error);
+    if (!doc) {
+        // Half written, perhaps: the next change on disk tries again.
+        qWarning("Could not read the file again: %s", qPrintable(error));
+        return false;
+    }
+    m_autosave.stop();
+    if (m_docId)
+        DocumentRegistry::remove(m_docId);
+    m_doc = std::move(doc);
+    m_docId = DocumentRegistry::add(m_doc);
+    m_fileStamp = fileStamp();
+    watchFile();
+    if (m_changedOnDisk) {
+        m_changedOnDisk = false;
+        emit changedOnDiskChanged();
+    }
+    if (m_doc->needsPassword() || m_status != Ready) {
+        setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
+    } else {
+        // The same document read again: the view stays where it is.
+        engineReplaced();
+        ++m_revision;
+        emit layoutChanged();
+        emit pagesChanged(-1);
+        emit revisionChanged();
+        emit annotationsChanged(-1);
+        emit historyChanged();
+    }
+    emit reloaded();
+    return true;
+}
+
+void PdfDocument::keepChanges()
+{
+    if (!m_changedOnDisk)
+        return;
+    m_changedOnDisk = false;
+    emit changedOnDiskChanged();
+    save();
 }
 
 void PdfDocument::edited(int page)

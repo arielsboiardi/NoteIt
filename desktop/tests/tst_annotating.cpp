@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Making annotations in the real interface (offscreen): each tool with the mouse, the
-// markup bar, notes, undo, and saving. Works on a copy of the test PDF.
+// Making and editing annotations in the real interface (offscreen): each tool with the
+// mouse, the markup bar, notes, selecting, moving, resizing, joining, undo and saving.
+// Works on a copy of the test PDF.
 
 #include "FileThumbnailProvider.h"
 #include "IconProvider.h"
@@ -18,6 +19,7 @@
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QtQml/qqmlextensionplugin.h>
+#include <QJSValue>
 #include <QtTest>
 
 Q_IMPORT_QML_PLUGIN(NoteItPlugin)
@@ -63,7 +65,19 @@ private slots:
     void notePlacedAndTyped();
     void emptyNoteGoes();
     void undoAndRedoFromKeyboard();
+    void selectToolSelects();
+    void dragMovesDrawing();
+    void gripResizesArea();
+    void barRecolours();
+    void deleteKeyDeletes();
+    void touchingHighlightsJoin();
+    void rangeHandleChangesText();
+    void noteOnMark();
     void savesToFile();
+    void annotationsPanelLists();
+    void overviewRotatesAndDeletes();
+    void readsFileChangedOnDisk();
+    void asksWhenBothChanged();
 
 private:
     QPointF windowPoint(int page, qreal x, qreal y);
@@ -71,6 +85,9 @@ private:
     void drag(const QList<QPointF> &points);
     void click(QQuickItem *item);
     QVariantList annotations(int page) { return m_document->annotations(page); }
+    QVariantMap annotation(int id);
+    int selectedId();
+    void clickAt(qreal x, qreal y);
     void waitBetweenClicks() { QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50); }
 
     QTemporaryDir m_dir;
@@ -158,6 +175,28 @@ void AnnotatingTest::click(QQuickItem *item)
     QVERIFY(item->isVisible());
     waitBetweenClicks();
     QTest::mouseClick(m_window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+}
+
+QVariantMap AnnotatingTest::annotation(int id)
+{
+    for (const QVariant &a : annotations(0)) {
+        if (a.toMap()["id"].toInt() == id)
+            return a.toMap();
+    }
+    return {};
+}
+
+int AnnotatingTest::selectedId()
+{
+    const QJSValue selected = m_pages->property("selectedAnnotation").value<QJSValue>();
+    return selected.isObject() ? selected.property("id").toInt() : 0;
+}
+
+/// A click at a page-0 point.
+void AnnotatingTest::clickAt(qreal x, qreal y)
+{
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, windowPoint(0, x, y).toPoint());
 }
 
 void AnnotatingTest::markupBarHighlightsSelection()
@@ -288,6 +327,171 @@ void AnnotatingTest::undoAndRedoFromKeyboard()
     QCOMPARE(annotations(0)[4].toMap()["contents"].toString(), QStringLiteral("Read this"));
 }
 
+void AnnotatingTest::selectToolSelects()
+{
+    selectTool(QStringLiteral("select"));
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
+    QVERIFY(bar);
+    QVERIFY(!bar->isVisible());
+
+    // On the drawing's stroke (through (150, line 8)).
+    clickAt(150, lineY(8));
+    const int ink = annotations(0)[2].toMap()["id"].toInt();
+    QCOMPARE(selectedId(), ink);
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(findItem(bar, QStringLiteral("annotationWidth"))->isVisible());
+
+    // Off it: nothing.
+    clickAt(500, lineY(10));
+    QCOMPARE(selectedId(), 0);
+    QVERIFY(!bar->isVisible());
+}
+
+void AnnotatingTest::dragMovesDrawing()
+{
+    const int ink = annotations(0)[2].toMap()["id"].toInt();
+    const QVariantMap before = annotation(ink);
+    drag({{200, lineY(6)}, {210, lineY(6) + 10}, {220, lineY(6) + 15}, {230, lineY(6) + 20}});
+    QCOMPARE(selectedId(), ink);
+    const QVariantMap after = annotation(ink);
+    QVERIFY(qAbs(after["x"].toReal() - before["x"].toReal() - 30) < 2);
+    QVERIFY(qAbs(after["y"].toReal() - before["y"].toReal() - 20) < 2);
+    // The whole drag is one step.
+    QCOMPARE(m_document->undoName(), QStringLiteral("Move"));
+    m_pages->forceActiveFocus();
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QVERIFY(qAbs(annotation(ink)["x"].toReal() - before["x"].toReal()) < 0.01);
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(qAbs(annotation(ink)["x"].toReal() - after["x"].toReal()) < 0.01);
+}
+
+void AnnotatingTest::gripResizesArea()
+{
+    const int area = annotations(0)[3].toMap()["id"].toInt();
+    // Inside an area is the page's text: only its outline picks it.
+    clickAt(200, lineY(14));
+    QCOMPARE(selectedId(), 0);
+    clickAt(100, lineY(14));
+    QCOMPARE(selectedId(), area);
+
+    const QVariantMap before = annotation(area);
+    const qreal right = before["x"].toReal() + before["width"].toReal();
+    const qreal bottom = before["y"].toReal() + before["height"].toReal();
+    drag({{right, bottom}, {right + 20, bottom + 10}, {right + 40, bottom + 20}});
+    const QVariantMap after = annotation(area);
+    QVERIFY(qAbs(after["x"].toReal() - before["x"].toReal()) < 0.01);
+    QVERIFY(qAbs(after["width"].toReal() - before["width"].toReal() - 40) < 2);
+    QVERIFY(qAbs(after["height"].toReal() - before["height"].toReal() - 20) < 2);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Resize"));
+    QCOMPARE(selectedId(), area);
+}
+
+void AnnotatingTest::barRecolours()
+{
+    const int area = selectedId();
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
+    QTRY_VERIFY(bar->isVisible());
+    click(findItem(bar, QStringLiteral("annotationColor-blue")));
+    QCOMPARE(annotation(area)["color"].value<QColor>().name(), QStringLiteral("#3385fa"));
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Colour"));
+}
+
+void AnnotatingTest::deleteKeyDeletes()
+{
+    QVERIFY(selectedId() > 0);
+    m_pages->forceActiveFocus();
+    QTest::keyClick(m_window, Qt::Key_Delete);
+    QCOMPARE(annotations(0).size(), 4);
+    QCOMPARE(selectedId(), 0);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Delete Area"));
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(annotations(0).size(), 5);
+}
+
+void AnnotatingTest::touchingHighlightsJoin()
+{
+    // Green from inside line 1's green highlight to further along: it grows.
+    selectTool(QStringLiteral("hand"));
+    drag({{180, lineY(1)}, {220, lineY(1)}, {260, lineY(1)}});
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("markupBar"));
+    QTRY_VERIFY(bar->isVisible());
+    click(findItem(bar, QStringLiteral("markup-green")));
+    QCOMPARE(annotations(0).size(), 5);
+    const QVariantList lines = annotations(0)[0].toMap()["lines"].toList();
+    QCOMPARE(lines.size(), 1);
+    const QVariantMap line = lines[0].toMap();
+    QVERIFY(line["x"].toReal() < kLeft + 1);
+    QVERIFY(line["x"].toReal() + line["width"].toReal() > 255);
+}
+
+void AnnotatingTest::rangeHandleChangesText()
+{
+    // A click on a mark with a markup tool picks it rather than marking anything.
+    selectTool(QStringLiteral("highlight"));
+    const int mark = annotations(0)[0].toMap()["id"].toInt();
+    clickAt(120, lineY(1));
+    QCOMPARE(selectedId(), mark);
+    QCOMPARE(annotations(0).size(), 5);
+
+    // Its end handle, dragged further along the line.
+    const QVariantMap line = annotation(mark)["lines"].toList()[0].toMap();
+    const qreal end = line["x"].toReal() + line["width"].toReal();
+    const qreal y = line["y"].toReal() + line["height"].toReal() / 2;
+    // While dragged, the page leaves the mark out and a preview follows the pointer.
+    waitBetweenClicks();
+    QTest::mousePress(m_window, Qt::LeftButton, {}, windowPoint(0, end, y).toPoint());
+    QTest::mouseMove(m_window, windowPoint(0, end + 30, y).toPoint());
+    QTest::mouseMove(m_window, windowPoint(0, end + 60, y).toPoint());
+    QTRY_VERIFY(annotation(mark)["hidden"].toBool());
+    QCOMPARE(annotation(mark)["lines"].toList()[0].toMap(), line);
+    QObject *pointer = findItem(m_pages, QStringLiteral("pagePointer"));
+    QVERIFY(pointer);
+    QTRY_VERIFY(!pointer->property("rangeLines").toList().isEmpty());
+    QTest::mouseRelease(m_window, Qt::LeftButton, {}, windowPoint(0, end + 60, y).toPoint());
+    QVERIFY(!annotation(mark)["hidden"].toBool());
+    QVERIFY(pointer->property("rangeLines").isNull() || pointer->property("rangeLines").toList().isEmpty());
+    const QVariantMap after = annotation(mark)["lines"].toList()[0].toMap();
+    QVERIFY(after["x"].toReal() + after["width"].toReal() > end + 40);
+    QVERIFY(qAbs(after["x"].toReal() - line["x"].toReal()) < 0.5);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Range"));
+}
+
+void AnnotatingTest::noteOnMark()
+{
+    selectTool(QStringLiteral("select"));
+    const int mark = annotations(0)[0].toMap()["id"].toInt();
+    clickAt(120, lineY(1));
+    QCOMPARE(selectedId(), mark);
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(!findItem(m_pages, QStringLiteral("noteMarker")));
+    click(findItem(bar, QStringLiteral("annotationNote")));
+
+    auto *card = m_pages->findChild<QQuickItem *>(QStringLiteral("noteCard"));
+    QTRY_VERIFY(card->isVisible());
+    QTRY_VERIFY(card->findChild<QQuickItem *>(QStringLiteral("noteText"))->hasActiveFocus());
+    for (const QChar c : QStringLiteral("Why")) {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+        QKeyEvent release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+        QCoreApplication::sendEvent(m_window, &press);
+        QCoreApplication::sendEvent(m_window, &release);
+    }
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QCOMPARE(annotation(mark)["contents"].toString(), QStringLiteral("Why"));
+    // A post-it in the margin shows it, and opens it.
+    QTRY_VERIFY(findItem(m_pages, QStringLiteral("noteMarker")));
+    click(findItem(m_pages, QStringLiteral("noteMarker")));
+    QTRY_VERIFY(card->isVisible());
+
+    // Emptied, the note goes and the mark stays.
+    QTRY_VERIFY(card->findChild<QQuickItem *>(QStringLiteral("noteText"))->hasActiveFocus());
+    card->setProperty("text", QString());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QCOMPARE(annotations(0).size(), 5);
+    QCOMPARE(annotation(mark)["contents"].toString(), QString());
+    QTRY_VERIFY(!findItem(m_pages, QStringLiteral("noteMarker")));
+}
+
 void AnnotatingTest::savesToFile()
 {
     QTRY_VERIFY_WITH_TIMEOUT(!m_document->isModified(), 5000);
@@ -301,6 +505,108 @@ void AnnotatingTest::savesToFile()
         QTest::qWait(800);
         m_window->grabWindow().save(path);
     }
+}
+
+void AnnotatingTest::annotationsPanelLists()
+{
+    m_pane->setProperty("sidebarVisible", true);
+    m_pane->setProperty("sidebarTab", QStringLiteral("annotations"));
+    QQuickItem *root = m_window->contentItem();
+    QTRY_VERIFY(findItem(root, QStringLiteral("annotationRow")));
+    int count = 0;
+    for (const QVariant &group : m_document->annotationList())
+        count += group.toMap()["items"].toList().size();
+    QVERIFY(count >= 5);
+
+    // A click selects it on the page; its note is then edited in place.
+    QQuickItem *row = findItem(root, QStringLiteral("annotationRow"));
+    click(row);
+    const int id = row->property("item").toMap()["id"].toInt();
+    QTRY_COMPARE(selectedId(), id);
+    QQuickItem *field = findItem(row, QStringLiteral("annotationComment"));
+    QTRY_VERIFY(field && field->isVisible());
+    click(field);
+    QTRY_VERIFY(field->hasActiveFocus());
+    QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+    for (const QChar c : QStringLiteral("Side")) {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+        QKeyEvent release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+        QCoreApplication::sendEvent(m_window, &press);
+        QCoreApplication::sendEvent(m_window, &release);
+    }
+    QTest::keyClick(m_window, Qt::Key_Return);
+    QTRY_COMPARE(annotation(id)["contents"].toString().right(4), QStringLiteral("Side"));
+    m_pane->setProperty("sidebarTab", QStringLiteral("pages"));
+}
+
+void AnnotatingTest::overviewRotatesAndDeletes()
+{
+    const int count = m_document->pageCount();
+    const QSizeF size = m_document->pageSize(0);
+    m_pane->setProperty("overviewVisible", true);
+    QQuickItem *overview = findItem(m_window->contentItem(), QStringLiteral("overview"));
+    QTRY_VERIFY(overview && overview->isVisible());
+    overview->setProperty("selection", QVariantList{0});
+
+    click(findItem(overview, QStringLiteral("rotateRight")));
+    QCOMPARE(m_document->pageSize(0), size.transposed());
+    QCOMPARE(m_document->undoName(), QStringLiteral("Rotate Page"));
+    QVERIFY(m_document->undo());
+    QCOMPARE(m_document->pageSize(0), size);
+
+    overview->setProperty("selection", QVariantList{1, 2});
+    click(findItem(overview, QStringLiteral("deletePages")));
+    QCOMPARE(m_document->pageCount(), count - 2);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Delete Pages"));
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(m_document->pageCount(), count);
+
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!overview->isVisible());
+}
+
+void AnnotatingTest::readsFileChangedOnDisk()
+{
+    QTRY_VERIFY_WITH_TIMEOUT(!m_document->isModified(), 5000);
+    const int before = annotations(3).size();
+    {
+        QString error;
+        auto other = MuDocument::open(m_path, &error);
+        QVERIFY2(other, qPrintable(error));
+        QVERIFY(other->addArea(3, QRectF(100, 400, 100, 50), Qt::red, 2) > 0);
+        QVERIFY(other->save(m_path, &error));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(annotations(3).size(), before + 1, 5000);
+    QVERIFY(!m_document->changedOnDisk());
+}
+
+void AnnotatingTest::asksWhenBothChanged()
+{
+    const int before = annotations(4).size();
+    QVERIFY(m_document->addArea(4, QRectF(100, 400, 100, 50), Qt::blue, 2) > 0);
+    {
+        QString error;
+        auto other = MuDocument::open(m_path, &error);
+        QVERIFY2(other, qPrintable(error));
+        QVERIFY(other->addArea(5, QRectF(100, 400, 100, 50), Qt::red, 2) > 0);
+        QVERIFY(other->save(m_path, &error));
+    }
+    QQuickItem *banner = findItem(m_window->contentItem(), QStringLiteral("changedOnDisk"));
+    QVERIFY(banner);
+    QTRY_VERIFY_WITH_TIMEOUT(banner->isVisible(), 5000);
+
+    // NOTEIT_TEST_SNAPSHOT2=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT2"); !path.isEmpty()) {
+        QTest::qWait(500);
+        m_window->grabWindow().save(path);
+    }
+
+    // Theirs: the change made here goes, theirs comes in.
+    click(findItem(banner, QStringLiteral("useFileVersion")));
+    QTRY_VERIFY(!banner->isVisible());
+    QCOMPARE(annotations(4).size(), before);
+    QCOMPARE(annotations(5).size(), 1);
+    QVERIFY(!m_document->isModified());
 }
 
 QTEST_MAIN(AnnotatingTest)

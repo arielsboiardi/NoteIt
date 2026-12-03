@@ -6,6 +6,10 @@
 
 #include <QObject>
 #include <QColor>
+#include <QDateTime>
+#include <QFileSystemWatcher>
+#include <QPair>
+#include <QHash>
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
@@ -30,9 +34,15 @@ class PdfDocument : public QObject
     Q_PROPERTY(QUrl source READ source WRITE setSource NOTIFY sourceChanged)
     Q_PROPERTY(Status status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString errorString READ errorString NOTIFY statusChanged)
-    Q_PROPERTY(int docId READ docId NOTIFY statusChanged)
-    Q_PROPERTY(int pageCount READ pageCount NOTIFY statusChanged)
-    Q_PROPERTY(qreal maxPageWidth READ maxPageWidth NOTIFY statusChanged)
+    Q_PROPERTY(int docId READ docId NOTIFY layoutChanged)
+    Q_PROPERTY(int pageCount READ pageCount NOTIFY layoutChanged)
+    Q_PROPERTY(qreal maxPageWidth READ maxPageWidth NOTIFY layoutChanged)
+    /// Changes when pages are added, removed, turned or the file is read again: pass it
+    /// to pageSize() so bindings follow.
+    Q_PROPERTY(int layoutRevision READ layoutRevision NOTIFY layoutChanged)
+    /// The file changed on disk while there were unsaved changes here: reload() takes
+    /// the file's version, keepChanges() this one. Until then nothing is saved.
+    Q_PROPERTY(bool changedOnDisk READ changedOnDisk NOTIFY changedOnDiskChanged)
     Q_PROPERTY(QString title READ title NOTIFY statusChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY sourceChanged)
     Q_PROPERTY(QString filePath READ filePath NOTIFY sourceChanged)
@@ -61,6 +71,8 @@ public:
     Status status() const { return m_status; }
     QString errorString() const { return m_error; }
     int docId() const { return m_docId; }
+    int layoutRevision() const { return m_layoutRevision; }
+    bool changedOnDisk() const { return m_changedOnDisk; }
     int pageCount() const;
     qreal maxPageWidth() const;
     /// The document's title, or its file name when it has none.
@@ -71,8 +83,9 @@ public:
     OutlineModel *outline() { return &m_outline; }
     SearchModel *search() { return &m_search; }
 
-    /// Page size in points.
-    Q_INVOKABLE QSizeF pageSize(int index) const;
+    /// Page size in points, turned as the page is shown. `layoutRevision` is only there
+    /// so that a binding calling this is re-evaluated when the pages change.
+    Q_INVOKABLE QSizeF pageSize(int index, int layoutRevision = 0) const;
     /// Unlocks a password-protected document. Returns false for a wrong password.
     Q_INVOKABLE bool unlock(const QString &password);
 
@@ -105,6 +118,10 @@ public:
     /// x, y, width, height, lines: [rect], strokes: [[point]], color, lineWidth,
     /// contents, modified (a date, or undefined) }.
     Q_INVOKABLE QVariantList annotations(int page) const;
+    /// Every page's annotations for the Annotations panel: [{ page, items }] for the pages
+    /// that have any, items as annotations() gives them, top to bottom, each with `text`:
+    /// the text a mark covers.
+    Q_INVOKABLE QVariantList annotationList() const;
 
     /// Each returns the new annotation's id, or 0 if nothing was made. `kind` is
     /// "highlight", "underline" or "strikeout"; `lines` are rectangles, one per line.
@@ -119,7 +136,21 @@ public:
     Q_INVOKABLE bool setAnnotationContents(int page, int id, const QString &text);
     Q_INVOKABLE bool moveAnnotation(int page, int id, qreal dx, qreal dy);
     Q_INVOKABLE bool setAreaRect(int page, int id, QRectF rect);
+    /// Changes the text that markup covers: `lines` as markupLines() gives them.
+    Q_INVOKABLE bool setMarkupLines(int page, int id, const QVariantList &lines);
+    /// Leaves an annotation out of the page's drawing, e.g. while a preview stands in for
+    /// it during a drag. Within beginChanges(), so it is never saved hidden.
+    Q_INVOKABLE bool setAnnotationHidden(int page, int id, bool hidden);
     Q_INVOKABLE bool removeAnnotation(int page, int id);
+
+    /// The text between `from` and `to` on `page` (in reading order), as markup lines:
+    /// one rectangle per line. Empty when there's no text between them.
+    Q_INVOKABLE QVariantList markupLines(int page, QPointF from, QPointF to) const;
+    /// Where the page's text starts and ends across the page: { left, right } in points.
+    Q_INVOKABLE QVariantMap textEdges(int page) const;
+
+    /// Text rectangles joined into one per line, trimmed so lines don't overlap.
+    static QList<QRectF> joinLines(QList<QRectF> rects);
 
     /// Changes between these two calls undo as one step called `name` (a drag, say).
     Q_INVOKABLE void beginChanges(const QString &name);
@@ -132,6 +163,20 @@ public:
     bool isModified() const;
     Q_INVOKABLE bool undo();
     Q_INVOKABLE bool redo();
+
+    // ---- Pages ----
+
+    /// Turns pages by `degrees` (±90), one undo step.
+    Q_INVOKABLE bool rotatePages(const QVariantList &pages, int degrees);
+    /// Removes pages, one undo step. The last page can't be removed.
+    Q_INVOKABLE bool deletePages(const QVariantList &pages);
+
+    // ---- The file ----
+
+    /// Reads the file again, dropping unsaved changes and the undo history.
+    Q_INVOKABLE bool reload();
+    /// After the file changed on disk: keeps the changes made here, saving over it.
+    Q_INVOKABLE void keepChanges();
     /// Saves now (it happens on its own shortly after each change). Returns false and
     /// emits saveFailed if the file can't be written.
     Q_INVOKABLE bool save();
@@ -148,6 +193,10 @@ signals:
     /// `page`'s annotations changed, or every page's when -1.
     void annotationsChanged(int page);
     void historyChanged();
+    void layoutChanged();
+    void changedOnDiskChanged();
+    /// The file was read again after it changed on disk.
+    void reloaded();
     void saveFailed(const QString &error);
 
 private:
@@ -155,6 +204,13 @@ private:
     void setStatus(Status status, const QString &error = {});
     /// After an edit of `page` (-1: any page) that succeeded.
     void edited(int page);
+    /// After a change that may have added, removed or turned pages.
+    void pagesRearranged(bool force);
+    /// What depends on the engine document, set up again (after opening or reloading).
+    void engineReplaced();
+    void watchFile();
+    void checkFile();
+    QPair<QDateTime, qint64> fileStamp() const;
 
     QUrl m_source;
     Status m_status = Null;
@@ -167,4 +223,15 @@ private:
     int m_revision = 0;
     int m_openChanges = 0;
     QTimer m_autosave;
+    mutable QHash<int, QVariantMap> m_textEdges;
+    /// annotationList()'s pages, with the page revision they were read at.
+    mutable QHash<int, QPair<QString, QVariantList>> m_annotationLists;
+    int m_layoutRevision = 0;
+    quint64 m_engineLayout = 0;
+    QFileSystemWatcher m_watcher;
+    QTimer m_fileCheck;
+    int m_fileRetries = 0;
+    /// The file as last read or written here.
+    QPair<QDateTime, qint64> m_fileStamp;
+    bool m_changedOnDisk = false;
 };

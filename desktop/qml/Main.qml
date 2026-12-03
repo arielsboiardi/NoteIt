@@ -139,6 +139,8 @@ ApplicationWindow {
         actions: actions
         workspace: workspace
     }
+    ToolTipStyle {}
+
     Component.onCompleted: {
         windowFrame.setup(window, tabBar)
         for (const menu of appMenus.menus)

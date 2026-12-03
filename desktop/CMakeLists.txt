@@ -102,11 +102,13 @@ qt_add_qml_module(noteit_core
         qml/TopBar.qml
         qml/ModeSwitch.qml
         qml/StylePopup.qml
+        qml/ToolTipStyle.qml
         qml/Sidebar.qml
         qml/PageThumbnail.qml
         qml/PageOverview.qml
         qml/LinkPreview.qml
         qml/NoteCard.qml
+        qml/PostItIcon.qml
         qml/DocumentInfoWindow.qml
         qml/AppActions.qml
         qml/AppMenus.qml

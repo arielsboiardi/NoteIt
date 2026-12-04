@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import PDFKit
+import UniformTypeIdentifiers
 
 /// A PDF open in a tab.
 ///
@@ -16,7 +17,13 @@ final class OpenDocument: ObservableObject, Identifiable {
     let editor: EditorState
     let undoManager = UndoManager()
 
-    @Published private(set) var hasUnsavedChanges = false
+    /// Changes made here since the file was read or saved.
+    @Published private(set) var isEdited = false
+    /// The version shown was kept (Ignore / Keep Mine) after another app changed the file,
+    /// so it isn't the one on disk even without changes made here.
+    @Published private(set) var differsFromDisk = false
+    /// There's something to save: changes made here, or a version kept over the file's.
+    var hasUnsavedChanges: Bool { isEdited || differsFromDisk }
     @Published private(set) var saveError: String?
 
     /// The file has digital signatures that no save of ours has broken yet. While true,
@@ -39,7 +46,15 @@ final class OpenDocument: ObservableObject, Identifiable {
     var onReloadRequest: ((OpenDocument) -> Void)?
 
     /// Whether changes may be written without asking.
-    private var mayAutosave: Bool { ReadingSettings.autosave && !protectsSignatures && !changedOnDisk }
+    private var mayAutosave: Bool {
+        ReadingSettings.autosave && !protectsSignatures && !changedOnDisk && !differsFromDisk
+            && !fileChangedSinceRead
+    }
+
+    /// Whether the file on disk isn't the one last read, saved or kept here, checked now
+    /// rather than waiting for the watcher: nothing is written over a version another app
+    /// has just saved without asking.
+    var fileChangedSinceRead: Bool { FileStamp(url) != stamp }
 
     /// Leaves security-scoped access to a replacement (reading the file again), which
     /// takes over closing it.
@@ -65,15 +80,18 @@ final class OpenDocument: ObservableObject, Identifiable {
     }
 
     private func didEdit() {
-        hasUnsavedChanges = true
+        isEdited = true
         scheduleAutosave()
     }
 
     /// Saves shortly, if autosave may (also when the setting is turned on).
     func scheduleAutosave() {
-        guard hasUnsavedChanges, mayAutosave else { return }
+        guard isEdited, mayAutosave else { return }
         pendingSave?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.writeChanges() }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.mayAutosave else { return }
+            self.writeChanges()
+        }
         pendingSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.autosaveDelay, execute: work)
     }
@@ -94,11 +112,13 @@ final class OpenDocument: ObservableObject, Identifiable {
         onReloadRequest?(self)
     }
 
-    /// The bar's Ignore / Keep Mine: keeps the version here. Saving writes it over theirs.
+    /// The bar's Ignore / Keep Mine: keeps the version here. It isn't the file's any more,
+    /// edited or not, so it counts as unsaved until Save writes it over theirs (autosave
+    /// doesn't: that's always asked for).
     func keepChanges() {
         stamp = FileStamp(url)
         changedOnDisk = false
-        scheduleAutosave()
+        differsFromDisk = true
     }
 
     /// ⌘S: writes changes to the file now, if there are any. In a signed file, asks first.
@@ -121,31 +141,66 @@ final class OpenDocument: ObservableObject, Identifiable {
             writeChanges()
             return !hasUnsavedChanges
         }
+        let theirs = changedOnDisk || differsFromDisk || fileChangedSinceRead
+        // When another app changed the file too, a copy keeps both versions.
+        let buttons = [protectsSignatures ? "Save Anyway" : "Save"]
+            + (theirs ? ["Save a Copy…"] : []) + ["Don't Save", "Cancel"]
         let alert: NSAlert
         if protectsSignatures {
             alert = signatureAlert(
                 message: "Do you want to save the changes you made to “\(title)”?",
-                buttons: ["Save Anyway", "Don't Save", "Cancel"])
+                buttons: buttons)
         } else {
             alert = NSAlert()
-            alert.messageText = "Do you want to save the changes you made to “\(title)”?"
-            alert.informativeText = changedOnDisk
-                ? "Another app changed the file too. Saving replaces its version with yours."
-                : "Your changes will be lost if you don't save them."
-            ["Save", "Don't Save", "Cancel"].forEach { alert.addButton(withTitle: $0) }
+            if theirs && !isEdited {
+                alert.messageText = "“\(title)” was changed by another app. Do you want to save the version shown here?"
+                alert.informativeText = "Saving replaces the file's version with the one shown here; "
+                    + "a copy keeps both. Don't Save keeps the file as the other app saved it."
+            } else {
+                alert.messageText = "Do you want to save the changes you made to “\(title)”?"
+                alert.informativeText = theirs
+                    ? "Another app changed the file too. Saving replaces its version with yours; a copy keeps both."
+                    : "Your changes will be lost if you don't save them."
+            }
+            buttons.forEach { alert.addButton(withTitle: $0) }
         }
         // ⌘D for Don't Save, as in other Mac apps.
-        alert.buttons[1].keyEquivalent = "d"
-        alert.buttons[1].keyEquivalentModifierMask = .command
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
+        let dontSave = buttons.firstIndex(of: "Don't Save")!
+        alert.buttons[dontSave].keyEquivalent = "d"
+        alert.buttons[dontSave].keyEquivalentModifierMask = .command
+        let chosen = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        switch buttons[chosen] {
+        case "Save", "Save Anyway":
             writeChanges()
             return !hasUnsavedChanges
-        case .alertSecondButtonReturn:
+        case "Save a Copy…":
+            return saveCopyBeforeClosing()
+        case "Don't Save":
             return true
         default:
             return false
         }
+    }
+
+    /// Asks where to put a copy of the version shown here, which leaves the file as the
+    /// other app saved it. Returns false if the user cancelled or the copy failed.
+    private func saveCopyBeforeClosing() -> Bool {
+        let panel = NSSavePanel()
+        panel.title = "Save a Copy"
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.directoryURL = url.deletingLastPathComponent()
+        panel.nameFieldStringValue = title + " copy.pdf"
+        guard panel.runModal() == .OK, let copyURL = panel.url else { return false }
+        if let error = saveCopy(to: copyURL) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "The copy couldn't be saved."
+            alert.informativeText = error
+            alert.runModal()
+            return false
+        }
+        return true
     }
 
     private func signatureAlert(message: String, buttons: [String]) -> NSAlert {
@@ -171,7 +226,8 @@ final class OpenDocument: ObservableObject, Identifiable {
             try Self.write(data, to: url)
             stamp = FileStamp(url)
             changedOnDisk = false
-            hasUnsavedChanges = false
+            isEdited = false
+            differsFromDisk = false
             saveError = nil
             // The signatures are now broken, so later saves can't do further harm.
             protectsSignatures = false
@@ -218,7 +274,8 @@ final class OpenDocument: ObservableObject, Identifiable {
         stamp = FileStamp(newURL)
         watcher = FileWatcher(url: newURL) { [weak self] in self?.fileChanged() }
         changedOnDisk = false
-        hasUnsavedChanges = false
+        isEdited = false
+        differsFromDisk = false
         saveError = nil
         protectsSignatures = false
     }

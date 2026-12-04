@@ -64,7 +64,14 @@ class PdfDocument : public QObject
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(QString undoName READ undoName NOTIFY historyChanged)
     Q_PROPERTY(QString redoName READ redoName NOTIFY historyChanged)
+    /// There's something to save: changes made here, or a version kept after another app
+    /// changed the file (differsFromDisk).
     Q_PROPERTY(bool modified READ isModified NOTIFY historyChanged)
+    /// Changes made here since the file was read or saved.
+    Q_PROPERTY(bool edited READ isEdited NOTIFY historyChanged)
+    /// The version shown was kept (keepChanges()) after another app changed the file, so
+    /// it isn't the one on disk even without changes made here.
+    Q_PROPERTY(bool differsFromDisk READ differsFromDisk NOTIFY historyChanged)
 
 public:
     enum Status { Null, Ready, NeedsPassword, Error };
@@ -184,6 +191,12 @@ public:
     QString undoName() const;
     QString redoName() const;
     bool isModified() const;
+    bool isEdited() const;
+    bool differsFromDisk() const { return m_differsFromDisk; }
+    /// Whether the file on disk isn't the one last read, saved or kept here (checked now,
+    /// without waiting for the file watcher). Before closing, so nothing is written over
+    /// a version another app has just saved.
+    Q_INVOKABLE bool fileChangedSinceRead() const;
     Q_INVOKABLE bool undo();
     Q_INVOKABLE bool redo();
 
@@ -198,8 +211,8 @@ public:
 
     /// Reads the file again, dropping unsaved changes and the undo history.
     Q_INVOKABLE bool reload();
-    /// After the file changed on disk: keeps the version here (saving it over the file's
-    /// with autosave).
+    /// After the file changed on disk: keeps the version here, which counts as unsaved
+    /// until save() writes it over the file's (autosave doesn't).
     Q_INVOKABLE void keepChanges();
     /// Saves now, also over a version changed on disk (the user asked). Returns false and
     /// emits saveFailed if the file can't be written.
@@ -240,10 +253,15 @@ private:
     void pagesRearranged(bool force);
     /// What depends on the engine document, set up again (after opening or reloading).
     void engineReplaced();
-    /// Saves if autosave may: not a signed file, nor over a version changed on disk.
+    /// Saves if autosave may: not a signed file, nor over a version changed on disk (only
+    /// Save writes over another app's version).
     void autosaveNow();
-    bool canAutosave() const { return m_autosaveEnabled && !m_protectsSignatures && !m_changedOnDisk; }
+    bool canAutosave() const
+    {
+        return m_autosaveEnabled && !m_protectsSignatures && !m_changedOnDisk && !m_differsFromDisk;
+    }
     void setChangedOnDisk(bool changed);
+    void setDiffersFromDisk(bool differs);
     void setProtectsSignatures(bool protects);
     void watchFile();
     void checkFile();
@@ -273,5 +291,6 @@ private:
     bool m_changedOnDisk = false;
     bool m_autosaveEnabled = false;
     bool m_autoReload = false;
+    bool m_differsFromDisk = false;
     bool m_protectsSignatures = false;
 };

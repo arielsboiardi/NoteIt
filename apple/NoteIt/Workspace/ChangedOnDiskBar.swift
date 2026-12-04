@@ -35,6 +35,6 @@ struct ChangedOnDiskBar: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private var edited: Bool { document.hasUnsavedChanges }
+    private var edited: Bool { document.isEdited }
 }
 #endif

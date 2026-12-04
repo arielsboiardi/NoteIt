@@ -85,7 +85,7 @@ void PdfDocument::setAutosave(bool autosave)
     emit autosaveChanged();
     if (!autosave)
         m_autosave.stop();
-    else if (isModified())
+    else if (isEdited())
         m_autosave.start();
 }
 
@@ -95,6 +95,19 @@ void PdfDocument::setAutoReload(bool autoReload)
         return;
     m_autoReload = autoReload;
     emit autoReloadChanged();
+}
+
+void PdfDocument::setDiffersFromDisk(bool differs)
+{
+    if (differs == m_differsFromDisk)
+        return;
+    m_differsFromDisk = differs;
+    emit historyChanged();
+}
+
+bool PdfDocument::fileChangedSinceRead() const
+{
+    return m_doc && !m_source.isEmpty() && fileStamp() != m_fileStamp;
 }
 
 void PdfDocument::setChangedOnDisk(bool changed)
@@ -180,8 +193,9 @@ void PdfDocument::close()
         endChanges();
     // With autosave only (otherwise the user was asked), and not over a signed file or a
     // version changed on disk that the user hasn't chosen to replace.
-    if (m_doc && m_status == Ready && m_doc->isModified() && canAutosave())
+    if (m_doc && m_status == Ready && m_doc->isModified() && canAutosave() && !fileChangedSinceRead())
         save();
+    m_differsFromDisk = false;
     m_autosave.stop();
     m_fileCheck.stop();
     if (!m_watcher.files().isEmpty())
@@ -888,6 +902,11 @@ QString PdfDocument::redoName() const
 
 bool PdfDocument::isModified() const
 {
+    return engine() && (m_doc->isModified() || m_differsFromDisk);
+}
+
+bool PdfDocument::isEdited() const
+{
     return engine() && m_doc->isModified();
 }
 
@@ -944,14 +963,15 @@ bool PdfDocument::deletePages(const QVariantList &pages)
 void PdfDocument::autosaveNow()
 {
     // Not in the middle of a drag: its end saves.
-    if (m_openChanges == 0 && canAutosave())
+    // Not over a version another app has just saved: the watcher reports it shortly.
+    if (m_openChanges == 0 && canAutosave() && !fileChangedSinceRead())
         save();
 }
 
 bool PdfDocument::save()
 {
     m_autosave.stop();
-    if (!engine() || !m_doc->isModified())
+    if (!engine() || !isModified())
         return true;
     QString error;
     if (!m_doc->save(m_source.toLocalFile(), &error)) {
@@ -962,6 +982,7 @@ bool PdfDocument::save()
     m_fileStamp = fileStamp();
     watchFile();
     setChangedOnDisk(false);
+    m_differsFromDisk = false;
     // The signatures are broken now, so later saves can't do further harm.
     setProtectsSignatures(false);
     emit historyChanged();
@@ -988,6 +1009,7 @@ bool PdfDocument::saveAs(const QUrl &url)
     m_fileStamp = fileStamp();
     watchFile();
     setChangedOnDisk(false);
+    m_differsFromDisk = false;
     setProtectsSignatures(false);
     emit sourceChanged();
     emit statusChanged(); // the title may be the file name
@@ -1042,7 +1064,7 @@ void PdfDocument::checkFile()
         m_fileCheck.start();
         return;
     }
-    if (m_status != Ready || (m_autoReload && !m_doc->isModified())) {
+    if (m_status != Ready || (m_autoReload && !isModified())) {
         reload();
         return;
     }
@@ -1071,6 +1093,7 @@ bool PdfDocument::reload()
     setProtectsSignatures(isSignedFile(path));
     watchFile();
     setChangedOnDisk(false);
+    m_differsFromDisk = false;
     if (m_doc->needsPassword() || m_status != Ready) {
         setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
     } else {
@@ -1091,11 +1114,12 @@ void PdfDocument::keepChanges()
 {
     if (!m_changedOnDisk)
         return;
-    // Their version is the one on disk now: only a later change is news.
+    // Their version is the one on disk now: only a later change is news. The version
+    // here differs from it, edited or not, so it counts as unsaved until saved over it.
     m_fileStamp = fileStamp();
     setChangedOnDisk(false);
-    if (isModified() && canAutosave())
-        save();
+    setDiffersFromDisk(true);
+    m_autosave.stop();
 }
 
 void PdfDocument::edited(int page)

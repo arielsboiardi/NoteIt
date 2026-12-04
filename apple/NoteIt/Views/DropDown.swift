@@ -6,12 +6,27 @@ extension View {
     /// elsewhere or Escape; on iPad it's a popover.
     func dropDown<Content: View>(isPresented: Binding<Bool>,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
+        let close = CloseDropDown { isPresented.wrappedValue = false }
         #if os(macOS)
-        background(DropDownAnchor(isPresented: isPresented, content: content))
+        return background(DropDownAnchor(isPresented: isPresented) {
+            content().environment(\.closeDropDown, close)
+        })
         #else
-        popover(isPresented: isPresented, arrowEdge: .bottom, content: content)
+        return popover(isPresented: isPresented, arrowEdge: .bottom) {
+            content().environment(\.closeDropDown, close)
+        }
         #endif
     }
+}
+
+/// Closes the drop-down a view is in (a menu row, once picked).
+struct CloseDropDown {
+    let action: () -> Void
+    func callAsFunction() { action() }
+}
+
+extension EnvironmentValues {
+    @Entry var closeDropDown = CloseDropDown {}
 }
 
 #if os(macOS)

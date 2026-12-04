@@ -178,7 +178,7 @@ private struct ViewTools: View {
                             help: "Hand: drag to move the page") {
                 editor.toggle(.hand)
             } menu: {
-                Toggle("Select Text Under the Pointer", isOn: $handSelectsText)
+                DropMenuRow("Select Text Under the Pointer", checked: handSelectsText) { handSelectsText.toggle() }
             }
 
             #if os(macOS)
@@ -186,32 +186,32 @@ private struct ViewTools: View {
                             help: "Loupe: magnify around the pointer (⌃⌘L)") {
                 editor.showsLoupe.toggle()
             } menu: {
-                Toggle("Show Loupe", isOn: $editor.showsLoupe)
-                Divider()
-                Picker("Shape", selection: $editor.loupeShape) {
-                    ForEach(LoupeShape.allCases) { shape in
-                        Label(shape.title, systemImage: shape.systemImage).tag(shape)
+                DropMenuRow("Show Loupe", checked: editor.showsLoupe) { editor.showsLoupe.toggle() }
+                DropMenuDivider()
+                DropMenuHeader("Shape")
+                ForEach(LoupeShape.allCases) { shape in
+                    DropMenuRow(shape.title, systemImage: shape.systemImage, checked: editor.loupeShape == shape) {
+                        editor.loupeShape = shape
                     }
                 }
-                .pickerStyle(.inline)
-                Picker("Magnification", selection: $editor.loupeMagnification) {
-                    ForEach(ReadingSettings.magnifications, id: \.self) { value in
-                        Text(value.formatted(.number.precision(.fractionLength(0...1))) + "×").tag(value)
+                DropMenuHeader("Magnification")
+                ForEach(ReadingSettings.magnifications, id: \.self) { value in
+                    DropMenuRow(value.formatted(.number.precision(.fractionLength(0...1))) + "×",
+                                  checked: editor.loupeMagnification == value) {
+                        editor.loupeMagnification = value
                     }
                 }
-                .pickerStyle(.inline)
             }
 
             SplitToolButton(systemImage: "circle.lefthalf.filled", isActive: editor.pageAppearance != .normal,
                             help: "Page colours: dark, sepia, solarized (⌃⌘I)") {
                 editor.togglePageAppearance()
             } menu: {
-                Picker("Page Colours", selection: $editor.pageAppearance) {
-                    ForEach(PageAppearance.allCases) { appearance in
-                        Text(appearance.title).tag(appearance)
+                ForEach(PageAppearance.allCases) { appearance in
+                    DropMenuRow(appearance.title, checked: editor.pageAppearance == appearance) {
+                        editor.pageAppearance = appearance
                     }
                 }
-                .pickerStyle(.inline)
             }
             #endif
         }
@@ -231,19 +231,14 @@ private struct SplitToolButton<MenuContent: View>: View {
             Button(action: action) { Image(systemName: systemImage).frame(width: 20) }
                 .buttonStyle(.chrome(active: isActive))
                 .help(help)
-            Menu {
-                menu()
-            } label: {
+            DropMenuButton(help: "Options", horizontalPadding: 2) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(.secondary)
                     .frame(width: 9, height: 20)
+            } content: {
+                menu()
             }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(ChromeButtonStyle(isActive: false, horizontalPadding: 2))
-            .fixedSize()
-            .help("Options")
         }
     }
 }
@@ -262,12 +257,12 @@ private struct AnnotateTools: View {
                                     help: "\(help(for: tool)): \(editor.penStroke.help)") {
                         editor.toggle(.ink)
                     } menu: {
-                        Picker("Stroke", selection: $editor.penStroke) {
-                            ForEach(PenStroke.allCases) { stroke in
-                                Label(stroke.title, systemImage: stroke.systemImage).tag(stroke)
+                        ForEach(PenStroke.allCases) { stroke in
+                            DropMenuRow(stroke.title, systemImage: stroke.systemImage,
+                                          checked: editor.penStroke == stroke) {
+                                editor.penStroke = stroke
                             }
                         }
-                        .pickerStyle(.inline)
                     }
                 } else if tool == .area {
                     AreaToolButton(editor: editor, help: help(for: tool))
@@ -435,32 +430,30 @@ private struct ZoomControl: View {
                     .help("Zoom Out")
             }
 
-            Menu {
-                if !showsButtons {
-                    Button("Zoom In") { editor.zoom(by: 1.25) }
-                    Button("Zoom Out") { editor.zoom(by: 0.8) }
-                    Divider()
-                }
-                Button("Fit Width") { editor.zoomToFit() }
-                Button("Actual Size") { editor.setZoom(1) }
-                Divider()
-                ForEach([50, 75, 100, 125, 150, 200, 300], id: \.self) { percent in
-                    Button("\(percent)%") { editor.setZoom(CGFloat(percent) / 100) }
-                }
-                if !showsButtons {
-                    // The layout button is hidden in narrow windows; the choice lives here then.
-                    Divider()
-                    PageLayoutPicker(editor: editor)
-                }
-            } label: {
+            DropMenuButton {
                 Text("\(editor.zoomPercent)%")
                     .font(.system(size: 13).monospacedDigit())
                     .frame(minWidth: 44)
+            } content: {
+                if !showsButtons {
+                    DropMenuRow("Zoom In") { editor.zoom(by: 1.25) }
+                    DropMenuRow("Zoom Out") { editor.zoom(by: 0.8) }
+                    DropMenuDivider()
+                }
+                DropMenuRow("Fit Width") { editor.zoomToFit() }
+                DropMenuRow("Actual Size") { editor.setZoom(1) }
+                DropMenuDivider()
+                ForEach([50, 75, 100, 125, 150, 200, 300], id: \.self) { percent in
+                    DropMenuRow("\(percent)%", checked: editor.zoomPercent == percent) {
+                        editor.setZoom(CGFloat(percent) / 100)
+                    }
+                }
+                if !showsButtons {
+                    // The layout button is hidden in narrow windows; the choice lives here then.
+                    DropMenuDivider()
+                    PageLayoutRows(editor: editor)
+                }
             }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(.chrome)
-            .fixedSize()
 
             if showsButtons {
                 Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus") }
@@ -477,30 +470,24 @@ private struct PageLayoutButton: View {
     @ObservedObject var editor: EditorState
 
     var body: some View {
-        Menu {
-            PageLayoutPicker(editor: editor)
-        } label: {
+        DropMenuButton(help: "Page Layout: \(editor.pageLayout.title)") {
             Image(systemName: editor.pageLayout.systemImage)
                 .frame(width: 20)
+        } content: {
+            PageLayoutRows(editor: editor)
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.chrome)
-        .fixedSize()
-        .help("Page Layout: \(editor.pageLayout.title)")
     }
 }
 
 /// The three page layouts as a checkmarked list, for menus.
-struct PageLayoutPicker: View {
+struct PageLayoutRows: View {
     @ObservedObject var editor: EditorState
 
     var body: some View {
-        Picker("Page Layout", selection: $editor.pageLayout) {
-            ForEach(PageLayout.allCases) { layout in
-                Label(layout.title, systemImage: layout.systemImage).tag(layout)
+        ForEach(PageLayout.allCases) { layout in
+            DropMenuRow(layout.title, systemImage: layout.systemImage, checked: editor.pageLayout == layout) {
+                editor.pageLayout = layout
             }
         }
-        .pickerStyle(.inline)
     }
 }

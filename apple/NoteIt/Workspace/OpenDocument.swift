@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import PDFKit
+import UniformTypeIdentifiers
 
 /// A PDF open in a tab.
 ///
@@ -141,37 +142,65 @@ final class OpenDocument: ObservableObject, Identifiable {
             return !hasUnsavedChanges
         }
         let theirs = changedOnDisk || differsFromDisk || fileChangedSinceRead
+        // When another app changed the file too, a copy keeps both versions.
+        let buttons = [protectsSignatures ? "Save Anyway" : "Save"]
+            + (theirs ? ["Save a Copy…"] : []) + ["Don't Save", "Cancel"]
         let alert: NSAlert
         if protectsSignatures {
             alert = signatureAlert(
                 message: "Do you want to save the changes you made to “\(title)”?",
-                buttons: ["Save Anyway", "Don't Save", "Cancel"])
+                buttons: buttons)
         } else {
             alert = NSAlert()
             if theirs && !isEdited {
                 alert.messageText = "“\(title)” was changed by another app. Do you want to save the version shown here?"
-                alert.informativeText = "Saving replaces the file's version with the one shown here. "
-                    + "Don't Save keeps the file as the other app saved it."
+                alert.informativeText = "Saving replaces the file's version with the one shown here; "
+                    + "a copy keeps both. Don't Save keeps the file as the other app saved it."
             } else {
                 alert.messageText = "Do you want to save the changes you made to “\(title)”?"
                 alert.informativeText = theirs
-                    ? "Another app changed the file too. Saving replaces its version with yours."
+                    ? "Another app changed the file too. Saving replaces its version with yours; a copy keeps both."
                     : "Your changes will be lost if you don't save them."
             }
-            ["Save", "Don't Save", "Cancel"].forEach { alert.addButton(withTitle: $0) }
+            buttons.forEach { alert.addButton(withTitle: $0) }
         }
         // ⌘D for Don't Save, as in other Mac apps.
-        alert.buttons[1].keyEquivalent = "d"
-        alert.buttons[1].keyEquivalentModifierMask = .command
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
+        let dontSave = buttons.firstIndex(of: "Don't Save")!
+        alert.buttons[dontSave].keyEquivalent = "d"
+        alert.buttons[dontSave].keyEquivalentModifierMask = .command
+        let chosen = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        switch buttons[chosen] {
+        case "Save", "Save Anyway":
             writeChanges()
             return !hasUnsavedChanges
-        case .alertSecondButtonReturn:
+        case "Save a Copy…":
+            return saveCopyBeforeClosing()
+        case "Don't Save":
             return true
         default:
             return false
         }
+    }
+
+    /// Asks where to put a copy of the version shown here, which leaves the file as the
+    /// other app saved it. Returns false if the user cancelled or the copy failed.
+    private func saveCopyBeforeClosing() -> Bool {
+        let panel = NSSavePanel()
+        panel.title = "Save a Copy"
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.directoryURL = url.deletingLastPathComponent()
+        panel.nameFieldStringValue = title + " copy.pdf"
+        guard panel.runModal() == .OK, let copyURL = panel.url else { return false }
+        if let error = saveCopy(to: copyURL) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "The copy couldn't be saved."
+            alert.informativeText = error
+            alert.runModal()
+            return false
+        }
+        return true
     }
 
     private func signatureAlert(message: String, buttons: [String]) -> NSAlert {

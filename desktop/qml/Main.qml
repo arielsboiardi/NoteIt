@@ -155,23 +155,31 @@ ApplicationWindow {
         const informative = doc.protectsSignatures
             ? qsTr("This document is digitally signed. Saving changes makes its signatures invalid.")
             : theirs && !doc.edited
-            ? qsTr("Saving replaces the file's version with the one shown here. Don't Save keeps the file as the other app saved it.")
+            ? qsTr("Saving replaces the file's version with the one shown here; a copy keeps both. Don't Save keeps the file as the other app saved it.")
             : theirs
-            ? qsTr("Another app changed the file too. Saving replaces its version with yours.")
+            ? qsTr("Another app changed the file too. Saving replaces its version with yours; a copy keeps both.")
             : qsTr("Your changes will be lost if you don't save them.")
+        // When another app changed the file too, a copy keeps both versions.
+        const save = doc.protectsSignatures ? qsTr("Save Anyway") : qsTr("Save")
+        const copy = qsTr("Save a Copy…")
+        const dontSave = qsTr("Don't Save")
+        const buttons = theirs ? [save, copy, dontSave, qsTr("Cancel")] : [save, dontSave, qsTr("Cancel")]
         alert({
             message: theirs && !doc.edited
                 ? qsTr("“%1” was changed by another app. Do you want to save the version shown here?").arg(doc.fileName)
                 : qsTr("Do you want to save the changes you made to “%1”?").arg(doc.fileName),
             informative: informative,
-            buttons: [qsTr("Save"), qsTr("Don't Save"), qsTr("Cancel")],
-            cancelIndex: 2,
-            commandDIndex: 1,
+            buttons: buttons,
+            cancelIndex: buttons.length - 1,
+            commandDIndex: buttons.indexOf(dontSave),
             warning: doc.protectsSignatures
         }, index => {
-            if (index === 0 && doc.save())
+            const chosen = buttons[index]
+            if (chosen === save && doc.save())
                 proceed()
-            else if (index === 1)
+            else if (chosen === copy)
+                saveDocumentAs(doc, true, saved => saved ? proceed() : cancelled())
+            else if (chosen === dontSave)
                 proceed()
             else
                 cancelled()
@@ -194,11 +202,13 @@ ApplicationWindow {
     }
 
     /// File ▸ Save As… (the document moves to the new file) or Save a Copy… (it stays).
-    function saveDocumentAs(doc, copy) {
+    /// `finished`, if given, learns whether the file was written.
+    function saveDocumentAs(doc, copy, finished) {
         if (!doc)
             return
         saveDialog.document = doc
         saveDialog.copy = copy
+        saveDialog.finished = finished || null
         const path = doc.filePath
         const folder = path.substring(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")))
         saveDialog.currentFolder = Platform.fileUrl(folder)
@@ -210,11 +220,17 @@ ApplicationWindow {
         id: saveDialog
         property PdfDocument document
         property bool copy: false
+        property var finished: null
         title: copy ? qsTr("Save a Copy") : qsTr("Save As")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "pdf"
         nameFilters: [qsTr("PDF documents (*.pdf)")]
-        onAccepted: copy ? document.saveCopy(selectedFile) : document.saveAs(selectedFile)
+        onAccepted: {
+            const saved = copy ? document.saveCopy(selectedFile) : document.saveAs(selectedFile)
+            if (finished)
+                finished(saved)
+        }
+        onRejected: if (finished) finished(false)
     }
 
     PreferencesWindow {

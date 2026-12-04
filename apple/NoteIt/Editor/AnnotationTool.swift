@@ -68,9 +68,6 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     var usesWidth: Bool { self == .ink || self == .area }
     /// Tools that draw by dragging on the page (rather than selecting text).
     var drawsByDragging: Bool { self == .ink || self == .area }
-    /// PDFKit doesn't save annotation opacity (/CA), so it isn't offered yet.
-    /// Highlights don't need it: readers blend them with the text underneath.
-    var usesOpacity: Bool { false }
 
     var shortcut: KeyEquivalent? {
         switch self {
@@ -124,12 +121,16 @@ enum PenStroke: String, CaseIterable, Identifiable {
     }
 }
 
-/// Colour, opacity and line width for a tool. Each tool remembers its own.
+/// Colour, opacity and line width for a tool. Each tool remembers its own. The area
+/// tool also has its outline and fill (one of them, at least) and the fill's opacity.
 struct ToolStyle: Equatable {
     /// A palette colour or any colour picked with the colour picker.
     var color: PlatformColor
     var opacity: Double = 1
     var width: CGFloat
+    var outline = true
+    var fill = false
+    var fillOpacity: Double = 0.5
 
     init(_ preset: MarkupColor, width: CGFloat) {
         color = preset.platformColor
@@ -137,6 +138,19 @@ struct ToolStyle: Equatable {
     }
 
     var platformColor: PlatformColor { color.withAlphaComponent(opacity) }
+
+    /// The area tool's icon: outlined, filled, or both.
+    var areaSystemImage: String {
+        !fill ? "rectangle.dashed" : outline ? "rectangle.inset.filled" : "rectangle.fill"
+    }
+
+    /// Gives a new annotation this style's opacity and, for an area, its fill and outline.
+    func apply(to annotation: PDFAnnotation) {
+        annotation.setOpacity(opacity)
+        guard annotation.isArea else { return }
+        if fill { annotation.setFill(true, opacity: fillOpacity) }
+        if fill && !outline { annotation.setOutline(false, width: width) }
+    }
 }
 
 /// Preset colours offered as dots; any other colour comes from the colour picker.

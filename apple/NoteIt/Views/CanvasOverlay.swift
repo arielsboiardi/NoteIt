@@ -308,10 +308,12 @@ private struct LoupeLens: View {
     }
 }
 
-/// Shown above a clicked annotation: its colour, its note, and delete.
+/// Shown above a clicked annotation: its colour, its thickness and opacity (and an
+/// area's outline and fill), its note, and delete.
 private struct AnnotationBar: View {
     @ObservedObject var editor: EditorState
     let annotation: PDFAnnotation
+    @State private var showsStyle = false
 
     var body: some View {
         let _ = editor.revision // refresh after colour or note changes
@@ -319,29 +321,21 @@ private struct AnnotationBar: View {
         HStack(spacing: 2) {
             ColorDots(selection: annotation.color, size: 15) { color in
                 editor.edit(annotation, actionName: "Change Color") {
-                    $0.color = color.withAlphaComponent($0.color.alphaValue)
+                    $0.color = color
+                    $0.applyStoredStyle()
                 }
             }
             .padding(.horizontal, 4)
 
             Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
 
-            if annotation.supportsWidth {
-                Menu {
-                    ForEach([1.0, 2.0, 4.0, 8.0] as [CGFloat], id: \.self) { width in
-                        Toggle("\(Int(width)) pt", isOn: Binding(
-                            get: { annotation.lineWidth == width },
-                            set: { _ in
-                                editor.edit(annotation, actionName: "Change Thickness") { $0.setLineWidth(width) }
-                            }))
-                    }
-                } label: {
-                    Image(systemName: "lineweight")
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.chrome)
-                .fixedSize()
-                .help("Thickness")
+            Button { showsStyle.toggle() } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .buttonStyle(.chrome(active: showsStyle))
+            .help(annotation.supportsWidth ? "Thickness and Opacity" : "Opacity")
+            .popover(isPresented: $showsStyle, arrowEdge: .bottom) {
+                AnnotationStyle(editor: editor, annotation: annotation).padding(14)
             }
 
             Button {
@@ -460,5 +454,45 @@ private struct PostItShape: Shape {
         p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         p.closeSubpath()
         return p
+    }
+}
+
+/// A selected annotation's thickness, opacity and (an area's) outline and fill.
+private struct AnnotationStyle: View {
+    @ObservedObject var editor: EditorState
+    let annotation: PDFAnnotation
+
+    var body: some View {
+        let _ = editor.revision // refresh after changes
+        let areaStyle = editor.style(for: .area)
+        StyleControls(
+            showsWidth: annotation.supportsWidth,
+            showsArea: annotation.isArea,
+            lineWidth: annotation.lineWidth,
+            opacity: Double(annotation.opacity),
+            outlined: annotation.hasOutline,
+            filled: annotation.isFilled,
+            // Not filled yet: the Area tool's fill opacity.
+            fillOpacity: annotation.isFilled ? Double(annotation.fillOpacity) : areaStyle.fillOpacity,
+            onWidth: { width in
+                editor.edit(annotation, actionName: "Change Thickness") { $0.changeLineWidth(width) }
+            },
+            onOpacity: { opacity in
+                editor.edit(annotation, actionName: "Change Opacity") { $0.setOpacity(opacity) }
+            },
+            // Back on, the outline takes the Area tool's thickness.
+            onOutline: { outlined in
+                editor.edit(annotation, actionName: outlined ? "Add Outline" : "Remove Outline") {
+                    $0.setOutline(outlined, width: areaStyle.width)
+                }
+            },
+            onFill: { filled in
+                editor.edit(annotation, actionName: filled ? "Add Fill" : "Remove Fill") {
+                    $0.setFill(filled, opacity: areaStyle.fillOpacity)
+                }
+            },
+            onFillOpacity: { opacity in
+                editor.edit(annotation, actionName: "Change Fill") { $0.setFill(true, opacity: opacity) }
+            })
     }
 }

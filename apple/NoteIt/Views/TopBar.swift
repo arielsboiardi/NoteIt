@@ -269,6 +269,19 @@ private struct AnnotateTools: View {
                         }
                         .pickerStyle(.inline)
                     }
+                } else if tool == .area {
+                    // The Area tool draws an outline, a fill, or both.
+                    SplitToolButton(systemImage: areaStyle.areaSystemImage, isActive: editor.tool == .area,
+                                    help: help(for: tool)) {
+                        editor.toggle(.area)
+                    } menu: {
+                        Toggle("Outline", isOn: areaBinding(\.outline))
+                        Toggle("Fill", isOn: areaBinding(\.fill))
+                    }
+                    if editor.tool == .area {
+                        areaToggle(\.outline, systemImage: "rectangle.dashed", title: "Outline")
+                        areaToggle(\.fill, systemImage: "rectangle.fill", title: "Fill")
+                    }
                 } else {
                     Button { editor.toggle(tool) } label: { Image(systemName: tool.systemImage).frame(width: 20) }
                         .buttonStyle(.chrome(active: editor.tool == tool))
@@ -284,11 +297,34 @@ private struct AnnotateTools: View {
                     .frame(width: 20)
             }
             .buttonStyle(.chrome(active: showsStyle))
-            .help("Colour and thickness")
+            .help("Colour, thickness and opacity")
             .popover(isPresented: $showsStyle, arrowEdge: .bottom) {
                 StylePopover(editor: editor, tool: styledTool)
             }
         }
+    }
+
+    private var areaStyle: ToolStyle { editor.style(for: .area) }
+
+    /// Turns the Area tool's outline or fill on or off, and picks the tool. An area keeps
+    /// one of them: the last one on stays on.
+    private func setArea(_ key: WritableKeyPath<ToolStyle, Bool>, _ on: Bool) {
+        var updated = areaStyle
+        updated[keyPath: key] = on
+        guard updated.outline || updated.fill else { return }
+        editor.setStyle(updated, for: .area)
+        if editor.tool != .area { editor.toggle(.area) }
+    }
+
+    private func areaBinding(_ key: WritableKeyPath<ToolStyle, Bool>) -> Binding<Bool> {
+        Binding(get: { areaStyle[keyPath: key] }, set: { setArea(key, $0) })
+    }
+
+    private func areaToggle(_ key: WritableKeyPath<ToolStyle, Bool>, systemImage: String, title: String) -> some View {
+        let on = areaStyle[keyPath: key]
+        return Button { setArea(key, !on) } label: { Image(systemName: systemImage).frame(width: 20) }
+            .buttonStyle(.chrome(active: on))
+            .help("\(title): \(on ? "on" : "off")")
     }
 
     private func help(for tool: AnnotationTool) -> String {
@@ -304,6 +340,12 @@ private struct StylePopover: View {
     @ObservedObject var editor: EditorState
     let tool: AnnotationTool
 
+    private func change(_ update: (inout ToolStyle) -> Void) {
+        var style = editor.style(for: tool)
+        update(&style)
+        editor.setStyle(style, for: tool)
+    }
+
     var body: some View {
         let style = editor.style(for: tool)
         VStack(alignment: .leading, spacing: 12) {
@@ -313,24 +355,19 @@ private struct StylePopover: View {
                 updated.color = color
                 editor.setStyle(updated, for: tool)
             }
-            if tool.usesWidth {
-                SectionLabel("Thickness")
-                HStack(spacing: 4) {
-                    ForEach([1.0, 2.0, 4.0, 8.0] as [CGFloat], id: \.self) { width in
-                        Button {
-                            var updated = style
-                            updated.width = width
-                            editor.setStyle(updated, for: tool)
-                        } label: {
-                            Circle().fill(Color.primary)
-                                .frame(width: 3 + width, height: 3 + width)
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.chrome(active: style.width == width))
-                        .help("\(Int(width)) pt")
-                    }
-                }
-            }
+            StyleControls(
+                showsWidth: tool.usesWidth,
+                showsArea: tool == .area,
+                lineWidth: style.width,
+                opacity: style.opacity,
+                outlined: style.outline,
+                filled: style.fill,
+                fillOpacity: style.fillOpacity,
+                onWidth: { width in change { $0.width = width } },
+                onOpacity: { opacity in change { $0.opacity = opacity } },
+                onOutline: { outlined in change { $0.outline = outlined } },
+                onFill: { filled in change { $0.fill = filled } },
+                onFillOpacity: { opacity in change { $0.fillOpacity = opacity } })
         }
         .padding(14)
     }

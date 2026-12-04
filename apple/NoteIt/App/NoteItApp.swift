@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Workspace.shared.saveAll()
+        guard Workspace.shared.saveAllBeforeQuitting() else { return .terminateCancel }
         Workspace.shared.persistSession()
         return .terminateNow
     }

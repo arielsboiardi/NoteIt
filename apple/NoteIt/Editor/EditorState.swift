@@ -135,6 +135,11 @@ final class EditorState: ObservableObject {
         }
     }
 
+    /// Whether the Pen draws freehand or places the points of a smooth line.
+    @Published var penStroke: PenStroke = .freehand {
+        didSet { if penStroke != oldValue { pdfView?.finishLine() } }
+    }
+
     @Published private var styles: [AnnotationTool: ToolStyle] =
         Dictionary(uniqueKeysWithValues: AnnotationTool.allCases.map { ($0, $0.defaultStyle) })
 
@@ -195,6 +200,8 @@ final class EditorState: ObservableObject {
     /// The document's PDF view, created on first use.
     func hostedPDFView() -> AnnotatingPDFView {
         if let view = pdfView { return view }
+        // Sticky notes are drawn as the app's post-it rather than PDFKit's icon.
+        StickyNoteDrawing.install()
         let view = AnnotatingPDFView()
         view.document = document
         applyPageLayout(to: view)
@@ -432,6 +439,7 @@ final class EditorState: ObservableObject {
             }
         }
         overlay.updateMarkupEnds(markupEnds)
+        overlay.updateLinePoints(view.linePointHandles())
 
         var lines: [CGRect] = []
         if let selection = view.currentSelection,
@@ -594,6 +602,17 @@ final class EditorState: ObservableObject {
               let ink = AnnotationFactory.ink(points: points, color: style.platformColor, width: style.width)
         else { return }
         add([(page, ink)], actionName: "Draw")
+    }
+
+    /// Adds a smooth line through `points` (page coordinates) and selects it, so its
+    /// points can be moved straight away.
+    func addLine(through points: [CGPoint], on page: PDFPage) {
+        let style = style(for: .ink)
+        guard points.count > 1,
+              let line = AnnotationFactory.line(through: points, color: style.platformColor, width: style.width)
+        else { return }
+        add([(page, line)], actionName: "Draw Line")
+        selectedAnnotation = line
     }
 
     /// Marks an area of the page (page coordinates) with an outlined rectangle.
@@ -808,6 +827,8 @@ struct AnnotationSnapshot: Equatable {
     let lineWidth: CGFloat
     /// Text markup's quad points: the marked range.
     let quadPoints: [CGPoint]?
+    /// The points a Line passes through.
+    let splinePoints: [CGPoint]?
 
     init(_ annotation: PDFAnnotation) {
         bounds = annotation.bounds
@@ -815,6 +836,7 @@ struct AnnotationSnapshot: Equatable {
         contents = annotation.contents
         lineWidth = annotation.lineWidth
         quadPoints = annotation.isTextMarkup ? annotation.quadrilateralPoints?.map(\.pdfPoint) : nil
+        splinePoints = annotation.splinePoints
     }
 
     func apply(to annotation: PDFAnnotation) {
@@ -823,6 +845,7 @@ struct AnnotationSnapshot: Equatable {
         annotation.color = color
         annotation.contents = contents
         if annotation.supportsWidth { annotation.setLineWidth(lineWidth) }
+        if let splinePoints { AnnotationFactory.setSpline(splinePoints, of: annotation) }
         annotation.refreshAppearance()
     }
 }
@@ -844,6 +867,13 @@ final class OverlayState: ObservableObject {
 
     func updateMarkupEnds(_ ends: MarkupEnds?) {
         if ends != markupEnds { markupEnds = ends }
+    }
+
+    /// The points of the selected Line, or of the line being drawn, and its colour.
+    @Published private(set) var linePoints: LinePoints?
+
+    func updateLinePoints(_ points: LinePoints?) {
+        if points != linePoints { linePoints = points }
     }
 
     func updateNoteCard(_ anchor: CGRect?) {
@@ -874,6 +904,12 @@ final class OverlayState: ObservableObject {
 struct MarkupEnds: Equatable {
     let start: CGRect
     let end: CGRect
+}
+
+/// Handles on the points of a Line (overlay coordinates).
+struct LinePoints: Equatable {
+    let points: [CGPoint]
+    let color: PlatformColor
 }
 
 /// A post-it beside the page for an annotation that has a note.

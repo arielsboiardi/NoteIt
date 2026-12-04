@@ -127,11 +127,16 @@ private struct DocumentTab: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hovering = $0 }
-        .help(document.saveError.map { "Couldn't save: \($0)" } ?? document.url.path)
+        .help(document.saveError.map { "Couldn't save: \($0)" } ?? helpText)
         .contextMenu {
             Button("Close Tab", action: close)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([document.url]) }
         }
+    }
+
+    private var helpText: String {
+        guard document.protectsSignatures else { return document.url.path }
+        return document.url.path + "\nDigitally signed: changes are saved only when you choose Save (⌘S)."
     }
 
     /// × on hover; a dot while there are unsaved changes; a warning if saving failed.

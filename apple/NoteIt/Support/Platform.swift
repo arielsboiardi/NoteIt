@@ -99,6 +99,10 @@ extension PDFAnnotation {
             let inner = bounds.insetBy(dx: lineWidth + reach, dy: lineWidth + reach)
             return outer.contains(point) && !(inner.width > 0 && inner.height > 0 && inner.contains(point))
         }
+        // A Line is hit near the curve, so text around it stays selectable.
+        if let points = splinePoints {
+            return Spline.distance(from: point, toPolyline: Spline.samples(through: points)) <= tolerance + lineWidth / 2
+        }
         return lineRects.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
     }
 
@@ -138,6 +142,8 @@ extension PDFAnnotation {
         newBorder.lineWidth = width
         border = newBorder
         paths?.forEach { $0.lineWidth = width }
+        // Refit a Line's bounds to the new width.
+        if let points = splinePoints { AnnotationFactory.setSpline(points, of: self) }
     }
 
     var displayName: String {
@@ -148,7 +154,7 @@ extension PDFAnnotation {
         case "Squiggly": "Squiggly"
         case "Text": "Note"
         case "FreeText": "Text Box"
-        case "Ink": "Drawing"
+        case "Ink": isSpline ? "Line" : "Drawing"
         case "Square": "Area"
         case "Circle": "Oval"
         case "Line": "Line"
@@ -163,7 +169,7 @@ extension PDFAnnotation {
         case "StrikeOut": "strikethrough"
         case "Text": "note.text"
         case "FreeText": "textformat"
-        case "Ink": "scribble"
+        case "Ink": isSpline ? PenStroke.line.systemImage : "scribble"
         case "Square": "rectangle.dashed"
         default: "pencil"
         }

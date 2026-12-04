@@ -71,6 +71,20 @@ struct CanvasOverlay: View {
             .allowsHitTesting(false)
         }
 
+        // The points of a Line, selected or being drawn (dragging them is handled by the
+        // PDF view).
+        if let line = overlay.linePoints {
+            ForEach(Array(line.points.enumerated()), id: \.offset) { _, point in
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().stroke(Color(line.color.withAlphaComponent(1)), lineWidth: 2))
+                    .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+                    .frame(width: 9, height: 9)
+                    .position(point)
+            }
+            .allowsHitTesting(false)
+        }
+
         // Range handles on selected text markup (dragging them is handled by the PDF view):
         // a bracket-like bar at the start and at the end.
         if let ends = overlay.markupEnds, let color = editor.selectedAnnotation?.color {

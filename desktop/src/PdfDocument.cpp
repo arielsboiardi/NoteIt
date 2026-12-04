@@ -6,6 +6,7 @@
 #include "engine/MuDocument.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QRegularExpression>
@@ -18,9 +19,9 @@ namespace {
 /// Seconds of quiet after an edit before it is written to the file.
 constexpr int kAutosaveDelay = 1500;
 /// Milliseconds after a change on disk before it is looked at.
-constexpr int kFileSettleDelay = 400;
+constexpr int kFileSettleDelay = 120;
 /// How often to look again for a file that is gone (being replaced, say), before giving up.
-constexpr int kFileRetries = 20;
+constexpr int kFileRetries = 60;
 } // namespace
 
 PdfDocument::PdfDocument(QObject *parent)
@@ -28,11 +29,7 @@ PdfDocument::PdfDocument(QObject *parent)
 {
     m_autosave.setSingleShot(true);
     m_autosave.setInterval(kAutosaveDelay);
-    connect(&m_autosave, &QTimer::timeout, this, [this] {
-        // Not in the middle of a drag: its end saves.
-        if (m_openChanges == 0)
-            save();
-    });
+    connect(&m_autosave, &QTimer::timeout, this, &PdfDocument::autosaveNow);
 
     // A change on disk is looked at once it settles (an app saving may write in steps).
     m_fileCheck.setSingleShot(true);
@@ -74,8 +71,66 @@ void PdfDocument::setSource(const QUrl &source)
     }
     m_docId = DocumentRegistry::add(m_doc);
     m_fileStamp = fileStamp();
+    setProtectsSignatures(isSignedFile(source.toLocalFile()));
     watchFile();
     setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
+}
+
+void PdfDocument::setAutosave(bool autosave)
+{
+    if (autosave == m_autosaveEnabled)
+        return;
+    m_autosaveEnabled = autosave;
+    emit autosaveChanged();
+    if (!autosave)
+        m_autosave.stop();
+    else if (isModified())
+        m_autosave.start();
+}
+
+void PdfDocument::setAutoReload(bool autoReload)
+{
+    if (autoReload == m_autoReload)
+        return;
+    m_autoReload = autoReload;
+    emit autoReloadChanged();
+}
+
+void PdfDocument::setChangedOnDisk(bool changed)
+{
+    if (changed == m_changedOnDisk)
+        return;
+    m_changedOnDisk = changed;
+    emit changedOnDiskChanged();
+}
+
+void PdfDocument::setProtectsSignatures(bool protects)
+{
+    if (protects == m_protectsSignatures)
+        return;
+    m_protectsSignatures = protects;
+    emit protectsSignaturesChanged();
+}
+
+bool PdfDocument::isSignedFile(const QString &path)
+{
+    // Every signature dictionary has a `/ByteRange [...]` naming the bytes it covers. It
+    // can't be in a compressed object stream (the signed bytes must be readable as they
+    // are), so searching the raw bytes finds every signature. Empty signature fields
+    // have no signature dictionary and don't count.
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray data = file.readAll();
+    static const QByteArray key("/ByteRange");
+    for (qsizetype at = data.indexOf(key); at >= 0; at = data.indexOf(key, at + key.size())) {
+        qsizetype i = at + key.size();
+        while (i < data.size() && QByteArrayView("\0 \t\r\n\f", 6).contains(data[i]))
+            ++i;
+        if (i < data.size() && data[i] == '[')
+            return true;
+    }
+    return false;
 }
 
 bool PdfDocument::unlock(const QString &password)
@@ -122,17 +177,15 @@ void PdfDocument::close()
     m_annotationLists.clear();
     while (m_openChanges > 0)
         endChanges();
-    // Not over a version changed on disk that the user hasn't chosen to replace.
-    if (m_doc && m_status == Ready && m_doc->isModified() && !m_changedOnDisk)
+    // With autosave only (otherwise the user was asked), and not over a signed file or a
+    // version changed on disk that the user hasn't chosen to replace.
+    if (m_doc && m_status == Ready && m_doc->isModified() && canAutosave())
         save();
     m_autosave.stop();
     m_fileCheck.stop();
     if (!m_watcher.files().isEmpty())
         m_watcher.removePaths(m_watcher.files());
-    if (m_changedOnDisk) {
-        m_changedOnDisk = false;
-        emit changedOnDiskChanged();
-    }
+    setChangedOnDisk(false);
     if (m_docId)
         DocumentRegistry::remove(m_docId);
     m_docId = 0;
@@ -755,7 +808,7 @@ void PdfDocument::endChanges()
         m_doc->endChanges();
     if (m_openChanges == 0) {
         emit historyChanged();
-        if (m_doc && m_doc->isModified())
+        if (m_doc && m_doc->isModified() && canAutosave())
             m_autosave.start();
     }
 }
@@ -835,14 +888,18 @@ bool PdfDocument::deletePages(const QVariantList &pages)
     return ok;
 }
 
+void PdfDocument::autosaveNow()
+{
+    // Not in the middle of a drag: its end saves.
+    if (m_openChanges == 0 && canAutosave())
+        save();
+}
+
 bool PdfDocument::save()
 {
     m_autosave.stop();
     if (!engine() || !m_doc->isModified())
         return true;
-    // The file changed on disk: nothing is written over it until the user chooses.
-    if (m_changedOnDisk)
-        return false;
     QString error;
     if (!m_doc->save(m_source.toLocalFile(), &error)) {
         emit saveFailed(error.isEmpty() ? tr("The file could not be saved.") : error);
@@ -851,7 +908,49 @@ bool PdfDocument::save()
     // Our own write isn't a change on disk. The file was replaced, so watch the new one.
     m_fileStamp = fileStamp();
     watchFile();
+    setChangedOnDisk(false);
+    // The signatures are broken now, so later saves can't do further harm.
+    setProtectsSignatures(false);
     emit historyChanged();
+    return true;
+}
+
+bool PdfDocument::saveAs(const QUrl &url)
+{
+    if (!engine() || !url.isLocalFile())
+        return false;
+    const QString path = url.toLocalFile();
+    if (QFileInfo(path) == QFileInfo(m_source.toLocalFile()))
+        return save();
+    m_autosave.stop();
+    QString error;
+    if (!m_doc->save(path, &error)) {
+        emit saveFailed(error.isEmpty() ? tr("The file could not be saved.") : error);
+        return false;
+    }
+    // The document is the new file's now: watch that one instead.
+    if (!m_watcher.files().isEmpty())
+        m_watcher.removePaths(m_watcher.files());
+    m_source = QUrl::fromLocalFile(path);
+    m_fileStamp = fileStamp();
+    watchFile();
+    setChangedOnDisk(false);
+    setProtectsSignatures(false);
+    emit sourceChanged();
+    emit statusChanged(); // the title may be the file name
+    emit historyChanged();
+    return true;
+}
+
+bool PdfDocument::saveCopy(const QUrl &url)
+{
+    if (!engine() || !url.isLocalFile())
+        return false;
+    QString error;
+    if (!m_doc->save(url.toLocalFile(), &error, false)) {
+        emit saveFailed(error.isEmpty() ? tr("The copy could not be saved.") : error);
+        return false;
+    }
     return true;
 }
 
@@ -890,13 +989,12 @@ void PdfDocument::checkFile()
         m_fileCheck.start();
         return;
     }
-    if (m_status != Ready || !m_doc->isModified()) {
+    if (m_status != Ready || (m_autoReload && !m_doc->isModified())) {
         reload();
         return;
     }
     m_autosave.stop();
-    m_changedOnDisk = true;
-    emit changedOnDiskChanged();
+    setChangedOnDisk(true);
 }
 
 bool PdfDocument::reload()
@@ -917,11 +1015,9 @@ bool PdfDocument::reload()
     m_doc = std::move(doc);
     m_docId = DocumentRegistry::add(m_doc);
     m_fileStamp = fileStamp();
+    setProtectsSignatures(isSignedFile(path));
     watchFile();
-    if (m_changedOnDisk) {
-        m_changedOnDisk = false;
-        emit changedOnDiskChanged();
-    }
+    setChangedOnDisk(false);
     if (m_doc->needsPassword() || m_status != Ready) {
         setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
     } else {
@@ -942,9 +1038,11 @@ void PdfDocument::keepChanges()
 {
     if (!m_changedOnDisk)
         return;
-    m_changedOnDisk = false;
-    emit changedOnDiskChanged();
-    save();
+    // Their version is the one on disk now: only a later change is news.
+    m_fileStamp = fileStamp();
+    setChangedOnDisk(false);
+    if (isModified() && canAutosave())
+        save();
 }
 
 void PdfDocument::edited(int page)
@@ -956,6 +1054,7 @@ void PdfDocument::edited(int page)
     // During a drag, once at its end.
     if (m_openChanges == 0) {
         emit historyChanged();
-        m_autosave.start();
+        if (canAutosave())
+            m_autosave.start();
     }
 }

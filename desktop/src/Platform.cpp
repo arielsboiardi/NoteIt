@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Platform.h"
 
+#ifdef Q_OS_MACOS
+#include "MacAlert.h"
+#endif
+
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QKeySequence>
@@ -31,6 +36,24 @@ bool Platform::isMac()
 #else
     return false;
 #endif
+}
+
+bool Platform::nativeAlerts()
+{
+    // Not in the tests' offscreen windows, nor when trying another system's interface.
+    return isMac() && QGuiApplication::platformName() == QLatin1String("cocoa");
+}
+
+int Platform::alert(const QString &message, const QString &informativeText, const QStringList &buttons,
+                    bool warning, int commandDIndex)
+{
+#ifdef Q_OS_MACOS
+    if (nativeAlerts())
+        return MacAlert::run(message, informativeText, buttons, warning, commandDIndex);
+#else
+    Q_UNUSED(message) Q_UNUSED(informativeText) Q_UNUSED(buttons) Q_UNUSED(warning) Q_UNUSED(commandDIndex)
+#endif
+    return -1;
 }
 
 QString Platform::windowButtons()

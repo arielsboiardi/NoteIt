@@ -87,6 +87,10 @@ struct WorkspaceCommands: Commands {
                 .keyboardShortcut("w")
             Button("Save") { workspace.activeDocument?.save() }
                 .keyboardShortcut("s")
+            Button("Save As…") { workspace.showSavePanel(copy: false) }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+            Button("Save a Copy…") { workspace.showSavePanel(copy: true) }
+                .keyboardShortcut("s", modifiers: [.command, .shift, .option])
             Divider()
             Button("Document Info…") { openWindow(id: AppDelegate.documentInfoWindowID) }
                 .keyboardShortcut("i")

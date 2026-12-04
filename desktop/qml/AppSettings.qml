@@ -22,6 +22,12 @@ QtObject {
     property string lastPageAppearance: "dark"
     /// "single", "twoUp" or "twoUpCover".
     property string pageLayout: "single"
+    /// Save changes shortly after they're made. Off: changes wait for Save, and closing
+    /// asks about them. Signed PDFs are never saved automatically.
+    property bool autosave: false
+    /// Read a file again when another app changes it (if nothing here is unsaved).
+    /// Off: a bar asks first.
+    property bool autoReload: false
     /// Windows and Linux: File, Edit, View… in a row above the tabs, instead of the ≡ menu.
     property bool showsMenuBar: false
 
@@ -95,6 +101,8 @@ QtObject {
         property alias lastPageAppearance: settings.lastPageAppearance
         property alias pageLayout: settings.pageLayout
         property alias showsMenuBar: settings.showsMenuBar
+        property alias autosave: settings.autosave
+        property alias autoReload: settings.autoReload
         property alias loupeShape: settings.loupeShape
         property alias loupeMagnification: settings.loupeMagnification
     }

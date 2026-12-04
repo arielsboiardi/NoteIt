@@ -24,7 +24,31 @@ QtObject {
         text: actions.workspace.currentIndex >= 0 ? qsTr("Close Tab") : qsTr("Close Window")
         shortcut: "Ctrl+W"
         onTriggered: actions.workspace.currentIndex >= 0
-                     ? actions.workspace.close(actions.workspace.currentIndex) : actions.window.close()
+                     ? actions.window.closeTab(actions.workspace.currentIndex) : actions.window.close()
+    }
+    property Action save: Action {
+        text: qsTr("Save")
+        shortcut: StandardKey.Save
+        enabled: actions.hasDocument && actions.pane.document.modified
+        onTriggered: actions.window.saveDocument(actions.pane.document)
+    }
+    property Action saveAs: Action {
+        text: qsTr("Save As…")
+        shortcut: Shortcuts.saveAs
+        enabled: actions.hasDocument
+        onTriggered: actions.window.saveDocumentAs(actions.pane.document, false)
+    }
+    property Action saveCopy: Action {
+        text: qsTr("Save a Copy…")
+        shortcut: Shortcuts.optionCommand("Shift+S")
+        enabled: actions.hasDocument
+        onTriggered: actions.window.saveDocumentAs(actions.pane.document, true)
+    }
+    property Action preferences: Action {
+        // "Settings…" goes to the app menu on macOS.
+        text: Platform.isMac ? qsTr("Settings…") : qsTr("Preferences…")
+        shortcut: "Ctrl+,"
+        onTriggered: actions.window.showPreferences()
     }
     property Action documentInfo: Action {
         text: qsTr("Document Info…")
@@ -34,7 +58,8 @@ QtObject {
     property Action quit: Action {
         text: qsTr("Quit NoteIt")
         shortcut: StandardKey.Quit
-        onTriggered: Qt.quit()
+        // Through the window, which asks about unsaved changes first.
+        onTriggered: actions.window.close()
     }
 
     // ---- Edit -------------------------------------------------------------------

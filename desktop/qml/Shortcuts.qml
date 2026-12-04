@@ -23,6 +23,8 @@ QtObject {
     /// ⇧⌘Z on macOS; elsewhere the platform's own (Ctrl+Y, plus Ctrl+Shift+Z in AppActions).
     readonly property var redo: mac ? "Ctrl+Shift+Z" : StandardKey.Redo
     readonly property string documentInfo: "Ctrl+I"
+    /// ⇧⌘S on macOS. Elsewhere Ctrl+Shift+S shows the sidebar, so F12, as in Office.
+    readonly property string saveAs: mac ? "Ctrl+Shift+S" : "F12"
     readonly property string loupe: controlCommand("L")
     readonly property string pageColours: controlCommand("I")
 

@@ -44,6 +44,9 @@ QtObject {
             }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.closeTab }
+            MenuItem { action: appMenus.actions.save }
+            MenuItem { action: appMenus.actions.saveAs }
+            MenuItem { action: appMenus.actions.saveCopy }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.documentInfo }
             MenuSeparator {}
@@ -58,6 +61,8 @@ QtObject {
             MenuItem { action: appMenus.actions.selectAll }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.find }
+            MenuSeparator {}
+            MenuItem { action: appMenus.actions.preferences }
         },
         Menu {
             title: qsTr("&View")

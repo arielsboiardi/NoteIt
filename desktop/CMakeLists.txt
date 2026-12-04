@@ -117,6 +117,9 @@ qt_add_qml_module(noteit_core
         qml/MenuSeparator.qml
         qml/WindowButtons.qml
         qml/UnlockView.qml
+        qml/AlertDialog.qml
+        qml/ToggleSwitch.qml
+        qml/PreferencesWindow.qml
     SOURCES
         src/PdfDocument.h src/PdfDocument.cpp
         src/PageImageProvider.h src/PageImageProvider.cpp
@@ -147,6 +150,14 @@ endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(noteit_core PRIVATE -Wall -Wextra)
+endif()
+
+# macOS: the system's own alerts (NSAlert), as in the Apple app.
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(noteit_core PRIVATE src/MacAlert.h src/MacAlert.mm)
+    set_source_files_properties(src/MacAlert.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(noteit_core PUBLIC "-framework AppKit")
 endif()
 
 # ---- App --------------------------------------------------------------------

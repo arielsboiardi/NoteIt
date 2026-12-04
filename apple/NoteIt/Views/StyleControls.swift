@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension View {
-    /// A style popover's background: solid, so the page doesn't show through the
-    /// system's see-through popover and the controls stay readable.
-    func solidPopoverBackground() -> some View {
-        presentationBackground(Theme.island)
+    /// A style popover's background: the surface of the annotation bar and the other
+    /// islands, instead of the system's more see-through popover.
+    func islandPopoverBackground() -> some View {
+        presentationBackground { IslandSurface() }
     }
 }
 
@@ -79,7 +79,7 @@ struct LineStyleButton: View {
                 LineStyleControls(width: width, dash: dash, opacity: opacity,
                                   onWidth: onWidth, onDash: onDash, onOpacity: onOpacity)
                     .padding(14)
-                    .solidPopoverBackground()
+                    .islandPopoverBackground()
             }
     }
 }

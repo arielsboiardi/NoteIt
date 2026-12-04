@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension View {
+    /// A style popover's background: solid, so the page doesn't show through the
+    /// system's see-through popover and the controls stay readable.
+    func solidPopoverBackground() -> some View {
+        presentationBackground(Theme.island)
+    }
+}
+
 /// A line's thickness (presets or any value), dashes and opacity: for a drawing, a Line or
 /// an area's outline, in the toolbar and in a selected annotation's bar. Shows the values
 /// given and reports choices (a slider when it's let go, so a drag is one change).
@@ -71,6 +79,7 @@ struct LineStyleButton: View {
                 LineStyleControls(width: width, dash: dash, opacity: opacity,
                                   onWidth: onWidth, onDash: onDash, onOpacity: onOpacity)
                     .padding(14)
+                    .solidPopoverBackground()
             }
     }
 }

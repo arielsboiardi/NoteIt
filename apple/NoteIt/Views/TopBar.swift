@@ -288,7 +288,7 @@ private struct AnnotateTools: View {
             .buttonStyle(.chrome(active: showsStyle))
             .help("Colour")
             .popover(isPresented: $showsStyle, arrowEdge: .bottom) {
-                StylePopover(editor: editor, tool: styledTool)
+                StylePopover(editor: editor, tool: styledTool).solidPopoverBackground()
             }
 
             if styledTool == .ink {
@@ -370,6 +370,7 @@ private struct AreaToolButton: View {
                     onOpacity: { opacity in change { $0.opacity = opacity } },
                     onFillOpacity: { opacity in change { $0.fillOpacity = opacity } })
                     .padding(14)
+                    .solidPopoverBackground()
             }
         }
     }

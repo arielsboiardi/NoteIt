@@ -42,8 +42,9 @@ ApplicationWindow {
         model: workspace
         DocumentPane {
             required property int index
-            width: window.width
-            height: window.height
+            // The content area, not the window: on macOS it starts below the title bar.
+            width: parent.width
+            height: parent.height
             topInset: tabBar.height
             visible: index === workspace.currentIndex
         }

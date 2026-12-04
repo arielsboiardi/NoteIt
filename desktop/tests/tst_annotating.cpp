@@ -649,6 +649,7 @@ void AnnotatingTest::asksBeforeClosingUnsaved()
     QTRY_VERIFY_WITH_TIMEOUT(!m_document->isModified(), 5000);
     m_document->setAutosave(false);
     const int before = annotations(6).size();
+    int before7 = annotations(7).size();
     QVERIFY(m_document->addArea(6, QRectF(100, 400, 100, 50), Qt::blue, 2) > 0);
     QObject *alert = m_window->findChild<QObject *>(QStringLiteral("alertDialog"));
     QVERIFY(alert);
@@ -668,15 +669,39 @@ void AnnotatingTest::asksBeforeClosingUnsaved()
     QTRY_VERIFY(!alert->property("visible").toBool());
     QVERIFY(m_document->isModified());
     QCOMPARE(m_window->property("currentPane").value<QQuickItem *>() != nullptr, true);
+    QCOMPARE(alert->property("buttons").toList().size(), 3);
 
-    // Don't Save: the tab closes and the file keeps what it had.
-    QPointer<PdfDocument> document = m_document;
+    // Another app changes the file too: a copy is offered, to keep both versions.
+    QTest::qWait(1100); // a newer modification time
+    {
+        QString error;
+        auto other = MuDocument::open(m_path, &error);
+        QVERIFY2(other, qPrintable(error));
+        QVERIFY(other->addArea(7, QRectF(100, 400, 100, 50), Qt::red, 2) > 0);
+        QVERIFY(other->save(m_path, &error));
+        ++before7;
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(m_document->changedOnDisk(), 5000);
     QVERIFY(QMetaObject::invokeMethod(m_window, "closeTab", Q_ARG(QVariant, 0)));
     QTRY_VERIFY(alert->property("opened").toBool());
-    click(findItem(content, QStringLiteral("alertButton1")));
+    const QVariantList buttons = alert->property("buttons").toList();
+    QCOMPARE(buttons.size(), 4);
+    QCOMPARE(buttons.at(1).toString(), QStringLiteral("Save a Copy…"));
+
+    // NOTEIT_TEST_SNAPSHOT5=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT5"); !path.isEmpty()) {
+        QTest::qWait(400);
+        m_window->grabWindow().save(path);
+    }
+
+    // Don't Save: the tab closes and the file keeps what the other app saved.
+    QPointer<PdfDocument> document = m_document;
+    click(findItem(content, QStringLiteral("alertButton2")));
     QTRY_VERIFY(document.isNull());
     QString error;
-    QCOMPARE(MuDocument::open(m_path, &error)->annotations(6).size(), before);
+    auto saved = MuDocument::open(m_path, &error);
+    QCOMPARE(saved->annotations(6).size(), before);
+    QCOMPARE(saved->annotations(7).size(), before7);
 }
 
 QTEST_MAIN(AnnotatingTest)

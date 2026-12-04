@@ -36,6 +36,8 @@ Rectangle {
     readonly property bool drawsWindowButtons: Platform.windowButtons !== "mac"
 
     signal openRequested()
+    /// Closing a tab goes through the window, which asks about unsaved changes.
+    signal closeRequested(int index)
     signal menuRequested(Item button)
 
     implicitHeight: showsMenuBar ? menuRowHeight + tabHeight + 2 : 52
@@ -92,6 +94,8 @@ Rectangle {
                 required property int index
                 required property string title
                 required property string path
+                required property PdfDocument document
+                readonly property bool unsaved: document !== null && document.modified
                 readonly property bool selected: bar.workspace.currentIndex === index
 
                 Rectangle {
@@ -110,7 +114,7 @@ Rectangle {
                     fill: bar.documentFill
                     tip: entry.path
                     onActivated: bar.workspace.currentIndex = entry.index
-                    onMiddleClicked: bar.workspace.close(entry.index)
+                    onMiddleClicked: bar.closeRequested(entry.index)
                     onContextMenuRequested: tabMenu.popup()
 
                     Row {
@@ -134,10 +138,26 @@ Rectangle {
                             font.weight: entry.selected ? Font.Medium : Font.Normal
                             color: entry.selected ? bar.documentForeground : Theme.text
                         }
+                        // A dot while there are unsaved changes, × on hover.
+                        Rectangle {
+                            objectName: "unsavedDot"
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 18
+                            height: 18
+                            color: "transparent"
+                            visible: entry.unsaved && !closeButton.visible
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 7
+                                height: 7
+                                radius: 3.5
+                                color: entry.selected ? Qt.alpha(bar.documentForeground, 0.6) : Theme.secondaryText
+                            }
+                        }
                         ChromeButton {
                             id: closeButton
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: documentTab.hovered || entry.selected
+                            visible: documentTab.hovered || (entry.selected && !entry.unsaved)
                             padding: 0
                             iconName: "x"
                             iconSize: 11
@@ -150,13 +170,13 @@ Rectangle {
                                 color: closeButton.pressed ? Qt.alpha(closeButton.foreground, 0.14)
                                      : closeButton.hovered ? Qt.alpha(closeButton.foreground, 0.07) : "transparent"
                             }
-                            onClicked: bar.workspace.close(entry.index)
+                            onClicked: bar.closeRequested(entry.index)
                         }
                     }
 
                     Menu {
                         id: tabMenu
-                        MenuItem { text: qsTr("Close Tab"); onTriggered: bar.workspace.close(entry.index) }
+                        MenuItem { text: qsTr("Close Tab"); onTriggered: bar.closeRequested(entry.index) }
                         MenuItem {
                             text: qsTr("Show in %1").arg(Platform.fileManagerName)
                             onTriggered: Platform.revealInFileManager(entry.path)

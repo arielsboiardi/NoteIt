@@ -78,6 +78,9 @@ private slots:
     void documentListsAnnotations();
     void documentReloadsChangedFile();
     void documentWaitsWhenBothChanged();
+    void documentWithoutAutosaveWaitsForSave();
+    void documentWithoutAutosaveAsksBeforeReloading();
+    void signedDocumentIsNeverSavedByItself();
 
 private:
     std::shared_ptr<MuDocument> openCopy();
@@ -358,6 +361,7 @@ void AnnotationsTest::lockedDocumentCantBeAnnotated()
 void AnnotationsTest::documentSavesByItself()
 {
     PdfDocument doc;
+    doc.setAutosave(true);
     doc.setSource(QUrl::fromLocalFile(m_path));
     QCOMPARE(doc.status(), PdfDocument::Ready);
     QVERIFY(doc.canAnnotate());
@@ -393,6 +397,7 @@ void AnnotationsTest::documentSavesWhenClosed()
 {
     {
         PdfDocument doc;
+        doc.setAutosave(true);
         doc.setSource(QUrl::fromLocalFile(m_path));
         QVERIFY(doc.addNote(0, QPointF(300, 300), kYellow, QStringLiteral("Bye")) > 0);
         QVERIFY(doc.isModified());
@@ -578,6 +583,7 @@ void AnnotationsTest::documentListsAnnotations()
 void AnnotationsTest::documentReloadsChangedFile()
 {
     PdfDocument doc;
+    doc.setAutosave(true);
     doc.setSource(QUrl::fromLocalFile(m_path));
     QSignalSpy reloaded(&doc, &PdfDocument::reloaded);
     const int docId = doc.docId();
@@ -605,6 +611,7 @@ void AnnotationsTest::documentReloadsChangedFile()
 void AnnotationsTest::documentWaitsWhenBothChanged()
 {
     PdfDocument doc;
+    doc.setAutosave(true);
     doc.setSource(QUrl::fromLocalFile(m_path));
     doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2);
     QVERIFY(doc.isModified());
@@ -625,6 +632,101 @@ void AnnotationsTest::documentWaitsWhenBothChanged()
     QVERIFY(!doc.isModified());
     QCOMPARE(reopen()->annotations(0).size(), 1);
     QCOMPARE(reopen()->annotations(1).size(), 0);
+}
+
+void AnnotationsTest::documentWithoutAutosaveWaitsForSave()
+{
+    {
+        PdfDocument doc;
+        doc.setSource(QUrl::fromLocalFile(m_path));
+        QVERIFY(!doc.autosave());
+        QVERIFY(doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QTest::qWait(2500);
+        QVERIFY(doc.isModified());
+        QCOMPARE(reopen()->annotations(0).size(), 0);
+        QVERIFY(doc.save());
+        QVERIFY(!doc.isModified());
+        QCOMPARE(reopen()->annotations(0).size(), 1);
+        // Closing doesn't save either (the window asks first).
+        QVERIFY(doc.addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+    }
+    QCOMPARE(reopen()->annotations(1).size(), 0);
+
+    // Turning autosave on saves what's waiting.
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    QVERIFY(doc.addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+    doc.setAutosave(true);
+    QTRY_VERIFY_WITH_TIMEOUT(!doc.isModified(), 5000);
+}
+
+void AnnotationsTest::documentWithoutAutosaveAsksBeforeReloading()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    QSignalSpy reloaded(&doc, &PdfDocument::reloaded);
+    {
+        auto other = openCopy();
+        QVERIFY(other->addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QString error;
+        QVERIFY(other->save(m_path, &error));
+    }
+    // Not read again on its own, even without changes here.
+    QTRY_VERIFY_WITH_TIMEOUT(doc.changedOnDisk(), 5000);
+    QCOMPARE(reloaded.size(), 0);
+    QCOMPARE(doc.annotations(0).size(), 0);
+
+    // Ignore: nothing changes, and the same version isn't news again.
+    doc.keepChanges();
+    QVERIFY(!doc.changedOnDisk());
+    QTest::qWait(500);
+    QVERIFY(!doc.changedOnDisk());
+
+    // Another change, then Reload.
+    {
+        auto other = openCopy();
+        QVERIFY(other->addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QString error;
+        QVERIFY(other->save(m_path, &error));
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(doc.changedOnDisk(), 5000);
+    QVERIFY(doc.reload());
+    QVERIFY(!doc.changedOnDisk());
+    QCOMPARE(doc.annotations(0).size(), 1);
+    QCOMPARE(doc.annotations(1).size(), 1);
+}
+
+void AnnotationsTest::signedDocumentIsNeverSavedByItself()
+{
+    // A signature dictionary's /ByteRange is all the check looks for.
+    {
+        QFile file(m_path);
+        QVERIFY(file.open(QIODevice::Append));
+        file.write("\n%/ByteRange [0 10 20 30]\n");
+    }
+    QVERIFY(PdfDocument::isSignedFile(m_path));
+    QVERIFY(!PdfDocument::isSignedFile(kText));
+    {
+        PdfDocument doc;
+        doc.setAutosave(true);
+        doc.setSource(QUrl::fromLocalFile(m_path));
+        QCOMPARE(doc.status(), PdfDocument::Ready);
+        QVERIFY(doc.protectsSignatures());
+        QVERIFY(doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QTest::qWait(2500);
+        QVERIFY(doc.isModified());
+    }
+    QCOMPARE(reopen()->annotations(0).size(), 0);
+
+    // Saved when asked; the signatures are broken then, so autosave may go on.
+    PdfDocument doc;
+    doc.setAutosave(true);
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    QVERIFY(doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+    QVERIFY(doc.save());
+    QVERIFY(!doc.protectsSignatures());
+    QVERIFY(doc.addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!doc.isModified(), 5000);
 }
 
 QTEST_GUILESS_MAIN(AnnotationsTest)

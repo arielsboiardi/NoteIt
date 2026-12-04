@@ -44,6 +44,8 @@ QtObject {
             }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.closeTab }
+            MenuItem { action: appMenus.actions.save }
+            MenuItem { action: appMenus.actions.autosave }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.documentInfo }
             MenuSeparator {}

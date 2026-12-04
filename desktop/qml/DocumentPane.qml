@@ -14,6 +14,12 @@ Item {
 
     readonly property alias view: pages
 
+    Binding {
+        target: pane.document
+        property: "autosave"
+        value: AppSettings.autosave
+    }
+
     // ---- Editing state --------------------------------------------------------
     /// "view" or "annotate".
     property string mode: "view"
@@ -217,8 +223,8 @@ Item {
         onVisibleChanged: if (visible) focusField()
     }
 
-    // The file changed on disk while there were changes here not yet saved: which to keep.
-    // (Without changes here, it is simply read again.)
+    // The file changed on disk and wasn't read again on its own (autosave is off, or there
+    // are changes here not yet saved): read it again, or keep the version here.
     Island {
         objectName: "changedOnDisk"
         anchors.horizontalCenter: parent.horizontalCenter
@@ -231,21 +237,25 @@ Item {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             rightPadding: 6
-            text: qsTr("This file was changed by another app.")
+            text: pane.document.modified ? qsTr("This file was changed by another app.")
+                                         : qsTr("“%1” was changed by another app.").arg(pane.document.fileName)
             font.pixelSize: Theme.smallFontSize
             color: Theme.text
         }
         ChromeButton {
             objectName: "useFileVersion"
-            text: qsTr("Use Theirs")
-            tip: qsTr("Read the file again, dropping your latest changes")
+            text: pane.document.modified ? qsTr("Use Theirs") : qsTr("Reload")
+            active: !pane.document.modified
+            tip: pane.document.modified ? qsTr("Read the file again, dropping your latest changes")
+                                        : qsTr("Read the file again")
             onClicked: pane.document.reload()
         }
         ChromeButton {
             objectName: "keepMyVersion"
-            text: qsTr("Keep Mine")
-            active: true
-            tip: qsTr("Save your version over theirs")
+            text: pane.document.modified ? qsTr("Keep Mine") : qsTr("Ignore")
+            active: pane.document.modified
+            tip: pane.document.modified ? qsTr("Keep your version; saving writes it over theirs")
+                                        : qsTr("Keep showing this version")
             onClicked: pane.document.keepChanges()
         }
     }

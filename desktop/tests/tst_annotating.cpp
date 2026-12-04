@@ -115,6 +115,9 @@ void AnnotatingTest::initTestCase()
     QVERIFY(QFile::copy(kText, m_path));
     QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
 
+    // These tests expect changes to be saved and files read again on their own.
+    QSettings().setValue(QStringLiteral("autosave"), true);
+
     m_engine = std::make_unique<QQmlApplicationEngine>();
     m_engine->addImageProvider(QStringLiteral("pages"), new PageImageProvider);
     m_engine->addImageProvider(QStringLiteral("icon"), new IconProvider);

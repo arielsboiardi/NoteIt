@@ -78,6 +78,7 @@ ApplicationWindow {
         documentForeground: onPages ? Theme.documentText : Theme.text
         onOpenRequested: window.openFile()
         onMenuRequested: item => window.showAppMenu(item)
+        onCloseRequested: index => window.closeTab(index)
     }
 
     DropArea {
@@ -116,6 +117,108 @@ ApplicationWindow {
     MessageDialog {
         id: errorDialog
         buttons: MessageDialog.Ok
+    }
+
+    // ---- Saving -------------------------------------------------------------------
+    // Without autosave, changes wait for Save; closing a tab or quitting asks about them
+    // with the system's own dialog. Signed files always ask: saving breaks the signatures.
+
+    /// Whether closing `doc` must ask first (otherwise it saves on its own, or has nothing).
+    function needsAsking(doc) {
+        return doc !== null && doc.modified
+            && (!doc.autosave || doc.protectsSignatures || doc.changedOnDisk)
+    }
+
+    function closeTab(index) {
+        const doc = workspace.documentAt(index)
+        if (!needsAsking(doc))
+            return workspace.close(index)
+        workspace.currentIndex = index
+        askToSave(doc, () => workspace.close(workspace.indexOfDocument(doc)), () => {})
+    }
+
+    /// Asks Save / Don't Save / Cancel about `doc`; `proceed` runs unless cancelled
+    /// (or the save failed).
+    function askToSave(doc, proceed, cancelled) {
+        saveDialog.document = doc
+        saveDialog.proceed = proceed
+        saveDialog.cancelled = cancelled
+        saveDialog.open()
+    }
+
+    /// File ▸ Save. A signed file asks first.
+    function saveDocument(doc) {
+        if (!doc || !doc.modified)
+            return
+        if (!doc.protectsSignatures)
+            return doc.save()
+        signedSaveDialog.document = doc
+        signedSaveDialog.open()
+    }
+
+    MessageDialog {
+        id: saveDialog
+        objectName: "saveDialog"
+        property PdfDocument document
+        property var proceed
+        property var cancelled
+        text: document ? qsTr("Do you want to save the changes you made to “%1”?").arg(document.fileName) : ""
+        informativeText: document && document.protectsSignatures
+            ? qsTr("This document is digitally signed. Saving changes makes its signatures invalid.")
+            : qsTr("Your changes will be lost if you don't save them.")
+        buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel
+        onButtonClicked: (button, role) => {
+            const proceed = saveDialog.proceed, cancelled = saveDialog.cancelled
+            if (button === MessageDialog.Save) {
+                if (!saveDialog.document.save())
+                    return cancelled()
+            } else if (button !== MessageDialog.Discard) {
+                return cancelled()
+            }
+            proceed()
+        }
+    }
+
+    MessageDialog {
+        id: signedSaveDialog
+        property PdfDocument document
+        text: document ? qsTr("Save changes to “%1”?").arg(document.fileName) : ""
+        informativeText: qsTr("This document is digitally signed. Saving changes makes its signatures invalid, so they aren't saved automatically.")
+        buttons: MessageDialog.Save | MessageDialog.Cancel
+        onButtonClicked: button => {
+            if (button === MessageDialog.Save)
+                signedSaveDialog.document.save()
+        }
+    }
+
+    /// Set once every unsaved document has been asked about, so the window may close.
+    property bool closeConfirmed: false
+
+    // Quitting or closing the window: asks about each document with unsaved changes in
+    // turn; Cancel on any of them keeps the window open.
+    onClosing: close => {
+        if (closeConfirmed)
+            return
+        const pending = []
+        for (let i = 0; i < workspace.count; ++i) {
+            const doc = workspace.documentAt(i)
+            if (needsAsking(doc))
+                pending.push(doc)
+        }
+        if (pending.length === 0)
+            return
+        close.accepted = false
+        const askNext = () => {
+            const doc = pending.shift()
+            if (!doc) {
+                closeConfirmed = true
+                window.close()
+                return
+            }
+            workspace.currentIndex = workspace.indexOfDocument(doc)
+            askToSave(doc, askNext, () => {})
+        }
+        askNext()
     }
 
     // ---- Commands -----------------------------------------------------------------

@@ -38,7 +38,13 @@ public:
 
     /// Opens a file in a new tab, or selects its tab if it is already open.
     Q_INVOKABLE void open(const QUrl &url);
+    /// Closes a tab without asking (the window asks about unsaved changes first).
     Q_INVOKABLE void close(int index);
+    Q_INVOKABLE PdfDocument *documentAt(int index) const
+    {
+        return index >= 0 && index < m_documents.size() ? m_documents.at(index) : nullptr;
+    }
+    Q_INVOKABLE int indexOfDocument(PdfDocument *document) const { return int(m_documents.indexOf(document)); }
     Q_INVOKABLE void showHome() { setCurrentIndex(-1); }
     /// Ctrl+Tab order: Home, then the documents, wrapping around.
     Q_INVOKABLE void selectNext();

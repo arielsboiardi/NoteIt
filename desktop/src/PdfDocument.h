@@ -40,9 +40,16 @@ class PdfDocument : public QObject
     /// Changes when pages are added, removed, turned or the file is read again: pass it
     /// to pageSize() so bindings follow.
     Q_PROPERTY(int layoutRevision READ layoutRevision NOTIFY layoutChanged)
-    /// The file changed on disk while there were unsaved changes here: reload() takes
-    /// the file's version, keepChanges() this one. Until then nothing is saved.
+    /// The file changed on disk and wasn't read again on its own: reload() takes the
+    /// file's version, keepChanges() this one. Until then nothing is saved automatically.
     Q_PROPERTY(bool changedOnDisk READ changedOnDisk NOTIFY changedOnDiskChanged)
+    /// Save changes shortly after they're made, and read the file again when another app
+    /// changes it (unless there are unsaved changes here). Off: only save() writes, and a
+    /// change on disk sets changedOnDisk.
+    Q_PROPERTY(bool autosave READ autosave WRITE setAutosave NOTIFY autosaveChanged)
+    /// The file is digitally signed and no save of ours has broken the signatures yet.
+    /// Saving rewrites the file, which invalidates them, so it's never done automatically.
+    Q_PROPERTY(bool protectsSignatures READ protectsSignatures NOTIFY protectsSignaturesChanged)
     Q_PROPERTY(QString title READ title NOTIFY statusChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY sourceChanged)
     Q_PROPERTY(QString filePath READ filePath NOTIFY sourceChanged)
@@ -73,6 +80,11 @@ public:
     int docId() const { return m_docId; }
     int layoutRevision() const { return m_layoutRevision; }
     bool changedOnDisk() const { return m_changedOnDisk; }
+    bool autosave() const { return m_autosaveEnabled; }
+    void setAutosave(bool autosave);
+    bool protectsSignatures() const { return m_protectsSignatures; }
+    /// Whether the file holds a digital signature (a signature dictionary's /ByteRange).
+    static bool isSignedFile(const QString &path);
     int pageCount() const;
     qreal maxPageWidth() const;
     /// The document's title, or its file name when it has none.
@@ -104,8 +116,8 @@ public:
     // ---- Annotations ----
     //
     // Pages and annotations use points from the page's top-left corner. Annotations are
-    // identified by `id` within their page. Every change can be undone, and is saved to
-    // the file shortly after (and when the document closes).
+    // identified by `id` within their page. Every change can be undone. With autosave, it
+    // is saved to the file shortly after (and when the document closes).
 
     bool canAnnotate() const;
     /// Changes whenever a page's drawing changes. Page images add
@@ -175,9 +187,10 @@ public:
 
     /// Reads the file again, dropping unsaved changes and the undo history.
     Q_INVOKABLE bool reload();
-    /// After the file changed on disk: keeps the changes made here, saving over it.
+    /// After the file changed on disk: keeps the version here (saving it over the file's
+    /// with autosave).
     Q_INVOKABLE void keepChanges();
-    /// Saves now (it happens on its own shortly after each change). Returns false and
+    /// Saves now, also over a version changed on disk (the user asked). Returns false and
     /// emits saveFailed if the file can't be written.
     Q_INVOKABLE bool save();
 
@@ -195,6 +208,8 @@ signals:
     void historyChanged();
     void layoutChanged();
     void changedOnDiskChanged();
+    void autosaveChanged();
+    void protectsSignaturesChanged();
     /// The file was read again after it changed on disk.
     void reloaded();
     void saveFailed(const QString &error);
@@ -208,6 +223,11 @@ private:
     void pagesRearranged(bool force);
     /// What depends on the engine document, set up again (after opening or reloading).
     void engineReplaced();
+    /// Saves if autosave may: not a signed file, nor over a version changed on disk.
+    void autosaveNow();
+    bool canAutosave() const { return m_autosaveEnabled && !m_protectsSignatures && !m_changedOnDisk; }
+    void setChangedOnDisk(bool changed);
+    void setProtectsSignatures(bool protects);
     void watchFile();
     void checkFile();
     QPair<QDateTime, qint64> fileStamp() const;
@@ -234,4 +254,6 @@ private:
     /// The file as last read or written here.
     QPair<QDateTime, qint64> m_fileStamp;
     bool m_changedOnDisk = false;
+    bool m_autosaveEnabled = false;
+    bool m_protectsSignatures = false;
 };

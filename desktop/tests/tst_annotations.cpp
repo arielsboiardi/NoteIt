@@ -22,6 +22,11 @@ const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
 // (200, 92), (300, 172) and a closed one through (100, 492), (250, 472), (220, 342),
 // (120, 372), in points from the top-left of a 612 × 792 page.
 const QString kAppleLines = QStringLiteral(NOTEIT_TEST_DATA "/apple-lines.pdf");
+// As the Apple app saves opacity (PDFKit keeps it only in the drawing, so NoteIt's keys
+// carry it): an area filled red from (100, 128) to (300, 168), at 60% with its fill at
+// 50% of that, a highlight at 40% from (100, 240) to (300, 260), and an area filled blue
+// at 50% with no outline from (100, 300) to (300, 340).
+const QString kAppleOpacity = QStringLiteral(NOTEIT_TEST_DATA "/apple-opacity.pdf");
 const QColor kYellow = QColor::fromRgbF(1, 0.82f, 0.10f);
 const QColor kBlue = QColor::fromRgbF(0.20f, 0.52f, 0.98f);
 
@@ -195,6 +200,10 @@ private slots:
     void editsLines();
     void readsLinesFromTheAppleApp();
     void linesFollowOtherApps();
+    void fillsAndFades();
+    void readsOpacityFromTheAppleApp();
+    void fillsWithoutOutline();
+    void undoesFilledAreas();
 
     // The document as QML sees it
     void documentSavesByItself();
@@ -520,6 +529,148 @@ void AnnotationsTest::linesFollowOtherApps()
     edited[1] = QPointF(250, 100);
     QVERIFY(doc->setLinePoints(0, line.id, edited, false));
     QVERIFY(near(doc->annotations(0)[0].linePoints, edited));
+}
+
+/// The annotation with `id` among `list`.
+MuDocument::Annotation byId(const QList<MuDocument::Annotation> &list, int id)
+{
+    for (const MuDocument::Annotation &a : list)
+        if (a.id == id)
+            return a;
+    return {};
+}
+
+void AnnotationsTest::fillsAndFades()
+{
+    // Above the text, below the title box: white.
+    const QRectF box(100, 128, 200, 40);
+    const QColor red = QColor::fromRgbF(0.92f, 0.22f, 0.20f);
+    auto doc = openCopy();
+    const int area = doc->addArea(0, box, red, 2, 1, true, 0.5);
+    const int mark = doc->addMarkup(0, MuDocument::AnnotationKind::Highlight, {kLine1}, kYellow, 0.4);
+    QVERIFY(area && mark);
+
+    // The fill is see-through, the outline isn't.
+    QString error;
+    QImage image = doc->render(0, 1, &error);
+    QVERIFY(near(image.pixelColor(200, 148).greenF(), 0.22 + 0.78 * 0.5, 0.05));
+    QVERIFY(near(image.pixelColor(200, 128).greenF(), 0.22, 0.05));
+
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    doc = reopen();
+    MuDocument::Annotation a = byId(doc->annotations(0), area);
+    QVERIFY(a.filled);
+    QVERIFY(near(a.fillOpacity, 0.5, 0.01));
+    QVERIFY(near(a.opacity, 1, 0.01));
+    QVERIFY(near(byId(doc->annotations(0), mark).opacity, 0.4, 0.01));
+    image = doc->render(0, 1, &error);
+    QVERIFY(near(image.pixelColor(200, 148).greenF(), 0.22 + 0.78 * 0.5, 0.05));
+
+    // A fainter outline: the fill keeps its own opacity.
+    QVERIFY(doc->setAnnotationOpacity(0, area, 0.5));
+    image = doc->render(0, 1, &error);
+    const qreal fill = 0.22 + 0.78 * 0.5;
+    QVERIFY(near(image.pixelColor(200, 148).greenF(), fill, 0.05));
+    QVERIFY(near(image.pixelColor(200, 128).greenF(), 0.5 * fill + 0.5 * 0.22, 0.05));
+
+    // No fill: white inside.
+    QVERIFY(doc->setAreaFill(0, area, false, 0.5));
+    QVERIFY(!byId(doc->annotations(0), area).filled);
+    QCOMPARE(inked(doc->render(0, 1, &error), QRectF(110, 138, 180, 20)), 0);
+
+    // Filled again, in a new colour: the fill follows it.
+    QVERIFY(doc->setAreaFill(0, area, true, 1));
+    QVERIFY(doc->setAnnotationOpacity(0, area, 1));
+    QVERIFY(doc->setAnnotationColor(0, area, kBlue));
+    const QColor inside = doc->render(0, 1, &error).pixelColor(200, 148);
+    QVERIFY(near(inside.blueF(), 0.98, 0.05) && near(inside.redF(), 0.20, 0.05));
+
+    // Undone back to the fill at 50%.
+    for (int i = 0; i < 4; ++i)
+        QVERIFY(doc->undo());
+    a = byId(doc->annotations(0), area);
+    QVERIFY(a.filled && near(a.fillOpacity, 0.5, 0.01));
+}
+
+void AnnotationsTest::readsOpacityFromTheAppleApp()
+{
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleOpacity, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 3);
+    const MuDocument::Annotation area = list[0];
+    const MuDocument::Annotation mark = list[1];
+    const MuDocument::Annotation fillOnly = list[2];
+    QCOMPARE(area.kind, MuDocument::AnnotationKind::Area);
+    QCOMPARE(fillOnly.kind, MuDocument::AnnotationKind::Area);
+    QVERIFY(fillOnly.filled);
+    QCOMPARE(fillOnly.width, 0.0);
+    QVERIFY(near(fillOnly.rect, QRectF(100, 300, 200, 40)));
+    QVERIFY(area.filled);
+    QVERIFY(near(area.opacity, 0.6, 0.01));
+    QVERIFY(near(area.fillOpacity, 0.5, 0.01));
+    QVERIFY(near(mark.opacity, 0.4, 0.01));
+
+    // Moved here, it's redrawn here and stays as see-through: fill at 50% of red.
+    QVERIFY(doc->moveAnnotation(0, area.id, QPointF(0, 10)));
+    QString error;
+    QImage image = doc->render(0, 1, &error);
+    QVERIFY(near(image.pixelColor(200, 158).greenF(), 0.5, 0.05));
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    doc = reopen();
+    QVERIFY(near(byId(doc->annotations(0), area.id).opacity, 0.6, 0.01));
+
+    // The area with no outline, moved here: still no outline (its edge is the fill's
+    // 50% blue, not a line), and still where it was put.
+    QVERIFY(doc->moveAnnotation(0, fillOnly.id, QPointF(0, 10)));
+    image = doc->render(0, 1, &error);
+    QVERIFY(near(image.pixelColor(200, 330).redF(), 0.5, 0.05));
+    QVERIFY(near(image.pixelColor(200, 310).redF(), 0.5, 0.06));
+    QVERIFY(near(image.pixelColor(200, 308).redF(), 1, 0.02));
+    const MuDocument::Annotation moved = byId(doc->annotations(0), fillOnly.id);
+    QCOMPARE(moved.width, 0.0);
+    QVERIFY(near(moved.rect, QRectF(100, 310, 200, 40)));
+}
+
+void AnnotationsTest::fillsWithoutOutline()
+{
+    auto doc = openCopy();
+    const QRectF box(100, 128, 200, 40);
+    const int area = doc->addArea(0, box, kBlue, 0, 1, true, 0.5);
+    QVERIFY(area);
+    QCOMPARE(byId(doc->annotations(0), area).width, 0.0);
+    QString error;
+    QImage image = doc->render(0, 1, &error);
+    // Just inside the edge: the fill, no line.
+    QVERIFY(near(image.pixelColor(200, 128).redF(), 0.6, 0.06));
+    QVERIFY(near(image.pixelColor(200, 126).redF(), 1, 0.02));
+    // The outline back: a line.
+    QVERIFY(doc->setAnnotationWidth(0, area, 2));
+    QVERIFY(near(doc->render(0, 1, &error).pixelColor(200, 128).redF(), 0.2, 0.06));
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    doc = reopen();
+    QCOMPARE(byId(doc->annotations(0), area).width, 2.0);
+}
+
+void AnnotationsTest::undoesFilledAreas()
+{
+    // Filled areas, drawn in between, are undone one by one.
+    auto doc = openCopy();
+    const int before = doc->annotations(0).size();
+    QString error;
+    QVERIFY(doc->addArea(0, QRectF(100, 300, 100, 60), kBlue, 2, 1, true, 0.5));
+    doc->render(0, 1, &error);
+    doc->annotations(0);
+    QVERIFY(doc->addArea(0, QRectF(300, 100, 40, 40), kBlue, 0, 1, true, 0.5));
+    doc->render(0, 1, &error);
+    QCOMPARE(doc->annotations(0).size(), before + 2);
+    QVERIFY(doc->undo());
+    QCOMPARE(doc->annotations(0).size(), before + 1);
+    QVERIFY(doc->undo());
+    QCOMPARE(doc->annotations(0).size(), before);
 }
 
 void AnnotationsTest::undoesAndRedoes()

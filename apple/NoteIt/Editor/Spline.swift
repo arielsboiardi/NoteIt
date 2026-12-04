@@ -128,6 +128,11 @@ extension PDFAnnotationKey {
     static let splinePoints = PDFAnnotationKey(rawValue: "/NoteItSpline")
     /// Present (true) on a closed Line: the curve runs back to its first point.
     static let splineClosed = PDFAnnotationKey(rawValue: "/NoteItSplineClosed")
+    /// Opacity, which PDFKit can't keep: see `PDFAnnotation.opacity`.
+    static let noteItOpacity = PDFAnnotationKey(rawValue: "/NoteItOpacity")
+    static let noteItFillOpacity = PDFAnnotationKey(rawValue: "/NoteItFillOpacity")
+    /// An area drawn without an outline (PDFKit can't save a line width of 0).
+    static let noteItNoOutline = PDFAnnotationKey(rawValue: "/NoteItNoOutline")
 }
 
 extension PDFAnnotation {

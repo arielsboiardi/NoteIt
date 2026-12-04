@@ -193,6 +193,13 @@ final class EditorState: ObservableObject {
 
     init(document: PDFDocument) {
         self.document = document
+        // Opacity, fills and missing outlines, as stored in NoteIt's keys (PDFKit doesn't
+        // read them back on its own).
+        for index in 0..<document.pageCount {
+            for annotation in document.page(at: index)?.annotations ?? [] where annotation.isUserAnnotation {
+                annotation.applyStoredStyle()
+            }
+        }
     }
 
     // MARK: - View hookup
@@ -557,6 +564,7 @@ final class EditorState: ObservableObject {
         var style = style(for: markupTool)
         if let color { style.color = color.platformColor }
         let items = AnnotationFactory.markup(subtype, for: selection, color: style.platformColor)
+        items.forEach { style.apply(to: $0.1) }
         // Marks that overlap or touch one of the same kind and colour join it, so marking
         // past the end of a highlight extends it instead of stacking a second one on top.
         var added: [(PDFPage, PDFAnnotation)] = []
@@ -593,6 +601,7 @@ final class EditorState: ObservableObject {
 
     func addNote(at point: CGPoint, on page: PDFPage) {
         let note = AnnotationFactory.note(at: point, color: style(for: .note).platformColor)
+        style(for: .note).apply(to: note)
         add([(page, note)], actionName: "Add Note")
         selectedAnnotation = note
         noteEditingAnnotation = note
@@ -603,6 +612,7 @@ final class EditorState: ObservableObject {
         guard points.count > 1,
               let ink = AnnotationFactory.ink(points: points, color: style.platformColor, width: style.width)
         else { return }
+        style.apply(to: ink)
         add([(page, ink)], actionName: "Draw")
     }
 
@@ -614,6 +624,7 @@ final class EditorState: ObservableObject {
               let line = AnnotationFactory.line(through: points, closed: closed,
                                                 color: style.platformColor, width: style.width)
         else { return }
+        style.apply(to: line)
         add([(page, line)], actionName: "Draw Line")
         selectedAnnotation = line
     }
@@ -622,6 +633,7 @@ final class EditorState: ObservableObject {
     func addArea(_ rect: CGRect, on page: PDFPage) {
         let style = style(for: .area)
         let area = AnnotationFactory.area(rect, color: style.platformColor, width: style.width)
+        style.apply(to: area)
         add([(page, area)], actionName: "Mark Area")
         selectedAnnotation = area
     }
@@ -833,6 +845,11 @@ struct AnnotationSnapshot: Equatable {
     /// The points a Line passes through, and whether it closes.
     let splinePoints: [CGPoint]?
     let splineClosed: Bool
+    let opacity: CGFloat
+    let filled: Bool
+    let fillOpacity: CGFloat
+    let outlined: Bool
+    let dash: LineDash
 
     init(_ annotation: PDFAnnotation) {
         bounds = annotation.bounds
@@ -842,6 +859,11 @@ struct AnnotationSnapshot: Equatable {
         quadPoints = annotation.isTextMarkup ? annotation.quadrilateralPoints?.map(\.pdfPoint) : nil
         splinePoints = annotation.splinePoints
         splineClosed = annotation.splineIsClosed
+        opacity = annotation.opacity
+        filled = annotation.isFilled
+        fillOpacity = annotation.fillOpacity
+        outlined = annotation.hasOutline
+        dash = annotation.lineDash
     }
 
     func apply(to annotation: PDFAnnotation) {
@@ -849,8 +871,11 @@ struct AnnotationSnapshot: Equatable {
         if let quadPoints { annotation.quadrilateralPoints = quadPoints.map { NSValue(pdfPoint: $0) } }
         annotation.color = color
         annotation.contents = contents
-        if annotation.supportsWidth { annotation.setLineWidth(lineWidth) }
+        annotation.restoreStyle(opacity: opacity, filled: filled, fillOpacity: fillOpacity, outlined: outlined)
+        if annotation.supportsWidth && outlined { annotation.setLineWidth(lineWidth, dash: dash) }
         if let splinePoints { AnnotationFactory.setSpline(splinePoints, closed: splineClosed, of: annotation) }
+        annotation.applyStoredStyle()
+        if annotation.isArea { annotation.bounds = bounds }
         annotation.refreshAppearance()
     }
 }

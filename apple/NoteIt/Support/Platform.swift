@@ -106,8 +106,8 @@ extension PDFAnnotation {
         return lineRects.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
     }
 
-    /// An outlined region (the Area tool, or any unfilled rectangle).
-    var isArea: Bool { subtypeName == "Square" && interiorColor == nil }
+    /// A marked region (the Area tool, or any rectangle): outlined, filled, or both.
+    var isArea: Bool { subtypeName == "Square" }
 
     /// For an area: the region inside its outline, in page coordinates.
     var areaContentRect: CGRect {
@@ -118,10 +118,9 @@ extension PDFAnnotation {
     /// Free-standing annotations can be dragged; text markup stays on its text.
     var isMovable: Bool { isUserAnnotation && !isTextMarkup }
 
-    /// Off until opacity can be saved (PDFKit drops the /CA key). See `AnnotationTool.usesOpacity`.
-    var supportsOpacity: Bool { false }
     var supportsWidth: Bool { ["Ink", "Square", "Circle", "Line"].contains(subtypeName) }
 
+    /// 0 for an area without an outline.
     var lineWidth: CGFloat { border?.lineWidth ?? 1 }
 
     /// Makes PDFKit redraw an area from its current bounds, colour and width.
@@ -138,9 +137,141 @@ extension PDFAnnotation {
         removeValue(forAnnotationKey: .appearanceDictionary)
     }
 
-    func setLineWidth(_ width: CGFloat) {
+    // MARK: Opacity, fill and outline
+    //
+    // While a document is open, opacity is the alpha of `color` (an area's outline) and an
+    // area's fill opacity the alpha of `interiorColor`: PDFKit draws and saves those. It can't keep them when the
+    // file is read again (nor write /CA), so they're also stored in NoteIt's keys, which
+    // the Windows and Linux app reads and writes too, and put back when a document opens.
+
+    /// The annotation's (an area's outline), 0–1.
+    var opacity: CGFloat { storedNumber(.noteItOpacity) ?? 1 }
+    var isFilled: Bool { isArea && interiorColor != nil }
+    /// An area fill's own, 0–1. A fill made elsewhere is opaque.
+    var fillOpacity: CGFloat { storedNumber(.noteItFillOpacity) ?? 1 }
+    /// An area without an outline is filled only, with a line width of 0.
+    var hasOutline: Bool {
+        guard isArea else { return true }
+        let marked = (value(forAnnotationKey: .noteItNoOutline) as? NSNumber)?.boolValue ?? false
+        return !(marked || (isFilled && lineWidth == 0))
+    }
+
+    private func storedNumber(_ key: PDFAnnotationKey) -> CGFloat? {
+        (value(forAnnotationKey: key) as? NSNumber).map { min(max(CGFloat($0.doubleValue), 0), 1) }
+    }
+
+    /// The colours' alpha, the fill's colour and a missing outline, from the stored values:
+    /// when a document opens, and after any change to them.
+    func applyStoredStyle() {
+        let base = color.withAlphaComponent(1)
+        if abs(color.alphaValue - opacity) > 0.001 { color = base.withAlphaComponent(opacity) }
+        if isFilled { interiorColor = base.withAlphaComponent(fillOpacity) }
+        if !hasOutline, border?.style != .dashed || border?.lineWidth != 0 { border = Self.noOutline }
+    }
+
+    /// PDFKit draws a line even at width 0; dashes of no length draw none.
+    private static var noOutline: PDFBorder {
+        let border = PDFBorder()
+        border.lineWidth = 0
+        border.style = .dashed
+        border.dashPattern = [0, 1000]
+        return border
+    }
+
+    func setOpacity(_ value: CGFloat) {
+        if value >= 0.999 {
+            removeValue(forAnnotationKey: .noteItOpacity)
+        } else {
+            setValue(NSNumber(value: Double(max(value, 0))), forAnnotationKey: .noteItOpacity)
+        }
+        applyStoredStyle()
+    }
+
+    /// Fills an area with its colour at `fillOpacity`, or takes the
+    /// fill away. An area keeps an outline or a fill: without an outline, it keeps its fill.
+    func setFill(_ filled: Bool, opacity fillOpacity: CGFloat) {
+        guard isArea, filled || hasOutline else { return }
+        if filled {
+            interiorColor = color
+            setValue(NSNumber(value: Double(min(max(fillOpacity, 0), 1))), forAnnotationKey: .noteItFillOpacity)
+        } else {
+            interiorColor = nil
+            removeValue(forAnnotationKey: .noteItFillOpacity)
+        }
+        applyStoredStyle()
+    }
+
+    /// Draws an area's outline at `width`, or none (it must have a fill then). The line
+    /// stays centred on the same rectangle.
+    func setOutline(_ outlined: Bool, width: CGFloat, dash: LineDash = .solid) {
+        guard isArea, outlined || isFilled else { return }
+        if outlined {
+            removeValue(forAnnotationKey: .noteItNoOutline)
+            changeLineWidth(width, dash: dash)
+        } else {
+            let box = areaBox
+            setValue(NSNumber(value: true), forAnnotationKey: .noteItNoOutline)
+            border = Self.noOutline
+            bounds = box
+        }
+    }
+
+    /// Puts back stored values as they were (for undo): applyStoredStyle() then draws them.
+    func restoreStyle(opacity: CGFloat, filled: Bool, fillOpacity: CGFloat, outlined: Bool) {
+        if opacity >= 0.999 {
+            removeValue(forAnnotationKey: .noteItOpacity)
+        } else {
+            setValue(NSNumber(value: Double(opacity)), forAnnotationKey: .noteItOpacity)
+        }
+        guard isArea else { return }
+        if filled {
+            if interiorColor == nil { interiorColor = color }
+            setValue(NSNumber(value: Double(fillOpacity)), forAnnotationKey: .noteItFillOpacity)
+        } else {
+            interiorColor = nil
+            removeValue(forAnnotationKey: .noteItFillOpacity)
+        }
+        if outlined {
+            removeValue(forAnnotationKey: .noteItNoOutline)
+        } else {
+            setValue(NSNumber(value: true), forAnnotationKey: .noteItNoOutline)
+        }
+    }
+
+    /// Where an area's line is centred: its bounds less half the line width.
+    var areaBox: CGRect { bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2) }
+
+    /// Changes the line width (and dashes); an area's line stays centred on the same rectangle.
+    func changeLineWidth(_ width: CGFloat, dash: LineDash? = nil) {
+        guard isArea else { return setLineWidth(width, dash: dash) }
+        let box = areaBox
+        setLineWidth(width, dash: dash)
+        bounds = box.insetBy(dx: -width / 2, dy: -width / 2)
+    }
+
+    /// Solid, dashed or dotted: a dash pattern in proportion to the line width (/BS /D),
+    /// which the Windows and Linux app reads and writes too.
+    var lineDash: LineDash {
+        guard hasOutline, let border, border.style == .dashed, border.lineWidth > 0,
+              let first = (border.dashPattern?.first as? NSNumber).map({ CGFloat($0.doubleValue) })
+        else { return .solid }
+        return LineDash(firstDash: first, width: border.lineWidth)
+    }
+
+    func setLineDash(_ dash: LineDash) {
+        guard supportsWidth, hasOutline else { return }
+        setLineWidth(lineWidth, dash: dash)
+    }
+
+    /// Sets the width, keeping the dashes (or setting new ones) in proportion to it.
+    func setLineWidth(_ width: CGFloat, dash: LineDash? = nil) {
+        let dash = dash ?? lineDash
         let newBorder = PDFBorder()
         newBorder.lineWidth = width
+        if let pattern = dash.pattern(width: width) {
+            newBorder.style = .dashed
+            newBorder.dashPattern = pattern
+        }
         border = newBorder
         paths?.forEach { $0.lineWidth = width }
         // Refit a Line's bounds to the new width.

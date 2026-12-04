@@ -269,6 +269,8 @@ private struct AnnotateTools: View {
                         }
                         .pickerStyle(.inline)
                     }
+                } else if tool == .area {
+                    AreaToolButton(editor: editor, help: help(for: tool))
                 } else {
                     Button { editor.toggle(tool) } label: { Image(systemName: tool.systemImage).frame(width: 20) }
                         .buttonStyle(.chrome(active: editor.tool == tool))
@@ -284,11 +286,24 @@ private struct AnnotateTools: View {
                     .frame(width: 20)
             }
             .buttonStyle(.chrome(active: showsStyle))
-            .help("Colour and thickness")
+            .help("Colour")
             .popover(isPresented: $showsStyle, arrowEdge: .bottom) {
-                StylePopover(editor: editor, tool: styledTool)
+                StylePopover(editor: editor, tool: styledTool).islandPopoverBackground()
+            }
+
+            if styledTool == .ink {
+                LineStyleButton(width: style.width, dash: style.dash, opacity: style.opacity,
+                                onWidth: { width in changeStyle { $0.width = width } },
+                                onDash: { dash in changeStyle { $0.dash = dash } },
+                                onOpacity: { opacity in changeStyle { $0.opacity = opacity } })
             }
         }
+    }
+
+    private func changeStyle(_ update: (inout ToolStyle) -> Void) {
+        var updated = style
+        update(&updated)
+        editor.setStyle(updated, for: styledTool)
     }
 
     private func help(for tool: AnnotationTool) -> String {
@@ -300,39 +315,73 @@ private struct AnnotateTools: View {
     private var style: ToolStyle { editor.style(for: styledTool) }
 }
 
+/// The tool's colour. Marks and notes have no line style: their opacity is part of the colour.
 private struct StylePopover: View {
     @ObservedObject var editor: EditorState
     let tool: AnnotationTool
 
     var body: some View {
         let style = editor.style(for: tool)
+        let allowsOpacity = !tool.usesWidth
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel("\(tool.title) colour")
-            ColorDots(selection: style.color, size: 18) { color in
+            ColorDots(selection: allowsOpacity ? style.platformColor : style.color, size: 18,
+                      allowsOpacity: allowsOpacity) { color in
                 var updated = style
-                updated.color = color
+                updated.color = color.withAlphaComponent(1)
+                if allowsOpacity { updated.opacity = Double(color.alphaValue) }
                 editor.setStyle(updated, for: tool)
-            }
-            if tool.usesWidth {
-                SectionLabel("Thickness")
-                HStack(spacing: 4) {
-                    ForEach([1.0, 2.0, 4.0, 8.0] as [CGFloat], id: \.self) { width in
-                        Button {
-                            var updated = style
-                            updated.width = width
-                            editor.setStyle(updated, for: tool)
-                        } label: {
-                            Circle().fill(Color.primary)
-                                .frame(width: 3 + width, height: 3 + width)
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.chrome(active: style.width == width))
-                        .help("\(Int(width)) pt")
-                    }
-                }
             }
         }
         .padding(14)
+    }
+}
+
+/// The Area tool, showing whether it draws an outline, a fill or both; its menu turns
+/// them on and off and sets them, as in a selected area's bar.
+private struct AreaToolButton: View {
+    @ObservedObject var editor: EditorState
+    let help: String
+    @State private var showsParts = false
+
+    var body: some View {
+        let style = editor.style(for: .area)
+        HStack(spacing: 0) {
+            Button { editor.toggle(.area) } label: { Image(systemName: style.areaSystemImage).frame(width: 20) }
+                .buttonStyle(.chrome(active: editor.tool == .area))
+                .help(help)
+            Button { showsParts.toggle() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 9, height: 20)
+            }
+            .buttonStyle(ChromeButtonStyle(isActive: showsParts, horizontalPadding: 2))
+            .help("Outline and fill")
+            .popover(isPresented: $showsParts, arrowEdge: .bottom) {
+                AreaParts(
+                    outlined: style.outline, filled: style.fill,
+                    width: style.width, dash: style.dash,
+                    opacity: style.opacity, fillOpacity: style.fillOpacity,
+                    onOutline: { on in change { $0.outline = on } },
+                    onFill: { on in change { $0.fill = on } },
+                    onWidth: { width in change { $0.width = width } },
+                    onDash: { dash in change { $0.dash = dash } },
+                    onOpacity: { opacity in change { $0.opacity = opacity } },
+                    onFillOpacity: { opacity in change { $0.fillOpacity = opacity } })
+                    .padding(14)
+                    .islandPopoverBackground()
+            }
+        }
+    }
+
+    /// Changes the Area tool's style and picks the tool. An area keeps an outline or a fill.
+    private func change(_ update: (inout ToolStyle) -> Void) {
+        var style = editor.style(for: .area)
+        update(&style)
+        guard style.outline || style.fill else { return }
+        editor.setStyle(style, for: .area)
+        if editor.tool != .area { editor.toggle(.area) }
     }
 }
 

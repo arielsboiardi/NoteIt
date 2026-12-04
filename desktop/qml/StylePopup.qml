@@ -3,14 +3,17 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NoteIt
 
-// A tool's colour (preset dots) and, for the pen and area tools, its line width.
+// A tool's colour: a preset dot or any other colour. Marks and notes have no line style,
+// so their opacity is part of the colour (the other tools set it with their line style).
 Popup {
     id: popup
 
     property string tool
     property string title
     readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(tool)
-    readonly property bool usesWidth: tool === "ink" || tool === "area"
+    readonly property bool allowsOpacity: tool !== "ink" && tool !== "area"
+    readonly property bool isPreset: (!allowsOpacity || style.opacity >= 0.999)
+        && Theme.markupColors.some(c => String(c.color).toLowerCase() === String(style.color).toLowerCase())
 
     padding: 14
     background: Rectangle {
@@ -59,44 +62,27 @@ Popup {
                             color: "transparent"
                             border.color: Theme.accent
                             border.width: 2
-                            visible: String(popup.style.color).toLowerCase() === String(modelData.color).toLowerCase()
+                            visible: popup.isPreset
+                                     && String(popup.style.color).toLowerCase() === String(modelData.color).toLowerCase()
                         }
                     }
                     background: null
-                    onClicked: AppSettings.setToolStyle(popup.tool, { color: modelData.color })
+                    onClicked: AppSettings.setToolStyle(popup.tool, popup.allowsOpacity
+                        ? { color: modelData.color, opacity: 1 } : { color: modelData.color })
                 }
             }
-        }
-
-        Text {
-            visible: popup.usesWidth
-            text: qsTr("THICKNESS")
-            font.pixelSize: Theme.captionFontSize
-            font.weight: Font.DemiBold
-            color: Theme.secondaryText
-        }
-        Row {
-            visible: popup.usesWidth
-            spacing: 4
-            Repeater {
-                model: [1, 2, 4, 8]
-                ChromeButton {
-                    required property int modelData
-                    active: popup.style.width === modelData
-                    tip: qsTr("%1 pt").arg(modelData)
-                    contentItem: Item {
-                        implicitWidth: 24
-                        implicitHeight: 24
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 3 + modelData
-                            height: width
-                            radius: width / 2
-                            color: Theme.text
-                        }
-                    }
-                    onClicked: AppSettings.setToolStyle(popup.tool, { width: modelData })
+            ColorWell {
+                objectName: "customColour"
+                size: 18
+                allowsOpacity: popup.allowsOpacity
+                isSelected: !popup.isPreset
+                selectedColor: {
+                    const c = Qt.color(popup.style.color)
+                    return Qt.rgba(c.r, c.g, c.b, popup.allowsOpacity ? popup.style.opacity : 1)
                 }
+                onChosen: color => AppSettings.setToolStyle(popup.tool, popup.allowsOpacity
+                    ? { color: Qt.rgba(color.r, color.g, color.b, 1).toString(), opacity: color.a }
+                    : { color: Qt.rgba(color.r, color.g, color.b, 1).toString() })
             }
         }
     }

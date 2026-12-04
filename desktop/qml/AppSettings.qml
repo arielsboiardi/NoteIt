@@ -70,16 +70,17 @@ QtObject {
         setPageAppearance(pageAppearance !== "normal" ? "normal" : lastPageAppearance)
     }
 
-    /// Each annotation tool's colour and line width, as JSON: { tool: { color, width } }.
+    /// Each annotation tool's style, as JSON: { tool: { color, width, opacity } }; the
+    /// area tool's also has outline and fill (whether it draws them) and fillOpacity.
     property string toolStylesJson: "{}"
 
     readonly property var defaultStyles: ({
-        highlight: { color: "#ffd11a", width: 1 },
-        underline: { color: "#3385fa", width: 1 },
-        strikeOut: { color: "#eb3833", width: 1 },
-        ink: { color: "#3385fa", width: 2 },
-        note: { color: "#ffd11a", width: 1 },
-        area: { color: "#eb3833", width: 2 }
+        highlight: { color: "#ffd11a", width: 1, opacity: 1 },
+        underline: { color: "#3385fa", width: 1, opacity: 1 },
+        strikeOut: { color: "#eb3833", width: 1, opacity: 1 },
+        ink: { color: "#3385fa", width: 2, opacity: 1, dash: "solid" },
+        note: { color: "#ffd11a", width: 1, opacity: 1 },
+        area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5 }
     })
 
     function toolStyle(tool) {

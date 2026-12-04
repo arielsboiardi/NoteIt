@@ -308,7 +308,8 @@ private struct LoupeLens: View {
     }
 }
 
-/// Shown above a clicked annotation: its colour, its note, and delete.
+/// Shown above a clicked annotation: its colour (with opacity, for marks and notes), a
+/// line's style or an area's outline and fill, its note, and delete.
 private struct AnnotationBar: View {
     @ObservedObject var editor: EditorState
     let annotation: PDFAnnotation
@@ -317,31 +318,33 @@ private struct AnnotationBar: View {
         let _ = editor.revision // refresh after colour or note changes
         let hasNote = !editor.note(of: annotation).isEmpty
         HStack(spacing: 2) {
-            ColorDots(selection: annotation.color, size: 15) { color in
+            // Marks and notes have no line style: their opacity is part of the colour.
+            ColorDots(selection: annotation.supportsWidth ? annotation.color.withAlphaComponent(1) : annotation.color,
+                      size: 15, allowsOpacity: !annotation.supportsWidth) { color in
                 editor.edit(annotation, actionName: "Change Color") {
-                    $0.color = color.withAlphaComponent($0.color.alphaValue)
+                    $0.color = color.withAlphaComponent(1)
+                    if !$0.supportsWidth { $0.setOpacity(color.alphaValue) }
+                    $0.applyStoredStyle()
                 }
             }
             .padding(.horizontal, 4)
 
             Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
 
-            if annotation.supportsWidth {
-                Menu {
-                    ForEach([1.0, 2.0, 4.0, 8.0] as [CGFloat], id: \.self) { width in
-                        Toggle("\(Int(width)) pt", isOn: Binding(
-                            get: { annotation.lineWidth == width },
-                            set: { _ in
-                                editor.edit(annotation, actionName: "Change Thickness") { $0.setLineWidth(width) }
-                            }))
-                    }
-                } label: {
-                    Image(systemName: "lineweight")
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.chrome)
-                .fixedSize()
-                .help("Thickness")
+            if annotation.isArea {
+                AnnotationAreaParts(editor: editor, annotation: annotation)
+            } else if annotation.supportsWidth {
+                LineStyleButton(
+                    width: annotation.lineWidth, dash: annotation.lineDash, opacity: Double(annotation.opacity),
+                    onWidth: { width in
+                        editor.edit(annotation, actionName: "Change Thickness") { $0.changeLineWidth(width) }
+                    },
+                    onDash: { dash in
+                        editor.edit(annotation, actionName: "Change Line Style") { $0.setLineDash(dash) }
+                    },
+                    onOpacity: { opacity in
+                        editor.edit(annotation, actionName: "Change Opacity") { $0.setOpacity(opacity) }
+                    })
             }
 
             Button {
@@ -460,5 +463,60 @@ private struct PostItShape: Shape {
         p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         p.closeSubpath()
         return p
+    }
+}
+
+/// A selected area's outline and fill: a button showing which it has, and its menu.
+private struct AnnotationAreaParts: View {
+    @ObservedObject var editor: EditorState
+    let annotation: PDFAnnotation
+    @State private var shows = false
+
+    var body: some View {
+        let _ = editor.revision // refresh after changes
+        Button { shows.toggle() } label: {
+            Image(systemName: !annotation.isFilled ? "rectangle.dashed"
+                  : annotation.hasOutline ? "rectangle.inset.filled" : "rectangle.fill")
+                .frame(width: 20)
+        }
+        .buttonStyle(.chrome(active: shows))
+        .help("Outline and fill")
+        .popover(isPresented: $shows, arrowEdge: .bottom) { parts.padding(14).islandPopoverBackground() }
+    }
+
+    private var parts: some View {
+        let _ = editor.revision
+        let tool = editor.style(for: .area)
+        return AreaParts(
+            outlined: annotation.hasOutline,
+            filled: annotation.isFilled,
+            // Without an outline: the Area tool's, for when it's turned back on.
+            width: annotation.hasOutline ? annotation.lineWidth : tool.width,
+            dash: annotation.hasOutline ? annotation.lineDash : tool.dash,
+            opacity: Double(annotation.opacity),
+            // Not filled yet: the Area tool's fill opacity.
+            fillOpacity: annotation.isFilled ? Double(annotation.fillOpacity) : tool.fillOpacity,
+            onOutline: { outlined in
+                editor.edit(annotation, actionName: outlined ? "Add Outline" : "Remove Outline") {
+                    $0.setOutline(outlined, width: tool.width, dash: tool.dash)
+                }
+            },
+            onFill: { filled in
+                editor.edit(annotation, actionName: filled ? "Add Fill" : "Remove Fill") {
+                    $0.setFill(filled, opacity: tool.fillOpacity)
+                }
+            },
+            onWidth: { width in
+                editor.edit(annotation, actionName: "Change Thickness") { $0.changeLineWidth(width) }
+            },
+            onDash: { dash in
+                editor.edit(annotation, actionName: "Change Line Style") { $0.setLineDash(dash) }
+            },
+            onOpacity: { opacity in
+                editor.edit(annotation, actionName: "Change Opacity") { $0.setOpacity(opacity) }
+            },
+            onFillOpacity: { opacity in
+                editor.edit(annotation, actionName: "Change Fill") { $0.setFill(true, opacity: opacity) }
+            })
     }
 }

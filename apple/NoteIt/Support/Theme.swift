@@ -188,13 +188,18 @@ extension ButtonStyle where Self == ChromeButtonStyle {
 }
 
 /// The preset colours as dots, then a colour well for any other colour.
-/// `selection` is ringed: its dot, or the well when it isn't a preset.
+/// `selection` is ringed: its dot, or the well when it isn't a preset. With
+/// `allowsOpacity`, the well's colour can be see-through (presets are opaque).
 struct ColorDots: View {
     let selection: PlatformColor?
     var size: CGFloat = 16
+    var allowsOpacity = false
     let onSelect: (PlatformColor) -> Void
 
-    private var selectedPreset: MarkupColor? { selection.flatMap(MarkupColor.nearest(to:)) }
+    private var selectedPreset: MarkupColor? {
+        guard let selection, !allowsOpacity || selection.alphaValue > 0.999 else { return nil }
+        return MarkupColor.nearest(to: selection)
+    }
 
     var body: some View {
         HStack(spacing: size * 0.55) {
@@ -219,7 +224,7 @@ struct ColorDots: View {
                 .accessibilityLabel(color.title)
             }
             CustomColorWell(selection: selection, isSelected: selection != nil && selectedPreset == nil,
-                            size: size, onSelect: onSelect)
+                            size: size, allowsOpacity: allowsOpacity, onSelect: onSelect)
         }
     }
 }
@@ -233,6 +238,7 @@ private struct CustomColorWell: View {
     let selection: PlatformColor?
     let isSelected: Bool
     let size: CGFloat
+    let allowsOpacity: Bool
     let onSelect: (PlatformColor) -> Void
 
     @State private var pending: DispatchWorkItem?
@@ -256,7 +262,7 @@ private struct CustomColorWell: View {
     #if os(macOS)
     private var well: some View {
         Button {
-            panelTarget.open(with: selection) { color in settle(color) }
+            panelTarget.open(with: selection, showsAlpha: allowsOpacity) { color in settle(color) }
         } label: {
             // The picked colour inside a rainbow ring; just the rainbow when a preset is chosen.
             Circle()
@@ -284,7 +290,7 @@ private struct CustomColorWell: View {
                 picked = color
                 settle(PlatformColor(color))
             }
-        ), supportsOpacity: false)
+        ), supportsOpacity: allowsOpacity)
         .labelsHidden()
         .frame(width: size, height: size)
     }
@@ -319,13 +325,13 @@ private final class ColorPanelTarget: NSObject {
     /// The well the panel currently reports to (the panel has no getter for its target).
     private static weak var active: ColorPanelTarget?
 
-    func open(with color: NSColor?, onChange: @escaping (NSColor) -> Void) {
+    func open(with color: NSColor?, showsAlpha: Bool, onChange: @escaping (NSColor) -> Void) {
         let panel = NSColorPanel.shared
         // Point the panel at this well before setting its colour, so the old
         // target isn't sent this colour.
         panel.setTarget(nil)
         panel.setAction(nil)
-        panel.showsAlpha = false
+        panel.showsAlpha = showsAlpha
         if let color { panel.color = color }
         self.onChange = onChange
         panel.setTarget(self)

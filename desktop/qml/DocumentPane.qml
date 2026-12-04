@@ -17,8 +17,8 @@ Item {
     // ---- Editing state --------------------------------------------------------
     /// "view" or "annotate".
     property string mode: "view"
-    property string tool: "hand"
-    property string lastViewTool: "hand"
+    property string tool: "select"
+    property string lastViewTool: "select"
     property bool sidebarVisible: true
     property string sidebarTab: "pages"
     property bool overviewVisible: false

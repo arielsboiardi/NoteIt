@@ -338,6 +338,9 @@ void WorkspaceTest::modeAndToolSwitching()
     QTRY_VERIFY(pane() && pane()->property("ready").toBool());
     QQuickItem *p = pane();
     QCOMPARE(p->property("mode").toString(), QStringLiteral("view"));
+    // The arrow to start with, as in the Apple app.
+    QCOMPARE(p->property("tool").toString(), QStringLiteral("select"));
+    QMetaObject::invokeMethod(p, "selectTool", Q_ARG(QVariant, QStringLiteral("hand")));
     QCOMPARE(p->property("tool").toString(), QStringLiteral("hand"));
 
     // ⌃⌘1 / Ctrl+Shift+1: highlight, in Annotate mode; again: back to Select.

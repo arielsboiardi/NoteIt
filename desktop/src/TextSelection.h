@@ -51,7 +51,7 @@ public:
     /// Marks the selected text with a "highlight", "underline" or "strikeout" annotation
     /// (one per page, one rectangle per line), as one undo step, and clears the
     /// selection. Returns false if nothing was marked.
-    Q_INVOKABLE bool markup(const QString &kind, const QColor &color);
+    Q_INVOKABLE bool markup(const QString &kind, const QColor &color, qreal opacity = 1);
 
 signals:
     void documentChanged();

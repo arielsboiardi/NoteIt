@@ -70,6 +70,8 @@ private slots:
     void dragMovesDrawing();
     void gripResizesArea();
     void barRecolours();
+    void barStylesArea();
+    void areaToolFills();
     void deleteKeyDeletes();
     void touchingHighlightsJoin();
     void rangeHandleChangesText();
@@ -354,7 +356,7 @@ void AnnotatingTest::selectToolSelects()
     const int ink = annotations(0)[2].toMap()["id"].toInt();
     QCOMPARE(selectedId(), ink);
     QTRY_VERIFY(bar->isVisible());
-    QVERIFY(findItem(bar, QStringLiteral("annotationWidth"))->isVisible());
+    QVERIFY(findItem(bar, QStringLiteral("annotationStyle"))->isVisible());
 
     // Off it: nothing.
     clickAt(500, lineY(10));
@@ -409,6 +411,106 @@ void AnnotatingTest::barRecolours()
     click(findItem(bar, QStringLiteral("annotationColor-blue")));
     QCOMPARE(annotation(area)["color"].value<QColor>().name(), QStringLiteral("#3385fa"));
     QCOMPARE(m_document->undoName(), QStringLiteral("Change Colour"));
+}
+
+void AnnotatingTest::barStylesArea()
+{
+    const int area = selectedId();
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
+    QTRY_VERIFY(bar->isVisible());
+    click(findItem(bar, QStringLiteral("annotationStyle")));
+    QObject *popup = m_pages->findChild<QObject *>(QStringLiteral("annotationStylePopup"));
+    QVERIFY(popup);
+    QTRY_VERIFY(popup->property("opened").toBool());
+    auto *controls = popup->property("contentItem").value<QQuickItem *>();
+    QVERIFY(controls);
+
+    // Filled, at the Area tool's 50%.
+    click(findItem(controls, QStringLiteral("fill")));
+    QTRY_VERIFY(annotation(area)["filled"].toBool());
+    QVERIFY(qAbs(annotation(area)["fillOpacity"].toReal() - 0.5) < 0.01);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Fill"));
+
+    // No outline, then the outline back at the Area tool's thickness.
+    click(findItem(controls, QStringLiteral("outline")));
+    QTRY_COMPARE(annotation(area)["lineWidth"].toReal(), 0.0);
+    QVERIFY(!findItem(controls, QStringLiteral("customWidth"))->isVisible());
+    QVERIFY(!findItem(controls, QStringLiteral("fill"))->isEnabled());
+    click(findItem(controls, QStringLiteral("outline")));
+    QTRY_COMPARE(annotation(area)["lineWidth"].toReal(), 2.0);
+
+    // Any thickness, typed.
+    QQuickItem *field = findItem(controls, QStringLiteral("customWidth"));
+    QVERIFY(field && field->isVisible());
+    field->setProperty("text", QStringLiteral("3.5"));
+    QMetaObject::invokeMethod(field, "commit");
+    QVERIFY(qAbs(annotation(area)["lineWidth"].toReal() - 3.5) < 0.01);
+
+    // Opacity, as the slider reports it when let go.
+    QMetaObject::invokeMethod(controls, "opacityChosen", Q_ARG(double, 0.6));
+    QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 0.6) < 0.01);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Opacity"));
+
+    // NOTEIT_TEST_SNAPSHOT6=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT6"); !path.isEmpty()) {
+        QTest::qWait(400);
+        m_window->grabWindow().save(path);
+    }
+
+    popup->setProperty("visible", false);
+    m_pages->forceActiveFocus();
+    for (int i = 0; i < 5; ++i)
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QVERIFY(!annotation(area)["filled"].toBool());
+    QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 1) < 0.01);
+}
+
+void AnnotatingTest::areaToolFills()
+{
+    const int area = selectedId();
+    QQuickItem *modeSwitch = findItem(m_window->contentItem(), QStringLiteral("modeSwitch"));
+    QVERIFY(modeSwitch);
+    QMetaObject::invokeMethod(modeSwitch, "chooseAreaStyle", Q_ARG(QVariant, QVariantMap({{"fill", true}})));
+    QCOMPARE(m_pane->property("tool").toString(), QStringLiteral("area"));
+    // The toolbar shows it too.
+    QQuickItem *fillButton = findItem(modeSwitch, QStringLiteral("areaFill"));
+    QVERIFY(fillButton && fillButton->isVisible());
+    QVERIFY(fillButton->property("active").toBool());
+    drag({{400, lineY(20)}, {450, lineY(22)}, {500, lineY(24)}});
+    const QVariantList list = annotations(0);
+    QCOMPARE(list.size(), 6);
+    const QVariantMap a = list[5].toMap();
+    QCOMPARE(a["kind"].toString(), QStringLiteral("area"));
+    QVERIFY(a["filled"].toBool());
+    QVERIFY(qAbs(a["fillOpacity"].toReal() - 0.5) < 0.01);
+    QVERIFY(qAbs(a["opacity"].toReal() - 1) < 0.01);
+
+    // NOTEIT_TEST_SNAPSHOT7=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT7"); !path.isEmpty()) {
+        QTest::qWait(400);
+        m_window->grabWindow().save(path);
+    }
+
+    // Back as it was: outline only, the new area gone, the first one picked.
+    // Fill only: no outline (from the toolbar).
+    click(findItem(modeSwitch, QStringLiteral("areaOutline")));
+    QVERIFY(!findItem(modeSwitch, QStringLiteral("areaOutline"))->property("active").toBool());
+    // The fill can't go too: an area keeps one of them.
+    click(fillButton);
+    QVERIFY(fillButton->property("active").toBool());
+    drag({{520, lineY(2)}, {540, lineY(3)}, {560, lineY(4)}});
+    QCOMPARE(annotations(0).size(), 7);
+    QVERIFY(annotations(0)[6].toMap()["filled"].toBool());
+    QCOMPARE(annotations(0)[6].toMap()["lineWidth"].toReal(), 0.0);
+    m_pages->forceActiveFocus();
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QMetaObject::invokeMethod(modeSwitch, "chooseAreaStyle",
+                              Q_ARG(QVariant, QVariantMap({{"outline", true}, {"fill", false}})));
+    m_pages->forceActiveFocus();
+    QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(annotations(0).size(), 5);
+    clickAt(100, lineY(14));
+    QCOMPARE(selectedId(), area);
 }
 
 void AnnotatingTest::deleteKeyDeletes()

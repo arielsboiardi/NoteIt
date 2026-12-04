@@ -367,7 +367,7 @@ ListView {
                     visible: a && a.kind === "highlight"
                     anchors.fill: parent
                     color: a ? a.color : "transparent"
-                    opacity: 0.45
+                    opacity: 0.45 * (a ? a.opacity : 1)
                 }
                 Rectangle {
                     visible: a && a.kind !== "highlight"
@@ -375,6 +375,7 @@ ListView {
                     height: parent.thickness
                     y: a && a.kind === "underline" ? parent.height - 1.5 * height : (parent.height - height) / 2
                     color: a ? a.color : "transparent"
+                    opacity: a ? a.opacity : 1
                 }
             }
         }
@@ -399,6 +400,7 @@ ListView {
         Shape {
             anchors.fill: parent
             visible: pointer.linePreview.length > 1
+            opacity: pointer.drawStyle.opacity
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeColor: pointer.drawStyle.color
@@ -445,6 +447,7 @@ ListView {
         Shape {
             anchors.fill: parent
             visible: pointer.inkPoints.length > 1
+            opacity: pointer.drawStyle.opacity
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeColor: pointer.drawStyle.color
@@ -461,9 +464,11 @@ ListView {
             y: pointer.areaRect.y * view.zoom - border.width / 2
             width: pointer.areaRect.width * view.zoom + border.width
             height: pointer.areaRect.height * view.zoom + border.width
-            color: "transparent"
+            color: pointer.drawStyle.fill ? Qt.alpha(pointer.drawStyle.color, pointer.drawStyle.fillOpacity) : "transparent"
+            opacity: pointer.drawStyle.opacity
             border.color: pointer.drawStyle.color
-            border.width: Math.max(1, pointer.drawStyle.width * view.zoom)
+            border.width: pointer.drawStyle.outline === false && pointer.drawStyle.fill ? 0
+                          : Math.max(1, pointer.drawStyle.width * view.zoom)
         }
 
         MouseArea {
@@ -604,7 +609,8 @@ ListView {
                     view.linePointer = null
                 if (commit && d && d.points.length > 1)
                     view.select(pageView.page, view.document.addLine(pageView.page, d.points, closed,
-                                                                     drawStyle.color, drawStyle.width))
+                                                                     drawStyle.color, drawStyle.width,
+                                                                     drawStyle.opacity))
             }
 
             /// The index of the handle among `handles` (page points) within reach of (x, y).
@@ -904,7 +910,7 @@ ListView {
                         view.editNote(pageView.page, note.id, false)
                         return
                     }
-                    const id = view.document.addNote(pageView.page, Qt.point(x, y), drawStyle.color)
+                    const id = view.document.addNote(pageView.page, Qt.point(x, y), drawStyle.color, "", drawStyle.opacity)
                     view.select(pageView.page, id)
                     if (id > 0)
                         view.editNote(pageView.page, id, true)
@@ -990,7 +996,7 @@ ListView {
                 if (link >= 0)
                     view.followLink(pageView.page, link)
                 else if (markup && view.selection.hasSelection)
-                    view.selection.markup(view.markupKind(view.tool), drawStyle.color)
+                    view.selection.markup(view.markupKind(view.tool), drawStyle.color, drawStyle.opacity)
             }
             onCanceled: {
                 drawPress = null
@@ -1011,10 +1017,12 @@ ListView {
             /// Adds what the pen or the area tool drew to the page (or drops it).
             function finishDrawing(keep) {
                 if (keep && inkPoints.length > 1)
-                    view.document.addInk(pageView.page, [inkPoints], drawStyle.color, drawStyle.width)
+                    view.document.addInk(pageView.page, [inkPoints], drawStyle.color, drawStyle.width, drawStyle.opacity)
                 // Too small to be meant: a click, not a box.
                 if (keep && drawingArea && areaRect.width * view.zoom > 4 && areaRect.height * view.zoom > 4)
-                    view.select(pageView.page, view.document.addArea(pageView.page, areaRect, drawStyle.color, drawStyle.width))
+                    view.select(pageView.page, view.document.addArea(pageView.page, areaRect, drawStyle.color,
+                                                                  drawStyle.outline !== false || !drawStyle.fill ? drawStyle.width : 0,
+                                                                  drawStyle.opacity, !!drawStyle.fill, drawStyle.fillOpacity))
                 inkPoints = []
                 drawingArea = false
                 areaRect = Qt.rect(0, 0, 0, 0)
@@ -1422,7 +1430,18 @@ ListView {
         return end >= 0 ? "end" : ""
     }
 
-    /// The selected annotation's bar: colour, line width, note, delete.
+    /// Whether annotation `a` has a line width to change: a drawing or an area.
+    function usesLineWidth(a) { return a.kind === "ink" || a.kind === "area" }
+
+    /// Applies `change` to the selected annotation ({ page, id }), if there is one.
+    function styleSelected(change) {
+        const s = selectedAnnotation
+        if (s)
+            change(s)
+    }
+
+    /// The selected annotation's bar: colour, thickness and opacity (and an area's fill),
+    /// note, delete.
     Island {
         id: annotationBar
         objectName: "annotationBar"
@@ -1475,26 +1494,50 @@ ListView {
         }
         Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
         ChromeButton {
-            objectName: "annotationWidth"
-            visible: annotationBar.item !== null && (annotationBar.item.kind === "ink" || annotationBar.item.kind === "area")
-            iconName: "line-weight"
-            tip: widthMenu.visible ? "" : qsTr("Thickness")
-            onClicked: widthMenu.popup(0, height + 4)
-            Menu {
-                id: widthMenu
-                Repeater {
-                    model: [1, 2, 4, 8]
-                    MenuItem {
-                        required property real modelData
-                        text: qsTr("%1 pt").arg(modelData)
-                        checkable: true
-                        checked: annotationBar.item !== null && Math.abs(annotationBar.item.lineWidth - modelData) < 0.01
-                        onTriggered: {
-                            const s = view.selectedAnnotation
-                            if (s)
-                                view.document.setAnnotationLineWidth(s.page, s.id, modelData)
-                        }
-                    }
+            id: annotationStyleButton
+            objectName: "annotationStyle"
+            visible: annotationBar.item !== null
+            iconName: "sliders-horizontal"
+            active: annotationStyle.visible
+            tip: annotationStyle.visible ? "" : annotationBar.item && view.usesLineWidth(annotationBar.item)
+                 ? qsTr("Thickness and Opacity") : qsTr("Opacity")
+            onClicked: annotationStyle.visible ? annotationStyle.close() : annotationStyle.open()
+            Popup {
+                id: annotationStyle
+                objectName: "annotationStylePopup"
+                readonly property var item: annotationBar.item
+                x: (annotationStyleButton.width - width) / 2
+                padding: 14
+                // Under the bar, or over it when there's no room below.
+                property real buttonTop: 0
+                readonly property real below: annotationStyleButton.height + 8
+                y: buttonTop + below + height <= view.height - 8 ? below : -height - 8
+                onAboutToShow: buttonTop = annotationStyleButton.mapToItem(view, 0, 0).y
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                background: Rectangle {
+                    radius: 10
+                    color: Theme.island
+                    border.color: Theme.islandEdge
+                    border.width: 0.5
+                }
+                contentItem: StyleControls {
+                    showsWidth: annotationStyle.item !== null && view.usesLineWidth(annotationStyle.item)
+                    showsFill: annotationStyle.item !== null && annotationStyle.item.kind === "area"
+                    lineWidth: annotationStyle.item ? annotationStyle.item.lineWidth : 1
+                    annotationOpacity: annotationStyle.item ? annotationStyle.item.opacity : 1
+                    outlined: !annotationStyle.item || annotationStyle.item.kind !== "area"
+                              || annotationStyle.item.lineWidth > 0
+                    filled: annotationStyle.item ? annotationStyle.item.filled : false
+                    // An area filled elsewhere: its fill is opaque; filled here, half.
+                    fillOpacity: annotationStyle.item && annotationStyle.item.filled
+                                 ? annotationStyle.item.fillOpacity : AppSettings.toolStyle("area").fillOpacity
+                    onWidthChosen: width => view.styleSelected(s => view.document.setAnnotationLineWidth(s.page, s.id, width))
+                    onOpacityChosen: opacity => view.styleSelected(s => view.document.setAnnotationOpacity(s.page, s.id, opacity))
+                    // Back on, the outline takes the Area tool's thickness.
+                    onOutlineChosen: outlined => view.styleSelected(s => view.document.setAnnotationLineWidth(
+                        s.page, s.id, outlined ? AppSettings.toolStyle("area").width : 0))
+                    onFillChosen: filled => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, filled, fillOpacity))
+                    onFillOpacityChosen: opacity => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, true, opacity))
                 }
             }
         }
@@ -1696,7 +1739,7 @@ ListView {
                     }
                 }
                 background: null
-                onClicked: view.selection.markup("highlight", modelData.color)
+                onClicked: view.selection.markup("highlight", modelData.color, AppSettings.toolStyle("highlight").opacity)
             }
         }
         Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
@@ -1704,13 +1747,13 @@ ListView {
             objectName: "markup-underline"
             iconName: "underline"
             tip: qsTr("Underline")
-            onClicked: view.selection.markup("underline", AppSettings.toolStyle("underline").color)
+            onClicked: view.selection.markup("underline", AppSettings.toolStyle("underline").color, AppSettings.toolStyle("underline").opacity)
         }
         ChromeButton {
             objectName: "markup-strikeout"
             iconName: "strikethrough"
             tip: qsTr("Strikethrough")
-            onClicked: view.selection.markup("strikeout", AppSettings.toolStyle("strikeOut").color)
+            onClicked: view.selection.markup("strikeout", AppSettings.toolStyle("strikeOut").color, AppSettings.toolStyle("strikeOut").opacity)
         }
         Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
         ChromeButton {
@@ -1865,19 +1908,19 @@ ListView {
             text: qsTr("Highlight")
             visible: view.selection.hasSelection
             height: visible ? implicitHeight : 0
-            onTriggered: view.selection.markup("highlight", AppSettings.toolStyle("highlight").color)
+            onTriggered: view.selection.markup("highlight", AppSettings.toolStyle("highlight").color, AppSettings.toolStyle("highlight").opacity)
         }
         MenuItem {
             text: qsTr("Underline")
             visible: view.selection.hasSelection
             height: visible ? implicitHeight : 0
-            onTriggered: view.selection.markup("underline", AppSettings.toolStyle("underline").color)
+            onTriggered: view.selection.markup("underline", AppSettings.toolStyle("underline").color, AppSettings.toolStyle("underline").opacity)
         }
         MenuItem {
             text: qsTr("Strikethrough")
             visible: view.selection.hasSelection
             height: visible ? implicitHeight : 0
-            onTriggered: view.selection.markup("strikeout", AppSettings.toolStyle("strikeOut").color)
+            onTriggered: view.selection.markup("strikeout", AppSettings.toolStyle("strikeOut").color, AppSettings.toolStyle("strikeOut").opacity)
         }
         MenuItem {
             text: qsTr("Select All")

@@ -191,7 +191,7 @@ void TextSelection::notify()
     emit changed();
 }
 
-bool TextSelection::markup(const QString &kind, const QColor &color)
+bool TextSelection::markup(const QString &kind, const QColor &color, qreal opacity)
 {
     const auto engine = m_document ? m_document->engine() : nullptr;
     int firstPage = 0, lastPage = 0;
@@ -213,7 +213,7 @@ bool TextSelection::markup(const QString &kind, const QColor &color)
         QVariantList list;
         for (const QRectF &line : lines)
             list.append(line);
-        marked = m_document->addMarkup(page, kind, list, color) > 0 || marked;
+        marked = m_document->addMarkup(page, kind, list, color, opacity) > 0 || marked;
     }
     m_document->endChanges();
     if (marked)

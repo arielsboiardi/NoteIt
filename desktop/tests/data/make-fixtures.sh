@@ -39,6 +39,10 @@ mutool clean -E aes-256 -U secret -O owner text.pdf locked.pdf
 #              Lines read here. An open Line through (100,192), (200,92), (300,172) and a
 #              closed one through (100,492), (250,472), (220,342), (120,372), in points
 #              from the top left.
+# apple-opacity.pdf is not made here either: PDFKit saved it, as the Apple app saves
+#              opacity (in the drawing, and in NoteIt's keys): a red area filled from
+#              (100,128) to (300,168) at 60% with its fill at 50% of that, and a
+#              highlight at 40% from (100,240) to (300,260).
 cat > "$work/outline.pdf" <<'PDF'
 %PDF-1.7
 1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >> endobj

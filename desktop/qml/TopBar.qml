@@ -63,6 +63,7 @@ Item {
         }
 
         ModeSwitch {
+            objectName: "modeSwitch"
             anchors.verticalCenter: parent.verticalCenter
             pane: topBar.pane
             tight: topBar.density === "tight"

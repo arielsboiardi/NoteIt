@@ -788,8 +788,8 @@ QString MuDocument::metadata(const char *key) const
 //
 // Annotations are created and edited as the Apple app does (AnnotationFactory.swift), so
 // files move between the two: Highlight/Underline/StrikeOut with one quad per line, Text
-// notes with the "Note" icon, Ink, and unfilled Square for areas. MuPDF writes their
-// appearance streams. No author (/T) is set: it would put the user's name in the file.
+// notes with the "Note" icon, Ink, and Square for areas (filled or not). MuPDF writes
+// their appearance streams, except for notes and filled areas (see below). No author (/T) is set: it would put the user's name in the file.
 //
 // Coordinates: page coordinates as elsewhere here (points from the page's top-left);
 // MuPDF's annotation calls take its page space, which is ours plus the page's origin.
@@ -851,6 +851,124 @@ pdf_annot *findAnnot(fz_context *ctx, pdf_page *page, int id)
             return a;
     }
     return nullptr;
+}
+
+// ---- Opacity and fills ------------------------------------------------------------
+//
+// An annotation's opacity is the standard /CA. The Apple app (PDFKit) can't keep /CA, so
+// both apps also write it as /NoteItOpacity, and read that when /CA is missing. An area's
+// fill is /IC, in the area's colour; PDF has no key for how see-through a fill is, so
+// that goes in /NoteItFillOpacity, on top of the opacity. Readers draw both from the
+// appearance stream, which carries the two alphas.
+
+constexpr char kOpacity[] = "NoteItOpacity";
+constexpr char kFillOpacity[] = "NoteItFillOpacity";
+
+float clampUnit(float value)
+{
+    return std::clamp(value, 0.f, 1.f);
+}
+
+float opacityOf(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    pdf_obj *value = pdf_dict_get(ctx, obj, PDF_NAME(CA));
+    if (!pdf_is_number(ctx, value))
+        value = pdf_dict_gets(ctx, obj, kOpacity);
+    return pdf_is_number(ctx, value) ? clampUnit(pdf_to_real(ctx, value)) : 1.f;
+}
+
+void putOpacity(fz_context *ctx, pdf_annot *annot, float opacity)
+{
+    opacity = clampUnit(opacity);
+    pdf_set_annot_opacity(ctx, annot, opacity);
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (opacity < 1)
+        pdf_dict_puts_drop(ctx, obj, kOpacity, pdf_new_real(ctx, opacity));
+    else
+        pdf_dict_dels(ctx, obj, kOpacity);
+}
+
+/// An annotation saved by the Apple app keeps its opacity only as /NoteItOpacity: give
+/// it /CA too before MuPDF redraws it, or it would come out opaque.
+void adoptStoredOpacity(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (!pdf_dict_get(ctx, obj, PDF_NAME(CA)) && pdf_is_number(ctx, pdf_dict_gets(ctx, obj, kOpacity)))
+        pdf_set_annot_opacity(ctx, annot, opacityOf(ctx, annot));
+}
+
+bool isFilled(fz_context *ctx, pdf_annot *annot)
+{
+    return pdf_array_len(ctx, pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(IC))) > 0;
+}
+
+/// A fill from another app, with no /NoteItFillOpacity, is opaque.
+float fillOpacityOf(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *value = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kFillOpacity);
+    return pdf_is_number(ctx, value) ? clampUnit(pdf_to_real(ctx, value)) : 1.f;
+}
+
+/// Fills an area with its colour, or takes the fill away.
+void putFill(fz_context *ctx, pdf_annot *annot, bool filled, float fillOpacity)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (filled) {
+        int n = 0;
+        float c[4] = {};
+        pdf_annot_color(ctx, annot, &n, c);
+        pdf_set_annot_interior_color(ctx, annot, n, c);
+        pdf_dict_puts_drop(ctx, obj, kFillOpacity, pdf_new_real(ctx, clampUnit(fillOpacity)));
+    } else {
+        pdf_dict_del(ctx, obj, PDF_NAME(IC));
+        pdf_dict_dels(ctx, obj, kFillOpacity);
+    }
+    pdf_dirty_annot(ctx, annot);
+}
+
+/// Adds to the resources `res` a graphics state `name` with these stroke and fill alphas.
+void putAlpha(fz_context *ctx, pdf_obj *res, const char *name, float stroke, float fill)
+{
+    pdf_obj *states = pdf_dict_get(ctx, res, PDF_NAME(ExtGState));
+    if (!states)
+        states = pdf_dict_put_dict(ctx, res, PDF_NAME(ExtGState), 2);
+    pdf_obj *state = pdf_dict_puts_dict(ctx, states, name, 3);
+    pdf_dict_put(ctx, state, PDF_NAME(Type), PDF_NAME(ExtGState));
+    pdf_dict_put_real(ctx, state, PDF_NAME(CA), stroke);
+    pdf_dict_put_real(ctx, state, PDF_NAME(ca), fill);
+}
+
+/// Whether the annotation's appearance is one drawn here, starting with `mark`.
+bool appearanceStartsWith(fz_context *ctx, pdf_obj *obj, const char *mark)
+{
+    pdf_obj *current = pdf_dict_getp(ctx, obj, "AP/N");
+    if (!pdf_is_stream(ctx, current))
+        return false;
+    fz_buffer *existing = pdf_load_stream(ctx, current);
+    unsigned char *data = nullptr;
+    const size_t length = fz_buffer_storage(ctx, existing, &data);
+    const size_t size = strlen(mark);
+    const bool ours = length >= size && memcmp(data, mark, size) == 0;
+    fz_drop_buffer(ctx, existing);
+    return ours;
+}
+
+/// The annotation's colour as RGB (black if it has none).
+void annotRgb(fz_context *ctx, pdf_annot *annot, float rgb[3], const float fallback[3])
+{
+    int n = 0;
+    float c[4] = {};
+    pdf_annot_color(ctx, annot, &n, c);
+    if (n == 1)
+        rgb[0] = rgb[1] = rgb[2] = c[0];
+    else if (n == 3)
+        rgb[0] = c[0], rgb[1] = c[1], rgb[2] = c[2];
+    else if (n == 4)
+        for (int i = 0; i < 3; ++i)
+            rgb[i] = (1 - c[i]) * (1 - c[3]);
+    else
+        rgb[0] = fallback[0], rgb[1] = fallback[1], rgb[2] = fallback[2];
 }
 
 // ---- Areas: the same geometry as the Apple app --------------------------------------
@@ -937,6 +1055,56 @@ void fixAreaAppearance(fz_context *ctx, pdf_annot *annot)
         pdf_dict_put_rect(ctx, form, PDF_NAME(BBox), pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect)));
 }
 
+/// A filled area: MuPDF draws the fill with the outline's opacity, so it's drawn here,
+/// the fill at its own opacity. Only areas filled here or in the Apple app (with
+/// /NoteItFillOpacity): other apps' filled squares keep their own drawing.
+constexpr char kFilledAreaMark[] = "%NoteIt filled area\n";
+
+void fixAreaFill(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (!isFilled(ctx, annot) || !pdf_dict_gets(ctx, obj, kFillOpacity)
+        || appearanceStartsWith(ctx, obj, kFilledAreaMark))
+        return;
+    const float opacity = opacityOf(ctx, annot);
+    const float fill = fillOpacityOf(ctx, annot);
+    const float black[3] = {0, 0, 0};
+    float c[3];
+    annotRgb(ctx, annot, c, black);
+    const float width = pdf_annot_border_width(ctx, annot);
+    const fz_rect rect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
+    const fz_rect box = areaBox(ctx, annot);
+
+    fz_buffer *buffer = fz_new_buffer(ctx, 256);
+    pdf_obj *res = nullptr;
+    pdf_obj *form = nullptr;
+    fz_var(res);
+    fz_var(form);
+    fz_try(ctx)
+    {
+        fz_append_string(ctx, buffer, kFilledAreaMark);
+        fz_append_printf(ctx, buffer, "/Fill gs %g %g %g rg %g %g %g %g re f\n",
+                         c[0], c[1], c[2], box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+        if (width > 0)
+            fz_append_printf(ctx, buffer, "/Line gs %g %g %g RG %g w %g %g %g %g re S\n",
+                             c[0], c[1], c[2], width, box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+        res = pdf_new_dict(ctx, pdf, 1);
+        putAlpha(ctx, res, "Fill", opacity, opacity * fill);
+        putAlpha(ctx, res, "Line", opacity, opacity);
+        form = pdf_new_xobject(ctx, pdf, rect, fz_identity, res, buffer);
+        pdf_obj *ap = pdf_dict_put_dict(ctx, obj, PDF_NAME(AP), 1);
+        pdf_dict_put(ctx, ap, PDF_NAME(N), form);
+    }
+    fz_always(ctx)
+    {
+        pdf_drop_obj(ctx, form);
+        pdf_drop_obj(ctx, res);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
 // ---- Notes: the Apple app's icon ---------------------------------------------------
 //
 // A post-it in the note's colour with a folded corner and two lines of writing, like
@@ -948,25 +1116,13 @@ constexpr char kNoteIconMark[] = "%NoteIt note icon\n";
 void fixNoteAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
-    pdf_obj *current = pdf_dict_getp(ctx, obj, "AP/N");
-    if (pdf_is_stream(ctx, current)) {
-        fz_buffer *existing = pdf_load_stream(ctx, current);
-        unsigned char *data = nullptr;
-        const size_t length = fz_buffer_storage(ctx, existing, &data);
-        const size_t mark = sizeof(kNoteIconMark) - 1;
-        const bool ours = length >= mark && memcmp(data, kNoteIconMark, mark) == 0;
-        fz_drop_buffer(ctx, existing);
-        if (ours)
-            return;
-    }
+    if (appearanceStartsWith(ctx, obj, kNoteIconMark))
+        return;
 
-    int n = 0;
-    float c[4] = {1, 0.82f, 0.1f, 0};
-    pdf_annot_color(ctx, annot, &n, c);
-    if (n == 1)
-        c[1] = c[2] = c[0];
-    else if (n != 3)
-        c[0] = 1, c[1] = 0.82f, c[2] = 0.1f;
+    const float yellow[3] = {1, 0.82f, 0.1f};
+    float c[3];
+    annotRgb(ctx, annot, c, yellow);
+    const float opacity = opacityOf(ctx, annot);
     // The Apple icon's black overlays at 25%, 18% and 35%, mixed into the colour.
     auto shade = [&](float keep, int i) { return c[i] * keep; };
 
@@ -978,6 +1134,8 @@ void fixNoteAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
     fz_try(ctx)
     {
         fz_append_string(ctx, buffer, kNoteIconMark);
+        if (opacity < 1)
+            fz_append_string(ctx, buffer, "/Alpha gs\n");
         // The note, its bottom-right corner cut off for the fold.
         fz_append_printf(ctx, buffer, "%g %g %g rg %g %g %g RG 0.5 w 1 j\n",
                          c[0], c[1], c[2], shade(0.75f, 0), shade(0.75f, 1), shade(0.75f, 2));
@@ -989,7 +1147,9 @@ void fixNoteAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
         fz_append_printf(ctx, buffer, "%g %g %g RG 1.2 w 1 J\n", shade(0.65f, 0), shade(0.65f, 1), shade(0.65f, 2));
         fz_append_string(ctx, buffer, "4.6 14 m 14.5 14 l S 4.6 10.3 m 11.8 10.3 l S\n");
 
-        res = pdf_new_dict(ctx, pdf, 0);
+        res = pdf_new_dict(ctx, pdf, 1);
+        if (opacity < 1)
+            putAlpha(ctx, res, "Alpha", opacity, opacity);
         form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, 20, 20), fz_identity, res, buffer);
         pdf_obj *ap = pdf_dict_put_dict(ctx, obj, PDF_NAME(AP), 1);
         pdf_dict_put(ctx, ap, PDF_NAME(N), form);
@@ -1140,6 +1300,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         float color[4] = {};
         int colorCount = 0;
         float width = 0;
+        float opacity = 1, fillOpacity = 1;
+        bool filled = false;
         int64_t modified = 0;
         const char *contents = nullptr;
         int quadCount = 0, strokeCount = 0;
@@ -1161,6 +1323,9 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 pdf_annot_color(ctx, annot, &colorCount, color);
                 if (pdf_annot_has_border(ctx, annot))
                     width = pdf_annot_border_width(ctx, annot);
+                opacity = opacityOf(ctx, annot);
+                filled = isArea(ctx, annot) && isFilled(ctx, annot);
+                fillOpacity = fillOpacityOf(ctx, annot);
                 modified = pdf_annot_modification_date(ctx, annot);
                 contents = pdf_annot_contents(ctx, annot);
                 if (pdf_annot_has_quad_points(ctx, annot))
@@ -1188,6 +1353,9 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             item.rect = QRectF(rect.x0 - o.x(), rect.y0 - o.y(), rect.x1 - rect.x0, rect.y1 - rect.y0);
             item.color = colorFrom(colorCount, color);
             item.width = width;
+            item.opacity = opacity;
+            item.filled = filled;
+            item.fillOpacity = fillOpacity;
             item.contents = QString::fromUtf8(contents);
             item.hidden = flags & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE);
             if (modified > 0)
@@ -1334,8 +1502,10 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
         if (ok) {
             pdf_update_page(ctx, page);
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
-                if (isArea(ctx, a))
+                if (isArea(ctx, a)) {
                     fixAreaAppearance(ctx, a);
+                    fixAreaFill(ctx, pdf, a);
+                }
                 else if (pdf_annot_type(ctx, a) == PDF_ANNOT_TEXT)
                     fixNoteAppearance(ctx, pdf, a);
                 else if (pdf_annot_type(ctx, a) == PDF_ANNOT_INK)
@@ -1373,13 +1543,15 @@ bool MuDocument::editAnnotation(int index, int id, const char *name, Edit &&edit
         // where the Apple app has it.
         if (isArea(ctx, annot) && !pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(RD)))
             setAreaGeometry(ctx, annot, areaBox(ctx, annot), pdf_annot_border_width(ctx, annot));
+        adoptStoredOpacity(ctx, annot);
         edit(ctx, annot);
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         return true;
     });
 }
 
-int MuDocument::addMarkup(int index, AnnotationKind kind, const QList<QRectF> &lines, const QColor &color)
+int MuDocument::addMarkup(int index, AnnotationKind kind, const QList<QRectF> &lines, const QColor &color,
+                          qreal opacity)
 {
     enum pdf_annot_type type;
     const char *name;
@@ -1402,6 +1574,7 @@ int MuDocument::addMarkup(int index, AnnotationKind kind, const QList<QRectF> &l
         pdf_annot *annot = pdf_create_annot(ctx, page, type);
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         pdf_set_annot_quad_points(ctx, annot, int(quads.size()), quads.data());
+        putOpacity(ctx, annot, float(opacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
         pdf_drop_annot(ctx, annot);
@@ -1410,7 +1583,7 @@ int MuDocument::addMarkup(int index, AnnotationKind kind, const QList<QRectF> &l
     return id;
 }
 
-int MuDocument::addNote(int index, QPointF centre, const QColor &color, const QString &text)
+int MuDocument::addNote(int index, QPointF centre, const QColor &color, const QString &text, qreal opacity)
 {
     // MuPDF draws note icons 20 points square and fits the rectangle to that (the Apple
     // app uses 22): use its size so the note stays centred where it was put.
@@ -1427,6 +1600,7 @@ int MuDocument::addNote(int index, QPointF centre, const QColor &color, const QS
         pdf_set_annot_icon_name(ctx, annot, "Note");
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         pdf_set_annot_contents(ctx, annot, utf8.constData());
+        putOpacity(ctx, annot, float(opacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
         pdf_drop_annot(ctx, annot);
@@ -1435,7 +1609,8 @@ int MuDocument::addNote(int index, QPointF centre, const QColor &color, const QS
     return id;
 }
 
-int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QColor &color, qreal width)
+int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QColor &color, qreal width,
+                       qreal opacity)
 {
     const QPointF o = origin(index);
     std::vector<int> counts;
@@ -1457,6 +1632,7 @@ int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QC
         pdf_set_annot_border_width(ctx, annot, float(width));
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         pdf_set_annot_ink_list(ctx, annot, int(counts.size()), counts.data(), points.data());
+        putOpacity(ctx, annot, float(opacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
         pdf_drop_annot(ctx, annot);
@@ -1465,7 +1641,8 @@ int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QC
     return id;
 }
 
-int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width)
+int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width, qreal opacity,
+                        bool filled, qreal fillOpacity)
 {
     if (rect.isEmpty())
         return 0;
@@ -1479,6 +1656,9 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
         pdf_set_annot_border_width(ctx, annot, float(width));
         setAreaBox(ctx, annot, box);
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
+        putOpacity(ctx, annot, float(opacity));
+        if (filled)
+            putFill(ctx, annot, true, float(fillOpacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
         pdf_drop_annot(ctx, annot);
@@ -1487,7 +1667,8 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
     return id;
 }
 
-int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width)
+int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width,
+                        qreal opacity)
 {
     if (points.size() < 2)
         return 0;
@@ -1512,6 +1693,7 @@ int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, co
         for (fz_point &p : controls)
             p = fz_transform_point(p, toPdf);
         putLinePoints(ctx, annot, controls.data(), int(controls.size()), closed);
+        putOpacity(ctx, annot, float(opacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
         pdf_drop_annot(ctx, annot);
@@ -1548,6 +1730,24 @@ bool MuDocument::setAnnotationColor(int index, int id, const QColor &color)
     const Rgb rgb = rgbOf(color);
     return editAnnotation(index, id, "Change Colour", [&](fz_context *ctx, pdf_annot *annot) {
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
+        // A fill takes the new colour too.
+        if (isArea(ctx, annot) && isFilled(ctx, annot))
+            putFill(ctx, annot, true, fillOpacityOf(ctx, annot));
+    });
+}
+
+bool MuDocument::setAnnotationOpacity(int index, int id, qreal opacity)
+{
+    return editAnnotation(index, id, "Change Opacity", [&](fz_context *ctx, pdf_annot *annot) {
+        putOpacity(ctx, annot, float(opacity));
+    });
+}
+
+bool MuDocument::setAreaFill(int index, int id, bool filled, qreal fillOpacity)
+{
+    return editAnnotation(index, id, filled ? "Change Fill" : "Remove Fill", [&](fz_context *ctx, pdf_annot *annot) {
+        if (isArea(ctx, annot))
+            putFill(ctx, annot, filled, float(fillOpacity));
     });
 }
 

@@ -11,6 +11,18 @@ Item {
     required property DocumentPane pane
     property bool tight: false
 
+    /// The Area tool's menu: outline and fill turned on or off ({ outline, fill }), and
+    /// the tool picked.
+    function chooseAreaStyle(changes) {
+        const style = Object.assign({}, AppSettings.toolStyle("area"), changes)
+        // Not both off: the last one on stays on.
+        if (style.outline === false && !style.fill)
+            return
+        AppSettings.setToolStyle("area", changes)
+        if (pane.tool !== "area")
+            pane.selectTool("area")
+    }
+
     implicitWidth: row.implicitWidth
     implicitHeight: 34
 
@@ -126,8 +138,10 @@ Item {
                     id: toolLoader
                     required property var modelData
                     required property int index
-                    // The Pen has a choice of stroke: freehand, or a Line through points.
-                    sourceComponent: modelData.id === "ink" ? penButton : toolButton
+                    // The Pen has a choice of stroke: freehand, or a Line through points; the
+                    // Area tool, of an outline or a filled area.
+                    sourceComponent: modelData.id === "ink" ? penButton
+                                   : modelData.id === "area" ? areaButton : toolButton
 
                     Component {
                         id: toolButton
@@ -136,6 +150,39 @@ Item {
                             active: modeSwitch.pane.tool === toolLoader.modelData.id
                             tip: Shortcuts.tip(toolLoader.modelData.title, Shortcuts.tool(toolLoader.index + 1))
                             onClicked: modeSwitch.pane.selectTool(toolLoader.modelData.id)
+                        }
+                    }
+                    Component {
+                        id: areaButton
+                        SplitButton {
+                            id: areaSplit
+                            objectName: "areaButton"
+                            readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle("area")
+                            readonly property bool fills: !!style.fill
+                            readonly property bool outlines: style.outline !== false || !fills
+                            iconName: !fills ? toolLoader.modelData.icon
+                                    : outlines ? "square-dashed-filled" : "square-filled"
+                            active: modeSwitch.pane.tool === "area"
+                            tip: Shortcuts.tip(fills ? qsTr("Area: drag to mark and fill an area")
+                                                     : qsTr("Area: drag to outline an area"),
+                                               Shortcuts.tool(toolLoader.index + 1))
+                            onClicked: modeSwitch.pane.selectTool("area")
+
+                            // Either or both; the last one on stays on.
+                            MenuItem {
+                                text: qsTr("Outline")
+                                checkable: true
+                                checked: areaSplit.outlines
+                                enabled: !areaSplit.outlines || areaSplit.fills
+                                onTriggered: modeSwitch.chooseAreaStyle({ outline: !areaSplit.outlines })
+                            }
+                            MenuItem {
+                                text: qsTr("Fill")
+                                checkable: true
+                                checked: areaSplit.fills
+                                enabled: !areaSplit.fills || areaSplit.outlines
+                                onTriggered: modeSwitch.chooseAreaStyle({ fill: !areaSplit.fills })
+                            }
                         }
                     }
                     Component {
@@ -172,6 +219,33 @@ Item {
                             }
                         }
                     }
+                }
+            }
+
+            // With the Area tool: outline and fill, on or off (the last one on stays on).
+            Row {
+                id: areaToggles
+                objectName: "areaToggles"
+                readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle("area")
+                readonly property bool fills: !!style.fill
+                readonly property bool outlines: style.outline !== false || !fills
+                visible: modeSwitch.pane.tool === "area"
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+                Rectangle { width: 1; height: 16; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
+                ChromeButton {
+                    objectName: "areaOutline"
+                    iconName: "square-dashed"
+                    active: areaToggles.outlines
+                    tip: areaToggles.outlines ? qsTr("Outline: on") : qsTr("Outline: off")
+                    onClicked: modeSwitch.chooseAreaStyle({ outline: !areaToggles.outlines })
+                }
+                ChromeButton {
+                    objectName: "areaFill"
+                    iconName: "square-filled"
+                    active: areaToggles.fills
+                    tip: areaToggles.fills ? qsTr("Fill: on") : qsTr("Fill: off")
+                    onClicked: modeSwitch.chooseAreaStyle({ fill: !areaToggles.fills })
                 }
             }
 

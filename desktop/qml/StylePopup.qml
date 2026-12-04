@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NoteIt
 
-// A tool's colour (preset dots) and, for the pen and area tools, its line width.
+// A tool's colour (preset dots), opacity and, for the pen and area tools, its line width;
+// for the area tool, its fill.
 Popup {
     id: popup
 
@@ -68,36 +69,19 @@ Popup {
             }
         }
 
-        Text {
-            visible: popup.usesWidth
-            text: qsTr("THICKNESS")
-            font.pixelSize: Theme.captionFontSize
-            font.weight: Font.DemiBold
-            color: Theme.secondaryText
-        }
-        Row {
-            visible: popup.usesWidth
-            spacing: 4
-            Repeater {
-                model: [1, 2, 4, 8]
-                ChromeButton {
-                    required property int modelData
-                    active: popup.style.width === modelData
-                    tip: qsTr("%1 pt").arg(modelData)
-                    contentItem: Item {
-                        implicitWidth: 24
-                        implicitHeight: 24
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 3 + modelData
-                            height: width
-                            radius: width / 2
-                            color: Theme.text
-                        }
-                    }
-                    onClicked: AppSettings.setToolStyle(popup.tool, { width: modelData })
-                }
-            }
+        StyleControls {
+            showsWidth: popup.usesWidth
+            showsFill: popup.tool === "area"
+            lineWidth: popup.style.width
+            annotationOpacity: popup.style.opacity
+            outlined: popup.style.outline !== false
+            filled: !!popup.style.fill
+            fillOpacity: popup.style.fillOpacity !== undefined ? popup.style.fillOpacity : 0.5
+            onWidthChosen: width => AppSettings.setToolStyle(popup.tool, { width: width })
+            onOpacityChosen: opacity => AppSettings.setToolStyle(popup.tool, { opacity: opacity })
+            onOutlineChosen: outlined => AppSettings.setToolStyle(popup.tool, { outline: outlined })
+            onFillChosen: filled => AppSettings.setToolStyle(popup.tool, { fill: filled })
+            onFillOpacityChosen: opacity => AppSettings.setToolStyle(popup.tool, { fillOpacity: opacity })
         }
     }
 }

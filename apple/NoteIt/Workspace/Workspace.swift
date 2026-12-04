@@ -97,6 +97,35 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// File ▸ Save As… (`copy: false`: the document moves to the new file) or Save a
+    /// Copy… (it stays with its own), through the system's save panel.
+    func showSavePanel(copy: Bool) {
+        guard let document = activeDocument else { return }
+        let panel = NSSavePanel()
+        panel.title = copy ? "Save a Copy" : "Save As"
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.directoryURL = document.url.deletingLastPathComponent()
+        panel.nameFieldStringValue = document.title + (copy ? " copy" : "") + ".pdf"
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self, weak document] response in
+            guard response == .OK, let url = panel.url, let document, let self else { return }
+            if copy {
+                if let error = document.saveCopy(to: url) {
+                    self.alertMessage = "The copy couldn't be saved. \(error)"
+                }
+            } else {
+                document.save(as: url)
+                self.recents.noteOpened(url)
+                self.persistSession()
+            }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
+        }
+    }
+
     func showOpenPanel() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.pdf]

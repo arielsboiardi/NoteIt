@@ -4,14 +4,15 @@ import PDFKit
 
 /// A PDF open in a tab.
 ///
-/// Changes wait for Save (⌘S), and closing asks about them; with Save and Reload
-/// Automatically on, they're written shortly after instead. Digitally signed files are
+/// Changes wait for Save (⌘S), and closing asks about them; with "Save changes
+/// automatically" on, they're written shortly after instead. Digitally signed files are
 /// never written without asking: saving one breaks its signatures. When another app
-/// changes the file, it's read again on its own only with that setting on and nothing
-/// unsaved here; otherwise a bar asks.
+/// changes the file, it's read again on its own only with "Reload files changed by other
+/// apps" on and nothing unsaved here; otherwise a bar asks.
 final class OpenDocument: ObservableObject, Identifiable {
     let id = UUID()
-    let url: URL
+    /// The file; Save As moves the document to another one.
+    @Published private(set) var url: URL
     let editor: EditorState
     let undoManager = UndoManager()
 
@@ -28,7 +29,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     var title: String { url.deletingPathExtension().lastPathComponent }
 
     /// Whether we started security-scoped access (files reopened from bookmarks).
-    private let scopedAccess: Bool
+    private var scopedAccess: Bool
     private var pendingSave: DispatchWorkItem?
     private static let autosaveDelay: TimeInterval = 2
     private var watcher: FileWatcher?
@@ -80,7 +81,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// Someone wrote the file. Our own saves leave the stamp unchanged.
     private func fileChanged() {
         guard let current = FileStamp(url), current != stamp, !changedOnDisk else { return }
-        if ReadingSettings.autosave && !hasUnsavedChanges {
+        if ReadingSettings.autoReload && !hasUnsavedChanges {
             onReloadRequest?(self)
         } else {
             pendingSave?.cancel()
@@ -157,10 +158,11 @@ final class OpenDocument: ObservableObject, Identifiable {
         return alert
     }
 
-    private func writeChanges() {
+    /// Writes changes to the file; `force` writes even without any.
+    private func writeChanges(force: Bool = false) {
         pendingSave?.cancel()
         pendingSave = nil
-        guard hasUnsavedChanges else { return }
+        guard hasUnsavedChanges || force else { return }
         guard let data = editor.document.dataRepresentation() else {
             saveError = "The document couldn't be converted to PDF data."
             return
@@ -191,6 +193,47 @@ final class OpenDocument: ObservableObject, Identifiable {
             _ = try fileManager.replaceItemAt(url, withItemAt: temporary)
         } catch {
             try data.write(to: url)
+        }
+    }
+
+    /// File ▸ Save As…: writes the document to `newURL`, which it then belongs to (later
+    /// saves go there; the old file is left as it was).
+    func save(as newURL: URL) {
+        guard newURL.standardizedFileURL != url.standardizedFileURL else { return writeChanges(force: true) }
+        guard let data = editor.document.dataRepresentation() else {
+            saveError = "The document couldn't be converted to PDF data."
+            return
+        }
+        do {
+            try Self.write(data, to: newURL)
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+        pendingSave?.cancel()
+        // The save panel gave access to the new file; the old one isn't needed any more.
+        if scopedAccess { url.stopAccessingSecurityScopedResource() }
+        scopedAccess = false
+        url = newURL
+        stamp = FileStamp(newURL)
+        watcher = FileWatcher(url: newURL) { [weak self] in self?.fileChanged() }
+        changedOnDisk = false
+        hasUnsavedChanges = false
+        saveError = nil
+        protectsSignatures = false
+    }
+
+    /// File ▸ Save a Copy…: writes the document to `copyURL`. It stays with its own
+    /// file, unsaved changes included. Returns an error message if that failed.
+    func saveCopy(to copyURL: URL) -> String? {
+        guard let data = editor.document.dataRepresentation() else {
+            return "The document couldn't be converted to PDF data."
+        }
+        do {
+            try Self.write(data, to: copyURL)
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 

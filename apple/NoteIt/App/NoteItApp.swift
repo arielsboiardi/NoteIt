@@ -67,7 +67,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// File, Edit and Window menu items for the tabbed window.
 struct WorkspaceCommands: Commands {
     let workspace: Workspace
-    @AppStorage(ReadingSettings.autosaveKey) private var autosave = false
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
@@ -88,7 +87,10 @@ struct WorkspaceCommands: Commands {
                 .keyboardShortcut("w")
             Button("Save") { workspace.activeDocument?.save() }
                 .keyboardShortcut("s")
-            Toggle("Save and Reload Automatically", isOn: $autosave)
+            Button("Save As…") { workspace.showSavePanel(copy: false) }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+            Button("Save a Copy…") { workspace.showSavePanel(copy: true) }
+                .keyboardShortcut("s", modifiers: [.command, .shift, .option])
             Divider()
             Button("Document Info…") { openWindow(id: AppDelegate.documentInfoWindowID) }
                 .keyboardShortcut("i")

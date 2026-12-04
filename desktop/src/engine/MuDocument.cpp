@@ -863,6 +863,9 @@ pdf_annot *findAnnot(fz_context *ctx, pdf_page *page, int id)
 
 constexpr char kOpacity[] = "NoteItOpacity";
 constexpr char kFillOpacity[] = "NoteItFillOpacity";
+// An area drawn without an outline (filled only) has a line width of 0. PDFKit can't
+// write that, so both apps also mark it with /NoteItNoOutline.
+constexpr char kNoOutline[] = "NoteItNoOutline";
 
 float clampUnit(float value)
 {
@@ -889,13 +892,41 @@ void putOpacity(fz_context *ctx, pdf_annot *annot, float opacity)
         pdf_dict_dels(ctx, obj, kOpacity);
 }
 
-/// An annotation saved by the Apple app keeps its opacity only as /NoteItOpacity: give
-/// it /CA too before MuPDF redraws it, or it would come out opaque.
-void adoptStoredOpacity(fz_context *ctx, pdf_annot *annot)
+bool marksNoOutline(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *value = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kNoOutline);
+    return pdf_to_bool(ctx, value) || pdf_to_int(ctx, value) != 0;
+}
+
+/// The line width, 0 for an area marked as having no outline.
+float lineWidthOf(fz_context *ctx, pdf_annot *annot)
+{
+    if (pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE && marksNoOutline(ctx, annot))
+        return 0;
+    return pdf_annot_border_width(ctx, annot);
+}
+
+/// Sets the line width, and on an area, the mark that it has no outline.
+void putLineWidth(fz_context *ctx, pdf_annot *annot, float width)
+{
+    pdf_set_annot_border_width(ctx, annot, width);
+    if (pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE && width <= 0)
+        pdf_dict_puts(ctx, pdf_annot_obj(ctx, annot), kNoOutline, PDF_TRUE);
+    else
+        pdf_dict_dels(ctx, pdf_annot_obj(ctx, annot), kNoOutline);
+}
+
+/// An annotation saved by the Apple app keeps its opacity only as /NoteItOpacity, and an
+/// area without an outline only as /NoteItNoOutline: give it /CA and a line width of 0
+/// too before MuPDF redraws it, or it would come out opaque, or outlined.
+void adoptStoredStyle(fz_context *ctx, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
     if (!pdf_dict_get(ctx, obj, PDF_NAME(CA)) && pdf_is_number(ctx, pdf_dict_gets(ctx, obj, kOpacity)))
         pdf_set_annot_opacity(ctx, annot, opacityOf(ctx, annot));
+    if (pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE && marksNoOutline(ctx, annot)
+        && pdf_annot_border_width(ctx, annot) > 0)
+        pdf_set_annot_border_width(ctx, annot, 0);
 }
 
 bool isFilled(fz_context *ctx, pdf_annot *annot)
@@ -986,7 +1017,7 @@ fz_rect areaBox(fz_context *ctx, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
     const fz_rect r = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
-    const float half = pdf_annot_border_width(ctx, annot) / 2;
+    const float half = lineWidthOf(ctx, annot) / 2;
     pdf_obj *rd = pdf_dict_get(ctx, obj, PDF_NAME(RD));
     // /RD is [left top right bottom]; in PDF space the top is y1.
     float d[4] = {half, half, half, half};
@@ -1322,7 +1353,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                      : pdf_annot_has_rect(ctx, annot) ? pdf_annot_rect(ctx, annot) : pdf_bound_annot(ctx, annot);
                 pdf_annot_color(ctx, annot, &colorCount, color);
                 if (pdf_annot_has_border(ctx, annot))
-                    width = pdf_annot_border_width(ctx, annot);
+                    width = lineWidthOf(ctx, annot);
                 opacity = opacityOf(ctx, annot);
                 filled = isArea(ctx, annot) && isFilled(ctx, annot);
                 fillOpacity = fillOpacityOf(ctx, annot);
@@ -1539,11 +1570,11 @@ bool MuDocument::editAnnotation(int index, int id, const char *name, Edit &&edit
         pdf_annot *annot = findAnnot(ctx, page, id);
         if (!annot)
             return false;
+        adoptStoredStyle(ctx, annot);
         // An area from the Apple app (no /RD): give it one, so MuPDF redraws its line
         // where the Apple app has it.
         if (isArea(ctx, annot) && !pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(RD)))
             setAreaGeometry(ctx, annot, areaBox(ctx, annot), pdf_annot_border_width(ctx, annot));
-        adoptStoredOpacity(ctx, annot);
         edit(ctx, annot);
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         return true;
@@ -1653,7 +1684,7 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
     int id = 0;
     editPage(index, "Mark Area", [&](fz_context *ctx, pdf_page *page) {
         pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_SQUARE);
-        pdf_set_annot_border_width(ctx, annot, float(width));
+        putLineWidth(ctx, annot, float(width));
         setAreaBox(ctx, annot, box);
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         putOpacity(ctx, annot, float(opacity));
@@ -1758,7 +1789,7 @@ bool MuDocument::setAnnotationWidth(int index, int id, qreal width)
         const fz_rect box = isArea(ctx, annot) ? areaBox(ctx, annot) : fz_empty_rect;
         // A Line's points are relative to /Rect, which grows or shrinks with the width.
         unfixLinePoints(ctx, annot);
-        pdf_set_annot_border_width(ctx, annot, float(width));
+        putLineWidth(ctx, annot, float(width));
         if (isArea(ctx, annot))
             setAreaGeometry(ctx, annot, box, float(width));
     });

@@ -112,11 +112,19 @@ enum ReadingSettings {
     static let pageAppearanceKey = "pageAppearance"
     static let lastPageAppearanceKey = "lastPageAppearance"
     static let pageLayoutKey = "pageLayout"
+    static let autosaveKey = "autosaveAndReload"
 
     static let magnifications: [Double] = [1.5, 2, 3, 4]
 
     /// Hand tool: select text when over text, move the page elsewhere (default), or always move.
     static var handSelectsText: Bool {
         UserDefaults.standard.object(forKey: handSelectsTextKey) as? Bool ?? true
+    }
+
+    /// Save changes shortly after they're made, and read files again when another app
+    /// changes them. Off (the default): changes wait for Save, and a change on disk asks
+    /// first. Signed PDFs are never saved automatically.
+    static var autosave: Bool {
+        UserDefaults.standard.bool(forKey: autosaveKey)
     }
 }

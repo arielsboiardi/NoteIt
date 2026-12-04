@@ -52,6 +52,7 @@ final class Workspace: ObservableObject {
         }
         do {
             let document = try OpenDocument(url: url, scopedAccess: scopedAccess)
+            document.onReloadRequest = { [weak self] in self?.reload($0) }
             documents.append(document)
             select(document)
             recents.noteOpened(url)
@@ -59,6 +60,40 @@ final class Workspace: ObservableObject {
         } catch {
             if scopedAccess { url.stopAccessingSecurityScopedResource() }
             alertMessage = "“\(url.lastPathComponent)” couldn't be opened. \(error.localizedDescription)"
+        }
+    }
+
+    /// Reads a document's file again into a fresh tab in its place, on the same page.
+    /// Changes not saved are dropped, with the undo history.
+    func reload(_ old: OpenDocument) {
+        guard let index = documents.firstIndex(where: { $0.id == old.id }) else { return }
+        let page = old.editor.currentPageIndex
+        let wasSelected = selection == .document(old.id)
+        let scopedAccess = old.handOverAccess()
+        do {
+            let document = try OpenDocument(url: old.url, scopedAccess: scopedAccess)
+            document.onReloadRequest = { [weak self] in self?.reload($0) }
+            // Its view is created when shown: go to the page once it is.
+            DispatchQueue.main.async { document.editor.go(toPage: page) }
+            documents[index] = document
+            if wasSelected { selection = .document(document.id) }
+        } catch {
+            // Half written, perhaps: keep what's shown; the next change tries again.
+            NSLog("Couldn't read “%@” again: %@", old.url.lastPathComponent, error.localizedDescription)
+        }
+    }
+
+    /// Turning Save and Reload Automatically on saves what's waiting.
+    private var settingsObserver: NSObjectProtocol?
+    private var autosaveWasOn = ReadingSettings.autosave
+
+    private init() {
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, ReadingSettings.autosave != self.autosaveWasOn else { return }
+            self.autosaveWasOn = ReadingSettings.autosave
+            self.documents.forEach { $0.scheduleAutosave() }
         }
     }
 

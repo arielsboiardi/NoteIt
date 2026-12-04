@@ -2,9 +2,13 @@
 import AppKit
 import PDFKit
 
-/// A PDF open in a tab. Changes are saved back to the file automatically, except in
-/// digitally signed files: saving one breaks its signatures, so that only happens when
-/// the user asks for it.
+/// A PDF open in a tab.
+///
+/// Changes wait for Save (⌘S), and closing asks about them; with Save and Reload
+/// Automatically on, they're written shortly after instead. Digitally signed files are
+/// never written without asking: saving one breaks its signatures. When another app
+/// changes the file, it's read again on its own only with that setting on and nothing
+/// unsaved here; otherwise a bar asks.
 final class OpenDocument: ObservableObject, Identifiable {
     let id = UUID()
     let url: URL
@@ -18,12 +22,31 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// changes are only written when the user confirms it (⌘S, or when closing or quitting).
     @Published private(set) var protectsSignatures: Bool
 
+    /// The file changed on disk and wasn't read again: the bar offers to.
+    @Published private(set) var changedOnDisk = false
+
     var title: String { url.deletingPathExtension().lastPathComponent }
 
     /// Whether we started security-scoped access (files reopened from bookmarks).
     private let scopedAccess: Bool
     private var pendingSave: DispatchWorkItem?
     private static let autosaveDelay: TimeInterval = 2
+    private var watcher: FileWatcher?
+    /// The file as last read or written here; a different one was written by someone else.
+    private var stamp: FileStamp?
+    /// Asks the workspace to read the file again (it replaces this document).
+    var onReloadRequest: ((OpenDocument) -> Void)?
+
+    /// Whether changes may be written without asking.
+    private var mayAutosave: Bool { ReadingSettings.autosave && !protectsSignatures && !changedOnDisk }
+
+    /// Leaves security-scoped access to a replacement (reading the file again), which
+    /// takes over closing it.
+    func handOverAccess() -> Bool {
+        pendingSave?.cancel()
+        watcher = nil
+        return scopedAccess
+    }
 
     init(url: URL, scopedAccess: Bool) throws {
         // Read into memory rather than letting PDFKit map the file, so we can
@@ -35,16 +58,46 @@ final class OpenDocument: ObservableObject, Identifiable {
         protectsSignatures = SignedPDF.isSigned(data)
         editor = EditorState(document: pdf)
         editor.undoManager = undoManager
+        stamp = FileStamp(url)
         editor.onChange = { [weak self] in self?.didEdit() }
+        watcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
     }
 
     private func didEdit() {
         hasUnsavedChanges = true
-        guard !protectsSignatures else { return }
+        scheduleAutosave()
+    }
+
+    /// Saves shortly, if autosave may (also when the setting is turned on).
+    func scheduleAutosave() {
+        guard hasUnsavedChanges, mayAutosave else { return }
         pendingSave?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.writeChanges() }
         pendingSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.autosaveDelay, execute: work)
+    }
+
+    /// Someone wrote the file. Our own saves leave the stamp unchanged.
+    private func fileChanged() {
+        guard let current = FileStamp(url), current != stamp, !changedOnDisk else { return }
+        if ReadingSettings.autosave && !hasUnsavedChanges {
+            onReloadRequest?(self)
+        } else {
+            pendingSave?.cancel()
+            changedOnDisk = true
+        }
+    }
+
+    /// The bar's Reload / Use Theirs: reads the file again, dropping changes made here.
+    func reload() {
+        onReloadRequest?(self)
+    }
+
+    /// The bar's Ignore / Keep Mine: keeps the version here. Saving writes it over theirs.
+    func keepChanges() {
+        stamp = FileStamp(url)
+        changedOnDisk = false
+        scheduleAutosave()
     }
 
     /// ⌘S: writes changes to the file now, if there are any. In a signed file, asks first.
@@ -59,21 +112,34 @@ final class OpenDocument: ObservableObject, Identifiable {
         writeChanges()
     }
 
-    /// Before the tab closes or the app quits: saves changes, or in a signed file asks
-    /// what to do with them. Returns false if the user cancelled.
+    /// Before the tab closes or the app quits: saves changes if autosave may, otherwise
+    /// asks Save / Don't Save / Cancel. Returns false if the user cancelled.
     func saveBeforeClosing() -> Bool {
         guard hasUnsavedChanges else { return true }
-        guard protectsSignatures else {
+        if mayAutosave {
             writeChanges()
-            return true
+            return !hasUnsavedChanges
         }
-        let alert = signatureAlert(
-            message: "Do you want to save the changes to “\(title)”?",
-            buttons: ["Save Anyway", "Don't Save", "Cancel"])
+        let alert: NSAlert
+        if protectsSignatures {
+            alert = signatureAlert(
+                message: "Do you want to save the changes you made to “\(title)”?",
+                buttons: ["Save Anyway", "Don't Save", "Cancel"])
+        } else {
+            alert = NSAlert()
+            alert.messageText = "Do you want to save the changes you made to “\(title)”?"
+            alert.informativeText = changedOnDisk
+                ? "Another app changed the file too. Saving replaces its version with yours."
+                : "Your changes will be lost if you don't save them."
+            ["Save", "Don't Save", "Cancel"].forEach { alert.addButton(withTitle: $0) }
+        }
+        // ⌘D for Don't Save, as in other Mac apps.
+        alert.buttons[1].keyEquivalent = "d"
+        alert.buttons[1].keyEquivalentModifierMask = .command
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             writeChanges()
-            return true
+            return !hasUnsavedChanges
         case .alertSecondButtonReturn:
             return true
         default:
@@ -101,6 +167,8 @@ final class OpenDocument: ObservableObject, Identifiable {
         }
         do {
             try Self.write(data, to: url)
+            stamp = FileStamp(url)
+            changedOnDisk = false
             hasUnsavedChanges = false
             saveError = nil
             // The signatures are now broken, so later saves can't do further harm.
@@ -128,6 +196,8 @@ final class OpenDocument: ObservableObject, Identifiable {
 
     /// Gives up file access. Call when the tab closes, after `saveBeforeClosing()`.
     func close() {
+        pendingSave?.cancel()
+        watcher = nil
         if scopedAccess { url.stopAccessingSecurityScopedResource() }
     }
 }

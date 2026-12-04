@@ -242,24 +242,24 @@ Item {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             rightPadding: 6
-            text: pane.document.modified ? qsTr("This file was changed by another app.")
+            text: pane.document.edited ? qsTr("This file was changed by another app.")
                                          : qsTr("“%1” was changed by another app.").arg(pane.document.fileName)
             font.pixelSize: Theme.smallFontSize
             color: Theme.text
         }
         ChromeButton {
             objectName: "useFileVersion"
-            text: pane.document.modified ? qsTr("Use Theirs") : qsTr("Reload")
-            active: !pane.document.modified
-            tip: pane.document.modified ? qsTr("Read the file again, dropping your latest changes")
+            text: pane.document.edited ? qsTr("Use Theirs") : qsTr("Reload")
+            active: !pane.document.edited
+            tip: pane.document.edited ? qsTr("Read the file again, dropping your latest changes")
                                         : qsTr("Read the file again")
             onClicked: pane.document.reload()
         }
         ChromeButton {
             objectName: "keepMyVersion"
-            text: pane.document.modified ? qsTr("Keep Mine") : qsTr("Ignore")
-            active: pane.document.modified
-            tip: pane.document.modified ? qsTr("Keep your version; saving writes it over theirs")
+            text: pane.document.edited ? qsTr("Keep Mine") : qsTr("Ignore")
+            active: pane.document.edited
+            tip: pane.document.edited ? qsTr("Keep your version; saving writes it over theirs")
                                         : qsTr("Keep showing this version")
             onClicked: pane.document.keepChanges()
         }

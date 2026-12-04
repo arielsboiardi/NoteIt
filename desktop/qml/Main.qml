@@ -132,9 +132,12 @@ ApplicationWindow {
     // Signed files always ask: saving breaks the signatures.
 
     /// Whether closing `doc` must ask first (otherwise it saves on its own, or has nothing).
+    /// The file on disk is looked at now: if another app has just saved it, nothing is
+    /// written over it without asking, even with autosave.
     function needsAsking(doc) {
         return doc !== null && doc.modified
-            && (!doc.autosave || doc.protectsSignatures || doc.changedOnDisk)
+            && (!doc.autosave || doc.protectsSignatures || doc.changedOnDisk
+                || doc.differsFromDisk || doc.fileChangedSinceRead())
     }
 
     function closeTab(index) {
@@ -148,13 +151,18 @@ ApplicationWindow {
     /// Asks Save / Don't Save / Cancel about `doc`; `proceed` runs unless cancelled
     /// (or the save failed).
     function askToSave(doc, proceed, cancelled) {
+        const theirs = doc.changedOnDisk || doc.differsFromDisk || doc.fileChangedSinceRead()
         const informative = doc.protectsSignatures
             ? qsTr("This document is digitally signed. Saving changes makes its signatures invalid.")
-            : doc.changedOnDisk
+            : theirs && !doc.edited
+            ? qsTr("Saving replaces the file's version with the one shown here. Don't Save keeps the file as the other app saved it.")
+            : theirs
             ? qsTr("Another app changed the file too. Saving replaces its version with yours.")
             : qsTr("Your changes will be lost if you don't save them.")
         alert({
-            message: qsTr("Do you want to save the changes you made to “%1”?").arg(doc.fileName),
+            message: theirs && !doc.edited
+                ? qsTr("“%1” was changed by another app. Do you want to save the version shown here?").arg(doc.fileName)
+                : qsTr("Do you want to save the changes you made to “%1”?").arg(doc.fileName),
             informative: informative,
             buttons: [qsTr("Save"), qsTr("Don't Save"), qsTr("Cancel")],
             cancelIndex: 2,

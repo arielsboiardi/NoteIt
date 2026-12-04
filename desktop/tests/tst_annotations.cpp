@@ -82,6 +82,8 @@ private slots:
     void documentWithoutAutosaveAsksBeforeReloading();
     void signedDocumentIsNeverSavedByItself();
     void documentSavesAsAndCopies();
+    void ignoredChangeCountsAsUnsaved();
+    void closingDoesNotSaveOverNewerFile();
 
 private:
     std::shared_ptr<MuDocument> openCopy();
@@ -629,8 +631,13 @@ void AnnotationsTest::documentWaitsWhenBothChanged()
     QCOMPARE(reopen()->annotations(0).size(), 0);
     QCOMPARE(reopen()->annotations(1).size(), 1);
 
+    // Keep Mine: still unsaved, even with autosave, until Save writes it over theirs.
     doc.keepChanges();
     QVERIFY(!doc.changedOnDisk());
+    QVERIFY(doc.isModified());
+    QTest::qWait(2500);
+    QCOMPARE(reopen()->annotations(1).size(), 1);
+    QVERIFY(doc.save());
     QVERIFY(!doc.isModified());
     QCOMPARE(reopen()->annotations(0).size(), 1);
     QCOMPARE(reopen()->annotations(1).size(), 0);
@@ -768,6 +775,58 @@ void AnnotationsTest::documentSavesAsAndCopies()
         QVERIFY(changer->save(other, &error));
     }
     QTRY_VERIFY_WITH_TIMEOUT(doc.changedOnDisk(), 5000);
+}
+
+void AnnotationsTest::ignoredChangeCountsAsUnsaved()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    {
+        auto other = openCopy();
+        QVERIFY(other->addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QString error;
+        QVERIFY(other->save(m_path, &error));
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(doc.changedOnDisk(), 5000);
+    QVERIFY(!doc.isModified());
+
+    // Ignore: nothing was edited here, but what's shown isn't the file any more.
+    doc.keepChanges();
+    QVERIFY(doc.isModified());
+    QVERIFY(!doc.isEdited());
+    QVERIFY(doc.differsFromDisk());
+    QVERIFY(!doc.fileChangedSinceRead());
+
+    // Not written by itself, even with autosave…
+    doc.setAutosave(true);
+    QTest::qWait(2500);
+    QCOMPARE(reopen()->annotations(0).size(), 1);
+
+    // …but Save writes the version shown over theirs.
+    QVERIFY(doc.save());
+    QVERIFY(!doc.isModified());
+    QVERIFY(!doc.differsFromDisk());
+    QCOMPARE(reopen()->annotations(0).size(), 0);
+}
+
+void AnnotationsTest::closingDoesNotSaveOverNewerFile()
+{
+    {
+        PdfDocument doc;
+        doc.setAutosave(true);
+        doc.setSource(QUrl::fromLocalFile(m_path));
+        QVERIFY(doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QVERIFY(!doc.fileChangedSinceRead());
+        // Another app saves just before the tab closes, before the watcher reports it.
+        auto other = openCopy();
+        QVERIFY(other->addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QString error;
+        QVERIFY(other->save(m_path, &error));
+        QVERIFY(doc.fileChangedSinceRead());
+    }
+    // Theirs is kept: the window would have asked.
+    QCOMPARE(reopen()->annotations(0).size(), 0);
+    QCOMPARE(reopen()->annotations(1).size(), 1);
 }
 
 QTEST_GUILESS_MAIN(AnnotationsTest)

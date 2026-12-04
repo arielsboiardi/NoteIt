@@ -482,6 +482,28 @@ QString PdfDocument::pageRevision(int page) const
     return engine() ? QString::number(m_doc->pageRevision(page)) : QString();
 }
 
+namespace {
+
+QString dashName(MuDocument::LineDash dash)
+{
+    switch (dash) {
+    case MuDocument::LineDash::Dashed: return QStringLiteral("dashed");
+    case MuDocument::LineDash::Dotted: return QStringLiteral("dotted");
+    default: return QStringLiteral("solid");
+    }
+}
+
+MuDocument::LineDash dashFrom(const QString &name)
+{
+    if (name == QLatin1String("dashed"))
+        return MuDocument::LineDash::Dashed;
+    if (name == QLatin1String("dotted"))
+        return MuDocument::LineDash::Dotted;
+    return MuDocument::LineDash::Solid;
+}
+
+} // namespace
+
 QVariantList PdfDocument::annotations(int page) const
 {
     QVariantList result;
@@ -505,6 +527,7 @@ QVariantList PdfDocument::annotations(int page) const
         item.insert(QStringLiteral("strokes"), strokes);
         item.insert(QStringLiteral("color"), a.color);
         item.insert(QStringLiteral("lineWidth"), a.width);
+        item.insert(QStringLiteral("dash"), dashName(a.dash));
         item.insert(QStringLiteral("opacity"), a.opacity);
         item.insert(QStringLiteral("filled"), a.filled);
         item.insert(QStringLiteral("fillOpacity"), a.fillOpacity);
@@ -640,7 +663,7 @@ int PdfDocument::addNote(int page, QPointF centre, const QColor &color, const QS
 }
 
 int PdfDocument::addInk(int page, const QVariantList &strokes, const QColor &color, qreal lineWidth,
-                        qreal opacity)
+                        qreal opacity, const QString &dash)
 {
     if (!engine())
         return 0;
@@ -651,7 +674,7 @@ int PdfDocument::addInk(int page, const QVariantList &strokes, const QColor &col
             points.append(toPoint(p));
         paths.append(points);
     }
-    const int id = m_doc->addInk(page, paths, color, lineWidth, opacity);
+    const int id = m_doc->addInk(page, paths, color, lineWidth, opacity, dashFrom(dash));
     if (id)
         edited(page);
     return id;
@@ -678,9 +701,10 @@ QVariantList toVariants(const QList<QPointF> &points)
 } // namespace
 
 int PdfDocument::addLine(int page, const QVariantList &points, bool closed, const QColor &color, qreal lineWidth,
-                         qreal opacity)
+                         qreal opacity, const QString &dash)
 {
-    const int id = engine() ? m_doc->addLine(page, toPoints(points), closed, color, lineWidth, opacity) : 0;
+    const int id = engine() ? m_doc->addLine(page, toPoints(points), closed, color, lineWidth, opacity, dashFrom(dash))
+                            : 0;
     if (id)
         edited(page);
     return id;
@@ -706,9 +730,10 @@ QVariantList PdfDocument::splineMidpoints(const QVariantList &points, bool close
 }
 
 int PdfDocument::addArea(int page, QRectF rect, const QColor &color, qreal lineWidth, qreal opacity,
-                         bool filled, qreal fillOpacity)
+                         bool filled, qreal fillOpacity, const QString &dash)
 {
-    const int id = engine() ? m_doc->addArea(page, rect.normalized(), color, lineWidth, opacity, filled, fillOpacity)
+    const int id = engine() ? m_doc->addArea(page, rect.normalized(), color, lineWidth, opacity, filled, fillOpacity,
+                                             dashFrom(dash))
                             : 0;
     if (id)
         edited(page);
@@ -734,6 +759,14 @@ bool PdfDocument::setAnnotationLineWidth(int page, int id, qreal lineWidth)
 bool PdfDocument::setAnnotationOpacity(int page, int id, qreal opacity)
 {
     const bool ok = engine() && m_doc->setAnnotationOpacity(page, id, opacity);
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+bool PdfDocument::setAnnotationDash(int page, int id, const QString &dash)
+{
+    const bool ok = engine() && m_doc->setAnnotationDash(page, id, dashFrom(dash));
     if (ok)
         edited(page);
     return ok;

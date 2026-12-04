@@ -102,7 +102,12 @@ qt_add_qml_module(noteit_core
         qml/TopBar.qml
         qml/ModeSwitch.qml
         qml/StylePopup.qml
-        qml/StyleControls.qml
+        qml/LineStyleControls.qml
+        qml/PercentSlider.qml
+        qml/Caption.qml
+        qml/PanelButton.qml
+        qml/AreaParts.qml
+        qml/ColorWell.qml
         qml/ToolTipStyle.qml
         qml/Sidebar.qml
         qml/PageThumbnail.qml

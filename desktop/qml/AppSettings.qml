@@ -78,9 +78,9 @@ QtObject {
         highlight: { color: "#ffd11a", width: 1, opacity: 1 },
         underline: { color: "#3385fa", width: 1, opacity: 1 },
         strikeOut: { color: "#eb3833", width: 1, opacity: 1 },
-        ink: { color: "#3385fa", width: 2, opacity: 1 },
+        ink: { color: "#3385fa", width: 2, opacity: 1, dash: "solid" },
         note: { color: "#ffd11a", width: 1, opacity: 1 },
-        area: { color: "#eb3833", width: 2, opacity: 1, outline: true, fill: false, fillOpacity: 0.5 }
+        area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5 }
     })
 
     function toolStyle(tool) {

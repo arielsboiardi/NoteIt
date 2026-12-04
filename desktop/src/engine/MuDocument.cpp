@@ -14,6 +14,7 @@ extern "C" {
 #include <cmath>
 
 #include <algorithm>
+#include <vector>
 #include <mutex>
 
 // Rules for the fz_try blocks below: only C calls inside fz_try/fz_always (a MuPDF error
@@ -858,7 +859,7 @@ pdf_annot *findAnnot(fz_context *ctx, pdf_page *page, int id)
 // An annotation's opacity is the standard /CA. The Apple app (PDFKit) can't keep /CA, so
 // both apps also write it as /NoteItOpacity, and read that when /CA is missing. An area's
 // fill is /IC, in the area's colour; PDF has no key for how see-through a fill is, so
-// that goes in /NoteItFillOpacity, on top of the opacity. Readers draw both from the
+// that goes in /NoteItFillOpacity (the fill's own; the opacity is the outline's). Readers draw both from the
 // appearance stream, which carries the two alphas.
 
 constexpr char kOpacity[] = "NoteItOpacity";
@@ -906,10 +907,51 @@ float lineWidthOf(fz_context *ctx, pdf_annot *annot)
     return pdf_annot_border_width(ctx, annot);
 }
 
-/// Sets the line width, and on an area, the mark that it has no outline.
+using LineDash = MuDocument::LineDash;
+
+/// Solid unless dashed (/BS /S /D): short dashes are dots. No line is solid.
+LineDash dashOf(fz_context *ctx, pdf_annot *annot)
+{
+    const float width = lineWidthOf(ctx, annot);
+    if (width <= 0 || pdf_annot_border_style(ctx, annot) != PDF_BORDER_STYLE_DASHED)
+        return LineDash::Solid;
+    const float first = pdf_annot_border_dash_count(ctx, annot) > 0 ? pdf_annot_border_dash_item(ctx, annot, 0) : 3;
+    return first <= 1.5f * std::max(width, 1.f) ? LineDash::Dotted : LineDash::Dashed;
+}
+
+/// The dash pattern for `dash` at `width`, as the Apple app's LineDash; empty when solid.
+std::vector<float> dashPattern(LineDash dash, float width)
+{
+    const float unit = std::max(width, 1.f);
+    switch (dash) {
+    case LineDash::Dashed: return {3 * unit, 3 * unit};
+    case LineDash::Dotted: return {unit, 2 * unit};
+    default: return {};
+    }
+}
+
+/// Dashes (or not) in proportion to the current line width.
+void putDash(fz_context *ctx, pdf_annot *annot, LineDash dash)
+{
+    if (!pdf_annot_has_border(ctx, annot))
+        return;
+    const std::vector<float> pattern = dashPattern(dash, pdf_annot_border_width(ctx, annot));
+    if (pattern.empty() && pdf_annot_border_style(ctx, annot) != PDF_BORDER_STYLE_DASHED)
+        return; // solid already
+    pdf_clear_annot_border_dash(ctx, annot);
+    pdf_set_annot_border_style(ctx, annot, pattern.empty() ? PDF_BORDER_STYLE_SOLID : PDF_BORDER_STYLE_DASHED);
+    for (float length : pattern)
+        pdf_add_annot_border_dash_item(ctx, annot, length);
+}
+
+/// Sets the line width (keeping its dashes in proportion), and on an area, the mark that
+/// it has no outline.
 void putLineWidth(fz_context *ctx, pdf_annot *annot, float width)
 {
+    const LineDash dash = dashOf(ctx, annot);
     pdf_set_annot_border_width(ctx, annot, width);
+    if (width > 0 && dash != LineDash::Solid)
+        putDash(ctx, annot, dash);
     if (pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE && width <= 0)
         pdf_dict_puts(ctx, pdf_annot_obj(ctx, annot), kNoOutline, PDF_TRUE);
     else
@@ -1116,11 +1158,15 @@ void fixAreaFill(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
         fz_append_string(ctx, buffer, kFilledAreaMark);
         fz_append_printf(ctx, buffer, "/Fill gs %g %g %g rg %g %g %g %g re f\n",
                          c[0], c[1], c[2], box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
-        if (width > 0)
+        if (width > 0) {
+            const std::vector<float> pattern = dashPattern(dashOf(ctx, annot), width);
+            if (!pattern.empty())
+                fz_append_printf(ctx, buffer, "[%g %g] 0 d\n", pattern[0], pattern[1]);
             fz_append_printf(ctx, buffer, "/Line gs %g %g %g RG %g w %g %g %g %g re S\n",
                              c[0], c[1], c[2], width, box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+        }
         res = pdf_new_dict(ctx, pdf, 1);
-        putAlpha(ctx, res, "Fill", opacity, opacity * fill);
+        putAlpha(ctx, res, "Fill", fill, fill);
         putAlpha(ctx, res, "Line", opacity, opacity);
         form = pdf_new_xobject(ctx, pdf, rect, fz_identity, res, buffer);
         pdf_obj *ap = pdf_dict_put_dict(ctx, obj, PDF_NAME(AP), 1);
@@ -1333,6 +1379,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         float width = 0;
         float opacity = 1, fillOpacity = 1;
         bool filled = false;
+        LineDash dash = LineDash::Solid;
         int64_t modified = 0;
         const char *contents = nullptr;
         int quadCount = 0, strokeCount = 0;
@@ -1352,8 +1399,10 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 rect = isArea(ctx, annot) ? areaRect(ctx, annot)
                      : pdf_annot_has_rect(ctx, annot) ? pdf_annot_rect(ctx, annot) : pdf_bound_annot(ctx, annot);
                 pdf_annot_color(ctx, annot, &colorCount, color);
-                if (pdf_annot_has_border(ctx, annot))
+                if (pdf_annot_has_border(ctx, annot)) {
                     width = lineWidthOf(ctx, annot);
+                    dash = dashOf(ctx, annot);
+                }
                 opacity = opacityOf(ctx, annot);
                 filled = isArea(ctx, annot) && isFilled(ctx, annot);
                 fillOpacity = fillOpacityOf(ctx, annot);
@@ -1384,6 +1433,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             item.rect = QRectF(rect.x0 - o.x(), rect.y0 - o.y(), rect.x1 - rect.x0, rect.y1 - rect.y0);
             item.color = colorFrom(colorCount, color);
             item.width = width;
+            item.dash = dash;
             item.opacity = opacity;
             item.filled = filled;
             item.fillOpacity = fillOpacity;
@@ -1641,7 +1691,7 @@ int MuDocument::addNote(int index, QPointF centre, const QColor &color, const QS
 }
 
 int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QColor &color, qreal width,
-                       qreal opacity)
+                       qreal opacity, LineDash dash)
 {
     const QPointF o = origin(index);
     std::vector<int> counts;
@@ -1663,6 +1713,7 @@ int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QC
         pdf_set_annot_border_width(ctx, annot, float(width));
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         pdf_set_annot_ink_list(ctx, annot, int(counts.size()), counts.data(), points.data());
+        putDash(ctx, annot, dash);
         putOpacity(ctx, annot, float(opacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
@@ -1673,7 +1724,7 @@ int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QC
 }
 
 int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width, qreal opacity,
-                        bool filled, qreal fillOpacity)
+                        bool filled, qreal fillOpacity, LineDash dash)
 {
     if (rect.isEmpty())
         return 0;
@@ -1685,6 +1736,8 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
     editPage(index, "Mark Area", [&](fz_context *ctx, pdf_page *page) {
         pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_SQUARE);
         putLineWidth(ctx, annot, float(width));
+        if (width > 0)
+            putDash(ctx, annot, dash);
         setAreaBox(ctx, annot, box);
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         putOpacity(ctx, annot, float(opacity));
@@ -1699,7 +1752,7 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
 }
 
 int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width,
-                        qreal opacity)
+                        qreal opacity, LineDash dash)
 {
     if (points.size() < 2)
         return 0;
@@ -1724,6 +1777,7 @@ int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, co
         for (fz_point &p : controls)
             p = fz_transform_point(p, toPdf);
         putLinePoints(ctx, annot, controls.data(), int(controls.size()), closed);
+        putDash(ctx, annot, dash);
         putOpacity(ctx, annot, float(opacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
@@ -1771,6 +1825,14 @@ bool MuDocument::setAnnotationOpacity(int index, int id, qreal opacity)
 {
     return editAnnotation(index, id, "Change Opacity", [&](fz_context *ctx, pdf_annot *annot) {
         putOpacity(ctx, annot, float(opacity));
+    });
+}
+
+bool MuDocument::setAnnotationDash(int index, int id, LineDash dash)
+{
+    return editAnnotation(index, id, "Change Line Style", [&](fz_context *ctx, pdf_annot *annot) {
+        if (lineWidthOf(ctx, annot) > 0)
+            putDash(ctx, annot, dash);
     });
 }
 

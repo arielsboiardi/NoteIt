@@ -3,15 +3,17 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NoteIt
 
-// A tool's colour (preset dots), opacity and, for the pen and area tools, its line width;
-// for the area tool, its fill.
+// A tool's colour: a preset dot or any other colour. Marks and notes have no line style,
+// so their opacity is part of the colour (the other tools set it with their line style).
 Popup {
     id: popup
 
     property string tool
     property string title
     readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(tool)
-    readonly property bool usesWidth: tool === "ink" || tool === "area"
+    readonly property bool allowsOpacity: tool !== "ink" && tool !== "area"
+    readonly property bool isPreset: (!allowsOpacity || style.opacity >= 0.999)
+        && Theme.markupColors.some(c => String(c.color).toLowerCase() === String(style.color).toLowerCase())
 
     padding: 14
     background: Rectangle {
@@ -60,28 +62,28 @@ Popup {
                             color: "transparent"
                             border.color: Theme.accent
                             border.width: 2
-                            visible: String(popup.style.color).toLowerCase() === String(modelData.color).toLowerCase()
+                            visible: popup.isPreset
+                                     && String(popup.style.color).toLowerCase() === String(modelData.color).toLowerCase()
                         }
                     }
                     background: null
-                    onClicked: AppSettings.setToolStyle(popup.tool, { color: modelData.color })
+                    onClicked: AppSettings.setToolStyle(popup.tool, popup.allowsOpacity
+                        ? { color: modelData.color, opacity: 1 } : { color: modelData.color })
                 }
             }
-        }
-
-        StyleControls {
-            showsWidth: popup.usesWidth
-            showsFill: popup.tool === "area"
-            lineWidth: popup.style.width
-            annotationOpacity: popup.style.opacity
-            outlined: popup.style.outline !== false
-            filled: !!popup.style.fill
-            fillOpacity: popup.style.fillOpacity !== undefined ? popup.style.fillOpacity : 0.5
-            onWidthChosen: width => AppSettings.setToolStyle(popup.tool, { width: width })
-            onOpacityChosen: opacity => AppSettings.setToolStyle(popup.tool, { opacity: opacity })
-            onOutlineChosen: outlined => AppSettings.setToolStyle(popup.tool, { outline: outlined })
-            onFillChosen: filled => AppSettings.setToolStyle(popup.tool, { fill: filled })
-            onFillOpacityChosen: opacity => AppSettings.setToolStyle(popup.tool, { fillOpacity: opacity })
+            ColorWell {
+                objectName: "customColour"
+                size: 18
+                allowsOpacity: popup.allowsOpacity
+                isSelected: !popup.isPreset
+                selectedColor: {
+                    const c = Qt.color(popup.style.color)
+                    return Qt.rgba(c.r, c.g, c.b, popup.allowsOpacity ? popup.style.opacity : 1)
+                }
+                onChosen: color => AppSettings.setToolStyle(popup.tool, popup.allowsOpacity
+                    ? { color: Qt.rgba(color.r, color.g, color.b, 1).toString(), opacity: color.a }
+                    : { color: Qt.rgba(color.r, color.g, color.b, 1).toString() })
+            }
         }
     }
 }

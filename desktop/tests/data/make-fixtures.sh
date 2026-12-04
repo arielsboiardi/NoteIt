@@ -41,7 +41,7 @@ mutool clean -E aes-256 -U secret -O owner text.pdf locked.pdf
 #              from the top left.
 # apple-opacity.pdf is not made here either: PDFKit saved it, as the Apple app saves
 #              opacity (in the drawing, and in NoteIt's keys): a red area filled from
-#              (100,128) to (300,168) at 60% with its fill at 50% of that, and a
+#              (100,128) to (300,168) with its outline at 60% and its fill at 50%, and a
 #              highlight at 40% from (100,240) to (300,260).
 cat > "$work/outline.pdf" <<'PDF'
 %PDF-1.7

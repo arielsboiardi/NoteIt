@@ -203,6 +203,7 @@ private slots:
     void fillsAndFades();
     void readsOpacityFromTheAppleApp();
     void fillsWithoutOutline();
+    void undoesFilledAreas();
 
     // The document as QML sees it
     void documentSavesByItself();
@@ -565,10 +566,10 @@ void AnnotationsTest::fillsAndFades()
     image = doc->render(0, 1, &error);
     QVERIFY(near(image.pixelColor(200, 148).greenF(), 0.22 + 0.78 * 0.5, 0.05));
 
-    // Fainter: the fill fades with it.
+    // A fainter outline: the fill keeps its own opacity.
     QVERIFY(doc->setAnnotationOpacity(0, area, 0.5));
     image = doc->render(0, 1, &error);
-    const qreal fill = 0.22 + 0.78 * 0.75;
+    const qreal fill = 0.22 + 0.78 * 0.5;
     QVERIFY(near(image.pixelColor(200, 148).greenF(), fill, 0.05));
     QVERIFY(near(image.pixelColor(200, 128).greenF(), 0.5 * fill + 0.5 * 0.22, 0.05));
 
@@ -613,11 +614,11 @@ void AnnotationsTest::readsOpacityFromTheAppleApp()
     QVERIFY(near(area.fillOpacity, 0.5, 0.01));
     QVERIFY(near(mark.opacity, 0.4, 0.01));
 
-    // Moved here, it's redrawn here and stays as see-through: fill at 30% of red.
+    // Moved here, it's redrawn here and stays as see-through: fill at 50% of red.
     QVERIFY(doc->moveAnnotation(0, area.id, QPointF(0, 10)));
     QString error;
     QImage image = doc->render(0, 1, &error);
-    QVERIFY(near(image.pixelColor(200, 158).greenF(), 0.7, 0.05));
+    QVERIFY(near(image.pixelColor(200, 158).greenF(), 0.5, 0.05));
     QVERIFY2(doc->save(m_path, &error), qPrintable(error));
     doc = reopen();
     QVERIFY(near(byId(doc->annotations(0), area.id).opacity, 0.6, 0.01));
@@ -652,6 +653,24 @@ void AnnotationsTest::fillsWithoutOutline()
     QVERIFY2(doc->save(m_path, &error), qPrintable(error));
     doc = reopen();
     QCOMPARE(byId(doc->annotations(0), area).width, 2.0);
+}
+
+void AnnotationsTest::undoesFilledAreas()
+{
+    // Filled areas, drawn in between, are undone one by one.
+    auto doc = openCopy();
+    const int before = doc->annotations(0).size();
+    QString error;
+    QVERIFY(doc->addArea(0, QRectF(100, 300, 100, 60), kBlue, 2, 1, true, 0.5));
+    doc->render(0, 1, &error);
+    doc->annotations(0);
+    QVERIFY(doc->addArea(0, QRectF(300, 100, 40, 40), kBlue, 0, 1, true, 0.5));
+    doc->render(0, 1, &error);
+    QCOMPARE(doc->annotations(0).size(), before + 2);
+    QVERIFY(doc->undo());
+    QCOMPARE(doc->annotations(0).size(), before + 1);
+    QVERIFY(doc->undo());
+    QCOMPARE(doc->annotations(0).size(), before);
 }
 
 void AnnotationsTest::undoesAndRedoes()

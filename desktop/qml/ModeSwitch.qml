@@ -122,13 +122,56 @@ Item {
 
             Repeater {
                 model: modeSwitch.pane.annotateTools
-                ChromeButton {
+                Loader {
+                    id: toolLoader
                     required property var modelData
                     required property int index
-                    iconName: modelData.icon
-                    active: modeSwitch.pane.tool === modelData.id
-                    tip: Shortcuts.tip(modelData.title, Shortcuts.tool(index + 1))
-                    onClicked: modeSwitch.pane.selectTool(modelData.id)
+                    // The Pen has a choice of stroke: freehand, or a Line through points.
+                    sourceComponent: modelData.id === "ink" ? penButton : toolButton
+
+                    Component {
+                        id: toolButton
+                        ChromeButton {
+                            iconName: toolLoader.modelData.icon
+                            active: modeSwitch.pane.tool === toolLoader.modelData.id
+                            tip: Shortcuts.tip(toolLoader.modelData.title, Shortcuts.tool(toolLoader.index + 1))
+                            onClicked: modeSwitch.pane.selectTool(toolLoader.modelData.id)
+                        }
+                    }
+                    Component {
+                        id: penButton
+                        SplitButton {
+                            objectName: "penButton"
+                            readonly property bool lines: AppSettings.penStroke === "line"
+                            iconName: lines ? "spline" : toolLoader.modelData.icon
+                            active: modeSwitch.pane.tool === "ink"
+                            tip: Shortcuts.tip(lines ? qsTr("Pen: click to place points; double-click or press Return to finish. Drag a point to move it")
+                                                     : qsTr("Pen: drag to draw"),
+                                               Shortcuts.tool(toolLoader.index + 1))
+                            onClicked: modeSwitch.pane.selectTool("ink")
+
+                            MenuItem {
+                                text: qsTr("Freehand")
+                                checkable: true
+                                checked: AppSettings.penStroke === "freehand"
+                                onTriggered: {
+                                    AppSettings.penStroke = "freehand"
+                                    if (modeSwitch.pane.tool !== "ink")
+                                        modeSwitch.pane.selectTool("ink")
+                                }
+                            }
+                            MenuItem {
+                                text: qsTr("Line")
+                                checkable: true
+                                checked: AppSettings.penStroke === "line"
+                                onTriggered: {
+                                    AppSettings.penStroke = "line"
+                                    if (modeSwitch.pane.tool !== "ink")
+                                        modeSwitch.pane.selectTool("ink")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

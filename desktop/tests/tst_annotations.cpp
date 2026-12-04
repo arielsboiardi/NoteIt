@@ -4,6 +4,10 @@
 
 #include "PdfDocument.h"
 #include "engine/MuDocument.h"
+#include "engine/Spline.h"
+
+#include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 
 #include <QFile>
 #include <QGuiApplication>
@@ -14,6 +18,10 @@
 namespace {
 
 const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
+// Two Lines as the Apple app saves them (made with PDFKit): an open one through (100, 192),
+// (200, 92), (300, 172) and a closed one through (100, 492), (250, 472), (220, 342),
+// (120, 372), in points from the top-left of a 612 × 792 page.
+const QString kAppleLines = QStringLiteral(NOTEIT_TEST_DATA "/apple-lines.pdf");
 const QColor kYellow = QColor::fromRgbF(1, 0.82f, 0.10f);
 const QColor kBlue = QColor::fromRgbF(0.20f, 0.52f, 0.98f);
 
@@ -27,6 +35,124 @@ bool near(const QRectF &a, const QRectF &b, qreal tolerance = 0.6)
 {
     return near(a.left(), b.left(), tolerance) && near(a.top(), b.top(), tolerance)
         && near(a.right(), b.right(), tolerance) && near(a.bottom(), b.bottom(), tolerance);
+}
+
+bool near(QPointF a, QPointF b, qreal tolerance = 0.05)
+{
+    return near(a.x(), b.x(), tolerance) && near(a.y(), b.y(), tolerance);
+}
+
+bool near(const QList<QPointF> &a, const QList<QPointF> &b, qreal tolerance = 0.05)
+{
+    if (a.size() != b.size())
+        return false;
+    for (int i = 0; i < a.size(); ++i)
+        if (!near(a[i], b[i], tolerance))
+            return false;
+    return true;
+}
+
+/// What's stored for the first Ink annotation on the first page of a saved file, read
+/// straight from the PDF: /Rect, the Line's points (relative to /Rect's corner, in PDF
+/// space, y up) and its keys.
+struct StoredLine
+{
+    fz_rect rect = fz_empty_rect;
+    QList<QPointF> points;
+    bool closed = false;
+    bool absoluteLeft = false;
+};
+
+StoredLine storedLine(const QString &path)
+{
+    StoredLine result;
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *doc = nullptr;
+    pdf_page *page = nullptr;
+    std::vector<float> values(64);
+    int count = 0;
+    fz_var(doc);
+    fz_var(page);
+    fz_try(ctx)
+    {
+        doc = pdf_open_document(ctx, path.toUtf8().constData());
+        page = pdf_load_page(ctx, doc, 0);
+        for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+            if (pdf_annot_type(ctx, a) != PDF_ANNOT_INK)
+                continue;
+            pdf_obj *obj = pdf_annot_obj(ctx, a);
+            result.rect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
+            pdf_obj *array = pdf_dict_gets(ctx, obj, "NoteItSpline");
+            count = std::min(pdf_array_len(ctx, array), int(values.size()));
+            for (int i = 0; i < count; ++i)
+                values[std::size_t(i)] = pdf_array_get_real(ctx, array, i);
+            result.closed = pdf_to_bool(ctx, pdf_dict_gets(ctx, obj, "NoteItSplineClosed"));
+            result.absoluteLeft = pdf_dict_gets(ctx, obj, "NoteItSplineAbsolute") != nullptr;
+            break;
+        }
+    }
+    fz_always(ctx)
+    {
+        fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx)
+        count = 0;
+    for (int i = 0; i + 1 < count; i += 2)
+        result.points.append(QPointF(values[std::size_t(i)], values[std::size_t(i + 1)]));
+    return result;
+}
+
+/// A Line's points as stored, in page points from the top-left of a page `height` tall.
+QList<QPointF> fromStored(const StoredLine &line, qreal height)
+{
+    QList<QPointF> result;
+    for (const QPointF &p : line.points)
+        result.append(QPointF(line.rect.x0 + p.x(), height - (line.rect.y0 + p.y())));
+    return result;
+}
+
+/// Another app changes the first Ink annotation's drawing (and nothing else), as Acrobat
+/// does when it reshapes one: every point of its stroke goes through `change`.
+bool reshapeElsewhere(const QString &path, const std::function<QPointF(QPointF)> &change)
+{
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *doc = nullptr;
+    pdf_page *page = nullptr;
+    std::vector<fz_point> points(4096);
+    bool ok = false;
+    fz_var(doc);
+    fz_var(page);
+    fz_var(ok);
+    fz_try(ctx)
+    {
+        doc = pdf_open_document(ctx, path.toUtf8().constData());
+        page = pdf_load_page(ctx, doc, 0);
+        fz_matrix ctm;
+        pdf_page_transform(ctx, page, nullptr, &ctm);
+        for (pdf_annot *a = pdf_first_annot(ctx, page); a && !ok; a = pdf_next_annot(ctx, a)) {
+            if (pdf_annot_type(ctx, a) != PDF_ANNOT_INK)
+                continue;
+            int n = std::min(pdf_annot_ink_list_stroke_count(ctx, a, 0), int(points.size()));
+            for (int k = 0; k < n; ++k) {
+                const fz_point p = pdf_annot_ink_list_stroke_vertex(ctx, a, 0, k);
+                const QPointF q = change(QPointF(p.x, p.y));
+                points[std::size_t(k)] = fz_make_point(float(q.x()), float(q.y()));
+            }
+            pdf_set_annot_ink_list(ctx, a, 1, &n, points.data());
+            ok = true;
+        }
+        pdf_update_page(ctx, page);
+        pdf_save_document(ctx, doc, path.toUtf8().constData(), nullptr);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx)
+        ok = false;
+    return ok;
 }
 
 bool near(const QColor &a, const QColor &b)
@@ -65,6 +191,10 @@ private slots:
     void tracksModified();
     void redrawsChangedPages();
     void lockedDocumentCantBeAnnotated();
+    void drawsLines();
+    void editsLines();
+    void readsLinesFromTheAppleApp();
+    void linesFollowOtherApps();
 
     // The document as QML sees it
     void documentSavesByItself();
@@ -253,6 +383,141 @@ void AnnotationsTest::editsAnnotations()
     QCOMPARE(doc->annotations(0).size(), 2);
     QVERIFY(!doc->removeAnnotation(0, ink));
     QVERIFY(!doc->setAnnotationColor(1, area, kBlue)); // wrong page
+}
+
+void AnnotationsTest::drawsLines()
+{
+    auto doc = openCopy();
+    const QList<QPointF> open{QPointF(100, 200), QPointF(200, 100), QPointF(300, 180)};
+    const QList<QPointF> loop{QPointF(100, 500), QPointF(250, 480), QPointF(220, 350), QPointF(120, 380)};
+    const int first = doc->addLine(0, open, false, kBlue, 2);
+    const int second = doc->addLine(1, loop, true, kBlue, 2);
+    QVERIFY(first > 0 && second > 0);
+
+    auto line = doc->annotations(0).value(0);
+    QCOMPARE(line.kind, MuDocument::AnnotationKind::Ink);
+    QVERIFY(near(line.linePoints, open));
+    QVERIFY(!line.lineClosed);
+    // The drawing is the curve, finely sampled, so any reader shows it.
+    QVERIFY(near(line.strokes.value(0), Spline::samples(open), 0.01));
+
+    auto closed = doc->annotations(1).value(0);
+    QVERIFY(near(closed.linePoints, loop));
+    QVERIFY(closed.lineClosed);
+    QVERIFY(near(closed.strokes.value(0).first(), closed.strokes.value(0).last(), 0.01));
+
+    // A loop needs three points; two make an open line.
+    const int two = doc->addLine(0, {QPointF(50, 50), QPointF(80, 60)}, true, kBlue, 2);
+    QVERIFY(!doc->annotations(0).value(1).lineClosed);
+    QVERIFY(two > 0);
+    QCOMPARE(doc->addLine(0, {QPointF(50, 50)}, false, kBlue, 2), 0);
+
+    // Saved as the Apple app keeps them: relative to the corner of /Rect, in PDF space.
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    const StoredLine stored = storedLine(m_path);
+    QVERIFY(!stored.absoluteLeft);
+    QVERIFY(!stored.closed);
+    QVERIFY(near(fromStored(stored, 792), open, 0.01));
+    // To check the file in the Apple app: NOTEIT_KEEP_SAVED_LINES=<path> keeps a copy.
+    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_LINES");
+    if (!keep.isEmpty()) {
+        QFile::remove(keep);
+        QVERIFY(QFile::copy(m_path, keep));
+    }
+    auto reopened = reopen();
+    QVERIFY(near(reopened->annotations(0).value(0).linePoints, open, 0.01));
+    QVERIFY(reopened->annotations(1).value(0).lineClosed);
+}
+
+void AnnotationsTest::editsLines()
+{
+    auto doc = openCopy();
+    const QList<QPointF> points{QPointF(100, 200), QPointF(300, 200)};
+    const int id = doc->addLine(0, points, false, kBlue, 2);
+
+    // Bent: a point added in the middle and pulled up.
+    const QList<QPointF> bent{QPointF(100, 200), QPointF(200, 120), QPointF(300, 200)};
+    QVERIFY(doc->setLinePoints(0, id, bent, false, "Add Point"));
+    QVERIFY(near(doc->annotations(0)[0].linePoints, bent));
+    QCOMPARE(doc->undoName(), QStringLiteral("Add Point"));
+    QVERIFY(doc->undo());
+    QVERIFY(near(doc->annotations(0)[0].linePoints, points));
+    QVERIFY(doc->redo());
+    QVERIFY(near(doc->annotations(0)[0].linePoints, bent));
+
+    // A thicker line: /Rect grows, the points stay where they are.
+    QVERIFY(doc->setAnnotationWidth(0, id, 8));
+    QVERIFY(near(doc->annotations(0)[0].linePoints, bent));
+    // Moved with the drawing.
+    QVERIFY(doc->moveAnnotation(0, id, QPointF(10, -20)));
+    QList<QPointF> moved;
+    for (const QPointF &p : bent)
+        moved.append(p + QPointF(10, -20));
+    QVERIFY(near(doc->annotations(0)[0].linePoints, moved));
+    QVERIFY(near(doc->annotations(0)[0].strokes[0], Spline::samples(moved), 0.01));
+
+    // Closed into a loop, then a point taken out (three left).
+    QList<QPointF> loop = moved;
+    loop.append(QPointF(200, 300));
+    QVERIFY(doc->setLinePoints(0, id, loop, true));
+    QVERIFY(doc->annotations(0)[0].lineClosed);
+    loop.removeAt(1);
+    QVERIFY(doc->setLinePoints(0, id, loop, true, "Remove Point"));
+    QVERIFY(doc->annotations(0)[0].lineClosed);
+    QCOMPARE(doc->annotations(0)[0].linePoints.size(), 3);
+
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    const StoredLine stored = storedLine(m_path);
+    QVERIFY(!stored.absoluteLeft);
+    QVERIFY(stored.closed);
+    QVERIFY(near(fromStored(stored, 792), loop, 0.01));
+}
+
+void AnnotationsTest::readsLinesFromTheAppleApp()
+{
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleLines, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 2);
+    QVERIFY(near(list[0].linePoints, {QPointF(100, 192), QPointF(200, 92), QPointF(300, 172)}, 0.01));
+    QVERIFY(!list[0].lineClosed);
+    QVERIFY(near(list[1].linePoints, {QPointF(100, 492), QPointF(250, 472), QPointF(220, 342), QPointF(120, 372)}, 0.01));
+    QVERIFY(list[1].lineClosed);
+
+    // Edited here, it stays a Line the Apple app can read: the first point moved.
+    QList<QPointF> points = list[0].linePoints;
+    points[0] = QPointF(80, 250);
+    QVERIFY(doc->setLinePoints(0, list[0].id, points, false));
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    QVERIFY(near(fromStored(storedLine(m_path), 792), points, 0.01));
+}
+
+void AnnotationsTest::linesFollowOtherApps()
+{
+    const QList<QPointF> points{QPointF(100, 200), QPointF(200, 120), QPointF(300, 200)};
+    {
+        auto doc = openCopy();
+        doc->addLine(0, points, false, kBlue, 2);
+        QString error;
+        QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    }
+    // Another app stretches the drawing sideways (from x = 100) and knows nothing of the
+    // points. They follow it.
+    QVERIFY(reshapeElsewhere(m_path, [](QPointF p) { return QPointF(100 + (p.x() - 100) * 1.5, p.y()); }));
+    auto doc = reopen();
+    const auto line = doc->annotations(0).value(0);
+    QVERIFY(near(line.linePoints, {QPointF(100, 200), QPointF(250, 120), QPointF(400, 200)}, 0.05));
+    // Edited here from there, the line keeps the new shape.
+    QList<QPointF> edited = line.linePoints;
+    edited[1] = QPointF(250, 100);
+    QVERIFY(doc->setLinePoints(0, line.id, edited, false));
+    QVERIFY(near(doc->annotations(0)[0].linePoints, edited));
 }
 
 void AnnotationsTest::undoesAndRedoes()

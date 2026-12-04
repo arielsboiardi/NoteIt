@@ -30,6 +30,9 @@ QtObject {
     property bool autoReload: false
     /// Windows and Linux: File, Edit, View… in a row above the tabs, instead of the ≡ menu.
     property bool showsMenuBar: false
+    /// How the Pen draws: "freehand", or "line" (a smooth line through points placed one
+    /// by one, which can be bent and reshaped later).
+    property string penStroke: "freehand"
 
     readonly property var pageAppearances: [
         { id: "normal", title: qsTr("Normal"), paper: "#ffffff", ink: "#000000", canvas: "" },
@@ -101,6 +104,7 @@ QtObject {
         property alias lastPageAppearance: settings.lastPageAppearance
         property alias pageLayout: settings.pageLayout
         property alias showsMenuBar: settings.showsMenuBar
+        property alias penStroke: settings.penStroke
         property alias autosave: settings.autosave
         property alias autoReload: settings.autoReload
         property alias loupeShape: settings.loupeShape

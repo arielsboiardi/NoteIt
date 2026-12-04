@@ -29,8 +29,12 @@ pages.
   kind and colour join it. With the select tool, click an annotation for a bar to change
   its colour, line width or note, or delete it (Delete works too); drag notes, drawings
   and areas to move them, an area's grips to resize it, and the handles at a mark's ends
-  to change the text it covers. Marks with a note show a post-it in the margin. Undo and
-  redo; changes are saved to the file by themselves.
+  to change the text it covers. The pen draws freehand or, with its Line stroke, a smooth
+  line through points placed with clicks (a click on the first point closes it into a
+  loop); drag a selected Line's points to reshape it, or the handles between them to bend
+  it there, and double-click a point to remove it. Lines open the same in the Apple app.
+  With a drawing tool, a click on one of its own kind selects it. Marks with a note show
+  a post-it in the margin. Undo and redo; changes are saved to the file by themselves.
 - **Changes from other apps:** a file changed on disk is read again. If it changed here
   too and that isn't saved yet, a bar asks which version to keep.
 - **Document Info** window (Ctrl+I), password-protected PDFs.

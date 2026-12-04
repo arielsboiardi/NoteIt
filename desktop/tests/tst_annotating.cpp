@@ -74,6 +74,10 @@ private slots:
     void touchingHighlightsJoin();
     void rangeHandleChangesText();
     void noteOnMark();
+    void penPlacesLine();
+    void linePointsMoveAndBend();
+    void lineCloses();
+    void toolClickSelectsItsOwn();
     void savesToFile();
     void annotationsPanelLists();
     void overviewRotatesAndDeletes();
@@ -92,6 +96,8 @@ private:
     QVariantMap annotation(int id);
     int selectedId();
     void clickAt(qreal x, qreal y);
+    QList<QPointF> linePoints(int id);
+    void setPenStroke(const QString &stroke);
     void waitBetweenClicks() { QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50); }
 
     QTemporaryDir m_dir;
@@ -101,6 +107,7 @@ private:
     QQuickItem *m_pane = nullptr;
     QQuickItem *m_pages = nullptr;
     PdfDocument *m_document = nullptr;
+    int m_line = 0;
 };
 
 void AnnotatingTest::initTestCase()
@@ -498,6 +505,139 @@ void AnnotatingTest::noteOnMark()
     QCOMPARE(annotations(0).size(), 5);
     QCOMPARE(annotation(mark)["contents"].toString(), QString());
     QTRY_VERIFY(!findItem(m_pages, QStringLiteral("noteMarker")));
+}
+
+QList<QPointF> AnnotatingTest::linePoints(int id)
+{
+    QList<QPointF> points;
+    for (const QVariant &p : annotation(id)["linePoints"].toList())
+        points.append(p.toPointF());
+    return points;
+}
+
+void AnnotatingTest::setPenStroke(const QString &stroke)
+{
+    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QVERIFY(settings);
+    settings->setProperty("penStroke", stroke);
+}
+
+/// The Pen's Line stroke: a click for each point, a double click on the last.
+void AnnotatingTest::penPlacesLine()
+{
+    setPenStroke(QStringLiteral("line"));
+    selectTool(QStringLiteral("ink"));
+    const int before = annotations(0).size();
+    clickAt(380, lineY(4));
+    clickAt(440, lineY(2));
+    clickAt(500, lineY(6));
+    QCOMPARE(annotations(0).size(), before); // still being drawn
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, windowPoint(0, 500, lineY(6)).toPoint());
+    QCOMPARE(annotations(0).size(), before + 1);
+    const QVariantMap line = annotations(0).last().toMap();
+    QCOMPARE(line["kind"].toString(), QStringLiteral("ink"));
+    QCOMPARE(line["lineClosed"].toBool(), false);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Draw Line"));
+    m_line = line["id"].toInt();
+    // Selected, with its points shown.
+    QCOMPARE(selectedId(), m_line);
+    const QList<QPointF> points = linePoints(m_line);
+    QCOMPARE(points.size(), 3);
+    QVERIFY(QLineF(points[1], QPointF(440, lineY(2))).length() < 1.5);
+    QTRY_VERIFY(findItem(m_pages, QStringLiteral("linePoint")));
+    QTRY_VERIFY(findItem(m_pages, QStringLiteral("lineMidpoint")));
+}
+
+void AnnotatingTest::linePointsMoveAndBend()
+{
+    // Its middle point dragged down.
+    const QPointF middle = linePoints(m_line)[1];
+    drag({middle, middle + QPointF(0, 10), middle + QPointF(0, 20)});
+    QVERIFY(QLineF(linePoints(m_line)[1], middle + QPointF(0, 20)).length() < 1.5);
+    QCOMPARE(linePoints(m_line).size(), 3);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Move Point"));
+
+    // The handle halfway along the first span pulled out: a new point there.
+    QVariantList points;
+    for (const QPointF &p : linePoints(m_line))
+        points.append(p);
+    const QPointF half = m_document->splineMidpoints(points, false).first().toPointF();
+    drag({half, half + QPointF(0, -10), half + QPointF(0, -25)});
+    QCOMPARE(linePoints(m_line).size(), 4);
+    QVERIFY(QLineF(linePoints(m_line)[1], half + QPointF(0, -25)).length() < 1.5);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Add Point"));
+
+    // A double click on that point takes it away again.
+    const QPoint added = windowPoint(0, linePoints(m_line)[1].x(), linePoints(m_line)[1].y()).toPoint();
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, added);
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, added);
+    QCOMPARE(linePoints(m_line).size(), 3);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Remove Point"));
+}
+
+/// A click on the first point closes the line into a loop.
+void AnnotatingTest::lineCloses()
+{
+    const int before = annotations(0).size();
+    clickAt(380, lineY(9));
+    clickAt(460, lineY(9));
+    clickAt(420, lineY(13));
+    clickAt(380, lineY(9));
+    QCOMPARE(annotations(0).size(), before + 1);
+    const QVariantMap loop = annotations(0).last().toMap();
+    QVERIFY(loop["lineClosed"].toBool());
+    QCOMPARE(loop["linePoints"].toList().size(), 3);
+    QVERIFY(m_document->removeAnnotation(0, loop["id"].toInt()));
+
+    // Return finishes an open one; Escape with a single point drops it.
+    clickAt(380, lineY(9));
+    clickAt(460, lineY(9));
+    m_pages->forceActiveFocus();
+    QTest::keyClick(m_window, Qt::Key_Return);
+    QCOMPARE(annotations(0).size(), before + 1);
+    QCOMPARE(annotations(0).last().toMap()["linePoints"].toList().size(), 2);
+    QVERIFY(m_document->removeAnnotation(0, annotations(0).last().toMap()["id"].toInt()));
+    clickAt(380, lineY(9));
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QCOMPARE(annotations(0).size(), before);
+}
+
+/// With a drawing tool, a click on something it made selects it instead of drawing.
+void AnnotatingTest::toolClickSelectsItsOwn()
+{
+    setPenStroke(QStringLiteral("freehand"));
+    waitBetweenClicks();
+    m_pages->setProperty("selectedAnnotation", QVariant());
+    QCOMPARE(m_pane->property("tool").toString(), QStringLiteral("ink"));
+    const int before = annotations(0).size();
+    const QPointF end = linePoints(m_line).last();
+    clickAt(end.x(), end.y());
+    QCOMPARE(annotations(0).size(), before);
+    QCOMPARE(selectedId(), m_line);
+
+    // The note tool opens a note that's there instead of adding one.
+    int note = 0;
+    QRectF rect;
+    for (const QVariant &a : annotations(0)) {
+        if (a.toMap()["kind"].toString() == QLatin1String("note")) {
+            note = a.toMap()["id"].toInt();
+            rect = QRectF(a.toMap()["x"].toReal(), a.toMap()["y"].toReal(),
+                          a.toMap()["width"].toReal(), a.toMap()["height"].toReal());
+        }
+    }
+    QVERIFY(note);
+    selectTool(QStringLiteral("note"));
+    clickAt(rect.center().x(), rect.center().y());
+    QCOMPARE(annotations(0).size(), before);
+    QCOMPARE(selectedId(), note);
+    auto *card = m_pages->findChild<QQuickItem *>(QStringLiteral("noteCard"));
+    QTRY_VERIFY(card->isVisible());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!card->isVisible());
+
+    QVERIFY(m_document->removeAnnotation(0, m_line));
+    selectTool(QStringLiteral("select"));
 }
 
 void AnnotatingTest::savesToFile()

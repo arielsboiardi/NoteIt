@@ -135,6 +135,10 @@ public:
         QRectF rect;
         QList<QRectF> lines;           ///< text markup: the marked part of each line
         QList<QList<QPointF>> strokes; ///< ink
+        /// A Line (ink drawn with the Pen's Line stroke): the points it passes through,
+        /// following its drawing if another app changed it since (see Spline.h).
+        QList<QPointF> linePoints;
+        bool lineClosed = false;       ///< a Line that loops back to its first point
         QColor color;
         qreal width = 0;               ///< border or pen width, in points
         QString contents;              ///< a note's text, or a comment on any annotation
@@ -155,6 +159,10 @@ public:
     int addInk(int index, const QList<QList<QPointF>> &strokes, const QColor &color, qreal width);
     /// An outlined rectangle; the line is centred on `rect`.
     int addArea(int index, QRectF rect, const QColor &color, qreal width);
+    /// A Line: a smooth curve through `points` (two or more), closed into a loop or not.
+    int addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width);
+    /// Redraws a Line through new points, closed or open (a closed Line needs three).
+    bool setLinePoints(int index, int id, const QList<QPointF> &points, bool closed, const char *name = "Move Point");
 
     bool setAnnotationColor(int index, int id, const QColor &color);
     bool setAnnotationWidth(int index, int id, qreal width);

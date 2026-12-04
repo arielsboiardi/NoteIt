@@ -128,6 +128,7 @@ qt_add_qml_module(noteit_core
         src/TextSelection.h src/TextSelection.cpp
         src/DocumentRegistry.h src/DocumentRegistry.cpp
         src/engine/MuDocument.h src/engine/MuDocument.cpp
+        src/engine/Spline.h src/engine/Spline.cpp
         src/Workspace.h src/Workspace.cpp
         src/RecentFiles.h src/RecentFiles.cpp
         src/OutlineModel.h src/OutlineModel.cpp

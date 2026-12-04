@@ -238,6 +238,7 @@ Item {
             case "strikeout": return "strikethrough"
             case "note": return "sticky-note"
             case "ink": return "pencil"
+            case "line": return "spline"
             case "area": return "square-dashed"
             default: return "square"
             }
@@ -363,7 +364,7 @@ Item {
                 spacing: 5
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
-                    name: annotationRow.panel.iconFor(annotationRow.item.kind)
+                    name: annotationRow.panel.iconFor(annotationRow.view.isLine(annotationRow.item) ? "line" : annotationRow.item.kind)
                     size: 13
                     color: Theme.secondaryText
                 }

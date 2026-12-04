@@ -4,6 +4,7 @@
 #include "DocumentRegistry.h"
 #include "LinkPreviewer.h"
 #include "engine/MuDocument.h"
+#include "engine/Spline.h"
 
 #include <QDir>
 #include <QFile>
@@ -491,6 +492,11 @@ QVariantList PdfDocument::annotations(int page) const
         item.insert(QStringLiteral("color"), a.color);
         item.insert(QStringLiteral("lineWidth"), a.width);
         item.insert(QStringLiteral("hidden"), a.hidden);
+        QVariantList linePoints;
+        for (const QPointF &p : a.linePoints)
+            linePoints.append(p);
+        item.insert(QStringLiteral("linePoints"), linePoints);
+        item.insert(QStringLiteral("lineClosed"), a.lineClosed);
         item.insert(QStringLiteral("contents"), a.contents);
         if (a.modified.isValid())
             item.insert(QStringLiteral("modified"), a.modified);
@@ -629,6 +635,53 @@ int PdfDocument::addInk(int page, const QVariantList &strokes, const QColor &col
     if (id)
         edited(page);
     return id;
+}
+
+namespace {
+
+QList<QPointF> toPoints(const QVariantList &values)
+{
+    QList<QPointF> points;
+    for (const QVariant &p : values)
+        points.append(toPoint(p));
+    return points;
+}
+
+QVariantList toVariants(const QList<QPointF> &points)
+{
+    QVariantList values;
+    for (const QPointF &p : points)
+        values.append(p);
+    return values;
+}
+
+} // namespace
+
+int PdfDocument::addLine(int page, const QVariantList &points, bool closed, const QColor &color, qreal lineWidth)
+{
+    const int id = engine() ? m_doc->addLine(page, toPoints(points), closed, color, lineWidth) : 0;
+    if (id)
+        edited(page);
+    return id;
+}
+
+bool PdfDocument::setLinePoints(int page, int id, const QVariantList &points, bool closed, const QString &name)
+{
+    const QByteArray utf8 = name.toUtf8();
+    const bool ok = engine() && m_doc->setLinePoints(page, id, toPoints(points), closed, utf8.constData());
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+QVariantList PdfDocument::splineSamples(const QVariantList &points, bool closed) const
+{
+    return toVariants(Spline::samples(toPoints(points), closed));
+}
+
+QVariantList PdfDocument::splineMidpoints(const QVariantList &points, bool closed) const
+{
+    return toVariants(Spline::midpoints(toPoints(points), closed));
 }
 
 int PdfDocument::addArea(int page, QRectF rect, const QColor &color, qreal lineWidth)

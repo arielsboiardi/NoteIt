@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MuDocument.h"
+#include "Spline.h"
 
 extern "C" {
 #include <mupdf/fitz.h>
@@ -1024,6 +1025,82 @@ void addMissingResources(fz_context *ctx, pdf_page *page)
     }
 }
 
+// ---- Lines: the Apple app's smooth curves ------------------------------------------
+//
+// A Line is an Ink annotation whose stroke is its curve, finely sampled (see Spline.h),
+// so any reader draws it. The points it passes through are kept as the Apple app keeps
+// them: /NoteItSpline [x y x y …] in PDF space relative to the corner of /Rect, and
+// /NoteItSplineClosed true on a closed Line. MuPDF fits /Rect to the drawing when it
+// draws it, so the points are written in PDF space with /NoteItSplineAbsolute and made
+// relative to the final /Rect afterwards (fixLinePoints), in the same undo step.
+
+constexpr char kLinePoints[] = "NoteItSpline";
+constexpr char kLineClosed[] = "NoteItSplineClosed";
+constexpr char kLinePointsAbsolute[] = "NoteItSplineAbsolute";
+
+bool hasLinePoints(fz_context *ctx, pdf_annot *annot)
+{
+    return pdf_annot_type(ctx, annot) == PDF_ANNOT_INK
+        && pdf_array_len(ctx, pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kLinePoints)) >= 4;
+}
+
+/// Writes a Line's points (`count` of them, in PDF space) and whether it's closed.
+void putLinePoints(fz_context *ctx, pdf_annot *annot, const fz_point *points, int count, bool closed)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    pdf_obj *array = pdf_new_array(ctx, pdf_get_bound_document(ctx, obj), 2 * count);
+    fz_try(ctx)
+    {
+        for (int i = 0; i < count; ++i) {
+            pdf_array_push_real(ctx, array, points[i].x);
+            pdf_array_push_real(ctx, array, points[i].y);
+        }
+        pdf_dict_puts(ctx, obj, kLinePoints, array);
+    }
+    fz_always(ctx)
+        pdf_drop_obj(ctx, array);
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+    if (closed && count > 2)
+        pdf_dict_puts(ctx, obj, kLineClosed, PDF_TRUE);
+    else
+        pdf_dict_dels(ctx, obj, kLineClosed);
+    pdf_dict_puts(ctx, obj, kLinePointsAbsolute, PDF_TRUE);
+}
+
+/// Before a change that refits /Rect (a new line width): the points to PDF space, to be
+/// made relative to the new /Rect afterwards.
+void unfixLinePoints(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (!hasLinePoints(ctx, annot) || pdf_dict_gets(ctx, obj, kLinePointsAbsolute))
+        return;
+    const fz_rect r = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
+    pdf_obj *array = pdf_dict_gets(ctx, obj, kLinePoints);
+    const int n = pdf_array_len(ctx, array);
+    for (int i = 0; i + 1 < n; i += 2) {
+        pdf_array_put_real(ctx, array, i, pdf_array_get_real(ctx, array, i) + r.x0);
+        pdf_array_put_real(ctx, array, i + 1, pdf_array_get_real(ctx, array, i + 1) + r.y0);
+    }
+    pdf_dict_puts(ctx, obj, kLinePointsAbsolute, PDF_TRUE);
+}
+
+/// After MuPDF drew a Line: its points relative to /Rect, as the Apple app keeps them.
+void fixLinePoints(fz_context *ctx, pdf_annot *annot)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (!pdf_dict_gets(ctx, obj, kLinePointsAbsolute))
+        return;
+    const fz_rect r = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
+    pdf_obj *array = pdf_dict_gets(ctx, obj, kLinePoints);
+    const int n = pdf_array_len(ctx, array);
+    for (int i = 0; i + 1 < n; i += 2) {
+        pdf_array_put_real(ctx, array, i, pdf_array_get_real(ctx, array, i) - r.x0);
+        pdf_array_put_real(ctx, array, i + 1, pdf_array_get_real(ctx, array, i + 1) - r.y0);
+    }
+    pdf_dict_dels(ctx, obj, kLinePointsAbsolute);
+}
+
 } // namespace
 
 bool MuDocument::canAnnotate() const
@@ -1066,6 +1143,10 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         int64_t modified = 0;
         const char *contents = nullptr;
         int quadCount = 0, strokeCount = 0;
+        int lineValues = 0;
+        bool lineClosed = false;
+        fz_rect pdfRect = fz_empty_rect;
+        fz_matrix ctm = fz_identity;
         int id = 0;
         int flags = 0;
         bool ok = true;
@@ -1086,6 +1167,14 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                     quadCount = pdf_annot_quad_point_count(ctx, annot);
                 if (pdf_annot_has_ink_list(ctx, annot))
                     strokeCount = pdf_annot_ink_list_count(ctx, annot);
+                if (hasLinePoints(ctx, annot)) {
+                    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+                    lineValues = pdf_array_len(ctx, pdf_dict_gets(ctx, obj, kLinePoints));
+                    pdf_obj *closed = pdf_dict_gets(ctx, obj, kLineClosed);
+                    lineClosed = pdf_to_bool(ctx, closed) || pdf_to_int(ctx, closed) != 0;
+                    pdfRect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
+                    ctm = pageTransform(ctx, annot);
+                }
             }
         }
         fz_catch(ctx)
@@ -1135,6 +1224,34 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 for (const fz_point &p : points)
                     stroke.append(QPointF(p.x - o.x(), p.y - o.y()));
                 item.strokes.append(stroke);
+            }
+
+            // A Line's points: relative to /Rect in PDF space, as the Apple app keeps them.
+            std::vector<float> values(std::size_t(lineValues - lineValues % 2));
+            fz_try(ctx)
+            {
+                pdf_obj *array = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kLinePoints);
+                for (std::size_t i = 0; i < values.size(); ++i)
+                    values[i] = pdf_array_get_real(ctx, array, int(i));
+            }
+            fz_catch(ctx)
+                values.clear();
+            for (std::size_t i = 0; i + 1 < values.size(); i += 2) {
+                const fz_point p = fz_transform_point(
+                    fz_make_point(pdfRect.x0 + values[i], pdfRect.y0 + values[i + 1]), ctm);
+                item.linePoints.append(QPointF(p.x - o.x(), p.y - o.y()));
+            }
+            if (item.linePoints.size() >= 2) {
+                item.lineClosed = lineClosed && item.linePoints.size() > 2;
+                // If another app has changed the drawing since, the points follow it, so
+                // editing here carries on from the shape in the file.
+                if (!item.strokes.isEmpty()) {
+                    const QList<QPointF> moved = Spline::following(item.linePoints, item.lineClosed, item.strokes.first());
+                    if (!moved.isEmpty())
+                        item.linePoints = moved;
+                }
+            } else {
+                item.linePoints.clear();
             }
             result.append(item);
         }
@@ -1221,6 +1338,8 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
                     fixAreaAppearance(ctx, a);
                 else if (pdf_annot_type(ctx, a) == PDF_ANNOT_TEXT)
                     fixNoteAppearance(ctx, pdf, a);
+                else if (pdf_annot_type(ctx, a) == PDF_ANNOT_INK)
+                    fixLinePoints(ctx, a);
             }
             addMissingResources(ctx, page);
             pdf_end_operation(ctx, pdf);
@@ -1368,6 +1487,62 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
     return id;
 }
 
+int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width)
+{
+    if (points.size() < 2)
+        return 0;
+    closed = closed && points.size() > 2;
+    const QPointF o = origin(index);
+    std::vector<fz_point> stroke, controls;
+    for (const QPointF &p : Spline::samples(points, closed))
+        stroke.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
+    for (const QPointF &p : points)
+        controls.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
+    const int count = int(stroke.size());
+    const Rgb rgb = rgbOf(color);
+
+    int id = 0;
+    editPage(index, "Draw Line", [&](fz_context *ctx, pdf_page *page) {
+        pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_INK);
+        pdf_set_annot_border_width(ctx, annot, float(width));
+        pdf_set_annot_color(ctx, annot, 3, rgb.c);
+        pdf_set_annot_ink_list(ctx, annot, 1, &count, stroke.data());
+        // The points in PDF space (made relative to /Rect once it's drawn).
+        const fz_matrix toPdf = fz_invert_matrix(pageTransform(ctx, annot));
+        for (fz_point &p : controls)
+            p = fz_transform_point(p, toPdf);
+        putLinePoints(ctx, annot, controls.data(), int(controls.size()), closed);
+        pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
+        id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
+        pdf_drop_annot(ctx, annot);
+        return true;
+    });
+    return id;
+}
+
+bool MuDocument::setLinePoints(int index, int id, const QList<QPointF> &points, bool closed, const char *name)
+{
+    if (points.size() < 2)
+        return false;
+    closed = closed && points.size() > 2;
+    const QPointF o = origin(index);
+    std::vector<fz_point> stroke, controls;
+    for (const QPointF &p : Spline::samples(points, closed))
+        stroke.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
+    for (const QPointF &p : points)
+        controls.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
+    const int count = int(stroke.size());
+    return editAnnotation(index, id, name, [&](fz_context *ctx, pdf_annot *annot) {
+        if (pdf_annot_type(ctx, annot) != PDF_ANNOT_INK)
+            return;
+        pdf_set_annot_ink_list(ctx, annot, 1, &count, stroke.data());
+        const fz_matrix toPdf = fz_invert_matrix(pageTransform(ctx, annot));
+        for (fz_point &p : controls)
+            p = fz_transform_point(p, toPdf);
+        putLinePoints(ctx, annot, controls.data(), int(controls.size()), closed);
+    });
+}
+
 bool MuDocument::setAnnotationColor(int index, int id, const QColor &color)
 {
     const Rgb rgb = rgbOf(color);
@@ -1381,6 +1556,8 @@ bool MuDocument::setAnnotationWidth(int index, int id, qreal width)
     return editAnnotation(index, id, "Change Width", [&](fz_context *ctx, pdf_annot *annot) {
         // An area keeps its line centred where it was.
         const fz_rect box = isArea(ctx, annot) ? areaBox(ctx, annot) : fz_empty_rect;
+        // A Line's points are relative to /Rect, which grows or shrinks with the width.
+        unfixLinePoints(ctx, annot);
         pdf_set_annot_border_width(ctx, annot, float(width));
         if (isArea(ctx, annot))
             setAreaGeometry(ctx, annot, box, float(width));
@@ -1401,6 +1578,19 @@ bool MuDocument::moveAnnotation(int index, int id, QPointF delta)
     const float dx = float(delta.x()), dy = float(delta.y());
     return editAnnotation(index, id, "Move", [&](fz_context *ctx, pdf_annot *annot) {
         if (pdf_annot_has_ink_list(ctx, annot)) {
+            // A Line's points move with it: they're relative to /Rect (here first made
+            // absolute, then moved like the stroke, in PDF space).
+            if (hasLinePoints(ctx, annot)) {
+                unfixLinePoints(ctx, annot);
+                const fz_matrix toPdf = fz_invert_matrix(pageTransform(ctx, annot));
+                const fz_point d = fz_transform_vector(fz_make_point(dx, dy), toPdf);
+                pdf_obj *array = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kLinePoints);
+                const int n = pdf_array_len(ctx, array);
+                for (int i = 0; i + 1 < n; i += 2) {
+                    pdf_array_put_real(ctx, array, i, pdf_array_get_real(ctx, array, i) + d.x);
+                    pdf_array_put_real(ctx, array, i + 1, pdf_array_get_real(ctx, array, i + 1) + d.y);
+                }
+            }
             // Move every point; MuPDF then fits the rectangle around them.
             const int strokes = pdf_annot_ink_list_count(ctx, annot);
             int total = 0;

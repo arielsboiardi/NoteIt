@@ -145,6 +145,14 @@ public:
     /// `strokes`: a list of lists of points.
     Q_INVOKABLE int addInk(int page, const QVariantList &strokes, const QColor &color, qreal lineWidth);
     Q_INVOKABLE int addArea(int page, QRectF rect, const QColor &color, qreal lineWidth);
+    /// A Line: a smooth curve through `points` (two or more), closed into a loop or not.
+    Q_INVOKABLE int addLine(int page, const QVariantList &points, bool closed, const QColor &color, qreal lineWidth);
+    /// Redraws a Line through new points. `name` names the undo step ("Move Point"…).
+    Q_INVOKABLE bool setLinePoints(int page, int id, const QVariantList &points, bool closed, const QString &name);
+    /// The curve through `points` as a polyline to draw, and the middle of each of its
+    /// spans (where a point can be pulled out to bend it): see Spline.h.
+    Q_INVOKABLE QVariantList splineSamples(const QVariantList &points, bool closed) const;
+    Q_INVOKABLE QVariantList splineMidpoints(const QVariantList &points, bool closed) const;
 
     Q_INVOKABLE bool setAnnotationColor(int page, int id, const QColor &color);
     Q_INVOKABLE bool setAnnotationLineWidth(int page, int id, qreal lineWidth);

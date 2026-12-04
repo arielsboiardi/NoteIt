@@ -52,10 +52,43 @@ ListView {
     }
 
     onToolChanged: {
+        finishLine()
         closeNote()
         if (tool !== "select")
             selectedAnnotation = null
     }
+
+    // ---- Lines ----------------------------------------------------------------------
+    // The Pen's Line stroke places points one by one; the line is a smooth curve through
+    // them (see Spline.h), as in the Apple app. A click on the last point, a double click,
+    // Return or Escape finishes it; a click on the first point closes it into a loop.
+    // A selected Line shows its points (drag one to move it, double-click to remove it)
+    // and, between them, smaller handles: drag one to bend the line there.
+
+    /// Whether the Pen places the points of a Line instead of drawing freehand.
+    readonly property bool drawsLines: tool === "ink" && AppSettings.penStroke === "line"
+    /// The page pointer with a line being drawn, if any.
+    property var linePointer: null
+
+    /// Adds the line being drawn (two points or more) and stops drawing.
+    function finishLine() {
+        if (linePointer)
+            linePointer.finishLine(true, false)
+    }
+
+    Connections {
+        target: AppSettings
+        function onPenStrokeChanged() { view.finishLine() }
+    }
+
+    /// The topmost annotation of the kind the current drawing tool makes, at page point
+    /// (x, y): with that tool a click on one selects it instead of drawing, as markup
+    /// tools do. (A drag still draws, over it if need be.)
+    function ownAnnotationAt(annotations, x, y) {
+        const kind = tool === "ink" ? "ink" : tool === "area" ? "area" : tool === "note" ? "note" : ""
+        return kind ? annotationAt(annotations.filter(a => a.kind === kind), x, y) : null
+    }
+    function isLine(a) { return !!a && a.kind === "ink" && !!a.linePoints && a.linePoints.length >= 2 }
 
     // ---- Layout ---------------------------------------------------------------
     // The list's rows hold one page, or two side by side. With the cover layout the first
@@ -188,6 +221,16 @@ ListView {
                                         ? view.selectedItem : null
         /// `selected` as it is drawn: while its range is dragged, with the new lines.
         readonly property var shown: selected && pointer.rangeLines ? withLines(selected, pointer.rangeLines) : selected
+
+        /// The Line whose points are shown: the one being drawn, or the selected one.
+        readonly property var lineShape: pointer.lineDraft
+            ? { points: pointer.lineDraft.points, closed: false, color: pointer.drawStyle.color, drawing: true }
+            : view.isLine(selected) ? { points: selected.linePoints, closed: selected.lineClosed, color: selected.color, drawing: false }
+            : null
+        /// Halfway between its points, on a selected Line (not while one is pulled out).
+        readonly property var lineMidpoints: lineShape && !lineShape.drawing
+            && !(pointer.drag && pointer.drag.mode === "point" && pointer.drag.inserting && pointer.drag.began)
+            ? view.document.splineMidpoints(lineShape.points, lineShape.closed) : []
 
         function withLines(a, lines) {
             let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
@@ -352,6 +395,52 @@ ListView {
             color: pageView.selected ? pageView.selected.color : "black"
         }
 
+        // The line being drawn, until it's added to the page.
+        Shape {
+            anchors.fill: parent
+            visible: pointer.linePreview.length > 1
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: pointer.drawStyle.color
+                strokeWidth: pointer.drawStyle.width * view.zoom
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathPolyline { path: pointer.linePreview.map(p => Qt.point(p.x * view.zoom, p.y * view.zoom)) }
+            }
+        }
+        // A Line's points, and the smaller, fainter handles between them.
+        Repeater {
+            model: pageView.lineMidpoints
+            Rectangle {
+                required property point modelData
+                objectName: "lineMidpoint"
+                x: modelData.x * view.zoom - width / 2
+                y: modelData.y * view.zoom - height / 2
+                width: 7
+                height: 7
+                radius: 3.5
+                color: Qt.rgba(1, 1, 1, 0.9)
+                border.color: pageView.lineShape ? Qt.alpha(pageView.lineShape.color, 0.6) : "transparent"
+                border.width: 1.5
+            }
+        }
+        Repeater {
+            model: pageView.lineShape ? pageView.lineShape.points : []
+            Rectangle {
+                required property point modelData
+                objectName: "linePoint"
+                x: modelData.x * view.zoom - width / 2
+                y: modelData.y * view.zoom - height / 2
+                width: 9
+                height: 9
+                radius: 4.5
+                color: "white"
+                border.color: pageView.lineShape ? Qt.alpha(pageView.lineShape.color, 1) : "transparent"
+                border.width: 2
+            }
+        }
+
         // What the pen or the area tool is drawing, until it's added to the page.
         Shape {
             anchors.fill: parent
@@ -414,9 +503,170 @@ ListView {
             property var markupPress: null
             /// While a mark's range is dragged: its new lines, drawn in its place.
             property var rangeLines: null
+            /// With the Pen or Area tool, a press on one of its kind ({ item, x, y }):
+            /// released without moving, it selects it instead of drawing.
+            property var drawPress: null
+            /// The line being drawn with the Line stroke: { points, next } in page points
+            /// (`next`: where the pointer is, previewed as the next point).
+            property var lineDraft: null
+            /// A drawing under the press that started the line being drawn: selected if
+            /// that press was a click.
+            property var linePress: null
+            /// The last press on a Line's point, to notice a double click: { id, index, time }.
+            property var lastPointPress: null
+            /// The line being drawn as it would be added now, as a polyline to draw.
+            readonly property var linePreview: {
+                const d = lineDraft
+                if (!d)
+                    return []
+                let points = d.points
+                // Over the first point, the loop that a click there would close.
+                const closing = d.next !== null && closesLine(d.next.x, d.next.y)
+                const last = points[points.length - 1]
+                if (!closing && d.next && Math.hypot(d.next.x - last.x, d.next.y - last.y) > 0.5)
+                    points = points.concat([d.next])
+                return points.length > 1 ? view.document.splineSamples(points, closing) : []
+            }
+
+            /// Whether page point (x, y) is on the first point of the line being drawn,
+            /// with three points or more: a point placed there closes the line.
+            function closesLine(x, y) {
+                const d = lineDraft
+                if (!d || d.points.length < 3)
+                    return false
+                return Math.hypot(d.points[0].x - x, d.points[0].y - y) * view.zoom <= 6
+            }
+
+            /// A press with the Line stroke: starts a line, or finishes the one being
+            /// drawn (a double click, a click on its last point, or on its first to close
+            /// it). On the selected Line's points and handles, moves or adds a point.
+            function pressLine(x, y, clicks) {
+                if (view.linePointer && view.linePointer !== pointer)
+                    view.finishLine()
+                const d = lineDraft
+                if (d) {
+                    if (closesLine(x, y))
+                        return finishLine(true, true)
+                    const last = d.points[d.points.length - 1]
+                    if (clicks >= 2 || Math.hypot(last.x - x, last.y - y) * view.zoom <= 6)
+                        finishLine(true, false)
+                    return
+                }
+                if (pressLinePoint(x, y))
+                    return
+                // On a drawing, a click selects it (see releaseLine); a drag starts a line.
+                linePress = view.ownAnnotationAt(pageView.annotations, x, y)
+                view.selectedAnnotation = null
+                view.selection.clear()
+                lineDraft = { points: [clamped(x, y)], next: null }
+                view.linePointer = pointer
+            }
+
+            /// The end of a click or drag while drawing a line: places a point there,
+            /// unless it's on the last one (a plain click to start, or a double click).
+            function releaseLine(x, y) {
+                const d = lineDraft
+                const target = linePress
+                linePress = null
+                if (!d)
+                    return
+                if (closesLine(x, y))
+                    return finishLine(true, true)
+                const last = d.points[d.points.length - 1]
+                if (Math.hypot(last.x - x, last.y - y) * view.zoom <= 4) {
+                    // A click on a drawing, before any point was placed: select it instead.
+                    if (target && d.points.length === 1) {
+                        finishLine(false, false)
+                        view.select(pageView.page, target.id)
+                    }
+                    return
+                }
+                lineDraft = { points: d.points.concat([clamped(x, y)]), next: null }
+            }
+
+            /// Takes back the last point placed; with none left, stops drawing.
+            function removeLastLinePoint() {
+                const d = lineDraft
+                if (!d)
+                    return
+                if (d.points.length <= 1)
+                    return finishLine(false, false)
+                lineDraft = { points: d.points.slice(0, -1), next: d.next }
+            }
+
+            /// Adds the line drawn so far (two points or more), closed or not, selected so
+            /// its points can be moved straight away; and stops drawing.
+            function finishLine(commit, closed) {
+                const d = lineDraft
+                lineDraft = null
+                linePress = null
+                if (view.linePointer === pointer)
+                    view.linePointer = null
+                if (commit && d && d.points.length > 1)
+                    view.select(pageView.page, view.document.addLine(pageView.page, d.points, closed,
+                                                                     drawStyle.color, drawStyle.width))
+            }
+
+            /// The index of the handle among `handles` (page points) within reach of (x, y).
+            function handleNear(handles, x, y) {
+                let best = -1, bestDistance = 8 / view.zoom // 8 pixels
+                for (let i = 0; i < handles.length; ++i) {
+                    const distance = Math.hypot(handles[i].x - x, handles[i].y - y)
+                    if (distance <= bestDistance) {
+                        best = i
+                        bestDistance = distance
+                    }
+                }
+                return best
+            }
+
+            /// Whether page point (x, y) is on a point or handle of the selected Line.
+            function isOverLineHandle(x, y) {
+                const s = pageView.selected
+                return view.isLine(s) && !lineDraft
+                    && (handleNear(s.linePoints, x, y) >= 0 || handleNear(pageView.lineMidpoints, x, y) >= 0)
+            }
+
+            /// A press on the selected Line: on a point, moves it (a double click removes
+            /// it, as long as two are left, three on a loop); on a handle between points,
+            /// pulls a new one out to bend the line there. Whether the press was on one.
+            function pressLinePoint(x, y) {
+                const s = pageView.selected
+                if (!view.isLine(s) || lineDraft)
+                    return false
+                const index = handleNear(s.linePoints, x, y)
+                if (index >= 0) {
+                    const now = Date.now()
+                    const last = lastPointPress
+                    lastPointPress = { id: s.id, index: index, time: now }
+                    if (last && last.id === s.id && last.index === index
+                            && now - last.time < Qt.styleHints.mouseDoubleClickInterval
+                            && s.linePoints.length > (s.lineClosed ? 3 : 2)) {
+                        lastPointPress = null
+                        const points = s.linePoints.slice()
+                        points.splice(index, 1)
+                        view.document.setLinePoints(pageView.page, s.id, points, s.lineClosed, "Remove Point")
+                        return true
+                    }
+                    view.selection.clear()
+                    startDrag("point", s, x, y, { index: index, inserting: false })
+                    return true
+                }
+                const span = handleNear(pageView.lineMidpoints, x, y)
+                if (span >= 0) {
+                    view.selection.clear()
+                    // The new point goes after the span's first point (on a loop's last
+                    // span, after the last point). It's added once the pointer moves.
+                    startDrag("point", s, x, y, { index: span + 1, inserting: true })
+                    return true
+                }
+                return false
+            }
 
             /// The cursor for what's under page point (x, y), or -1 for the usual one.
             function cursorAt(x, y) {
+                if ((view.tool === "select" || view.drawsLines) && isOverLineHandle(x, y))
+                    return Qt.OpenHandCursor
                 const selected = pageView.selected
                 if (selected && (view.tool === "select" || view.tool === "area")) {
                     const handle = view.resizeHandleAt(selected, x, y)
@@ -436,7 +686,7 @@ ListView {
             function startDrag(mode, item, x, y, extra) {
                 drag = Object.assign({ mode: mode, item: item, start: Qt.point(x, y), began: false,
                                        target: null, applied: Qt.point(0, 0) }, extra || {})
-                dragCursor = mode === "move" ? Qt.ClosedHandCursor
+                dragCursor = mode === "move" || mode === "point" ? Qt.ClosedHandCursor
                            : mode === "range" ? Qt.SizeHorCursor : extra.handle.cursor
             }
 
@@ -448,7 +698,9 @@ ListView {
                         return
                     d.began = true
                     view.editingAnnotation = true
-                    view.document.beginChanges(d.mode === "move" ? "Move" : d.mode === "resize" ? "Resize" : "Change Range")
+                    view.document.beginChanges(d.mode === "move" ? "Move" : d.mode === "resize" ? "Resize"
+                                               : d.mode === "point" ? (d.inserting ? "Add Point" : "Move Point")
+                                               : "Change Range")
                     if (d.mode === "range") {
                         rangeLines = d.item.lines
                         view.document.setAnnotationHidden(pageView.page, d.item.id, true)
@@ -479,6 +731,15 @@ ListView {
                     if ((dx !== d.applied.x || dy !== d.applied.y)
                             && doc.moveAnnotation(pageView.page, a.id, dx - d.applied.x, dy - d.applied.y))
                         d.applied = Qt.point(dx, dy)
+                } else if (d.mode === "point") {
+                    // From the line as it was when the drag began.
+                    const points = a.linePoints.slice()
+                    const p = clamped(d.target.x, d.target.y)
+                    if (d.inserting)
+                        points.splice(d.index, 0, p)
+                    else
+                        points[d.index] = p
+                    doc.setLinePoints(pageView.page, a.id, points, a.lineClosed, d.inserting ? "Add Point" : "Move Point")
                 } else if (d.mode === "resize") {
                     const r = view.resized(a, d.handle, d.target.x - d.start.x, d.target.y - d.start.y, pageView.points)
                     // The line is centred on the box inside the outline's outer edge.
@@ -540,6 +801,10 @@ ListView {
                     updateDrag(x, y)
                     return
                 }
+                if (lineDraft) {
+                    lineDraft = { points: lineDraft.points, next: clamped(x, y) }
+                    return
+                }
                 if (inkPoints.length > 0) {
                     const p = clamped(x, y)
                     const last = inkPoints[inkPoints.length - 1]
@@ -583,6 +848,14 @@ ListView {
                 // A click on the page closes an open note (it saves itself).
                 view.closeNote()
 
+                // With the Line stroke: points of a line, and of the selected Line.
+                if (view.drawsLines) {
+                    pressLine(x, y, view.countClick(mapToItem(view, mouse.x, mouse.y)))
+                    return
+                }
+                if (view.tool === "select" && pressLinePoint(x, y))
+                    return
+
                 // The selected annotation's grips and handles, with the tools that show them.
                 const selected = pageView.selected
                 if (selected && (view.tool === "select" || view.tool === "area")) {
@@ -607,12 +880,14 @@ ListView {
                 }
 
                 if (view.tool === "ink") {
+                    drawPress = { item: view.ownAnnotationAt(pageView.annotations, x, y), x: mouse.x, y: mouse.y }
                     view.selectedAnnotation = null
                     view.selection.clear()
                     inkPoints = [clamped(x, y)]
                     return
                 }
                 if (view.tool === "area") {
+                    drawPress = { item: view.ownAnnotationAt(pageView.annotations, x, y), x: mouse.x, y: mouse.y }
                     view.selectedAnnotation = null
                     view.selection.clear()
                     areaStart = clamped(x, y)
@@ -622,6 +897,13 @@ ListView {
                 }
                 if (view.tool === "note") {
                     view.selection.clear()
+                    // Clicking an existing note opens it instead of adding another.
+                    const note = view.ownAnnotationAt(pageView.annotations, x, y)
+                    if (note) {
+                        view.select(pageView.page, note.id)
+                        view.editNote(pageView.page, note.id, false)
+                        return
+                    }
                     const id = view.document.addNote(pageView.page, Qt.point(x, y), drawStyle.color)
                     view.select(pageView.page, id)
                     if (id > 0)
@@ -678,6 +960,22 @@ ListView {
                     finishDrag()
                     return
                 }
+                if (lineDraft) {
+                    releaseLine(mouse.x / view.zoom, mouse.y / view.zoom)
+                    return
+                }
+                // A click (not a drag) with the Pen or Area tool on one of its own kind
+                // selects it instead of drawing.
+                const own = drawPress && drawPress.item
+                            && Math.hypot(mouse.x - drawPress.x, mouse.y - drawPress.y) <= 4 ? drawPress.item : null
+                drawPress = null
+                if (own) {
+                    finishDrawing(false)
+                    finish()
+                    view.selection.clear()
+                    view.select(pageView.page, own.id)
+                    return
+                }
                 const link = pressedLink
                 const markup = selecting && view.markupTool
                 const press = markupPress
@@ -695,6 +993,7 @@ ListView {
                     view.selection.markup(view.markupKind(view.tool), drawStyle.color)
             }
             onCanceled: {
+                drawPress = null
                 if (drag)
                     finishDrag()
                 finishDrawing(false)
@@ -1002,7 +1301,7 @@ ListView {
         case "underline": return qsTr("Underline")
         case "strikeout": return qsTr("Strikethrough")
         case "note": return qsTr("Note")
-        case "ink": return qsTr("Drawing")
+        case "ink": return isLine(a) ? qsTr("Line") : qsTr("Drawing")
         case "area": return qsTr("Area")
         }
         return qsTr("Annotation")
@@ -1507,7 +1806,9 @@ ListView {
     }
 
     Keys.onEscapePressed: event => {
-        if (openNote)
+        if (linePointer)
+            finishLine()
+        else if (openNote)
             closeNote()
         else if (selectedAnnotation)
             selectedAnnotation = null
@@ -1517,6 +1818,18 @@ ListView {
             event.accepted = false
     }
     Keys.onPressed: event => {
+        if (linePointer) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                finishLine()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
+                linePointer.removeLastLinePoint()
+                event.accepted = true
+                return
+            }
+        }
         if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && selectedAnnotation) {
             deleteSelected()
             event.accepted = true

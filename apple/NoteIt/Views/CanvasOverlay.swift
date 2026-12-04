@@ -481,7 +481,7 @@ private struct AnnotationAreaParts: View {
         }
         .buttonStyle(.chrome(active: shows))
         .help("Outline and fill")
-        .popover(isPresented: $shows, arrowEdge: .bottom) { parts.padding(14).islandPopoverBackground() }
+        .dropDown(isPresented: $shows) { parts.padding(14) }
     }
 
     private var parts: some View {

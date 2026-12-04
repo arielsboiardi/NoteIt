@@ -1,13 +1,5 @@
 import SwiftUI
 
-extension View {
-    /// A style popover's background: the surface of the annotation bar and the other
-    /// islands, instead of the system's more see-through popover.
-    func islandPopoverBackground() -> some View {
-        presentationBackground { IslandSurface() }
-    }
-}
-
 /// A line's thickness (presets or any value), dashes and opacity: for a drawing, a Line or
 /// an area's outline, in the toolbar and in a selected annotation's bar. Shows the values
 /// given and reports choices (a slider when it's let go, so a drag is one change).
@@ -75,11 +67,10 @@ struct LineStyleButton: View {
         Button { shows.toggle() } label: { Image(systemName: "lineweight").frame(width: 20) }
             .buttonStyle(.chrome(active: shows))
             .help("Line style")
-            .popover(isPresented: $shows, arrowEdge: .bottom) {
+            .dropDown(isPresented: $shows) {
                 LineStyleControls(width: width, dash: dash, opacity: opacity,
                                   onWidth: onWidth, onDash: onDash, onOpacity: onOpacity)
                     .padding(14)
-                    .islandPopoverBackground()
             }
     }
 }

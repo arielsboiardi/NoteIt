@@ -287,8 +287,8 @@ private struct AnnotateTools: View {
             }
             .buttonStyle(.chrome(active: showsStyle))
             .help("Colour")
-            .popover(isPresented: $showsStyle, arrowEdge: .bottom) {
-                StylePopover(editor: editor, tool: styledTool).islandPopoverBackground()
+            .dropDown(isPresented: $showsStyle) {
+                StylePopover(editor: editor, tool: styledTool)
             }
 
             if styledTool == .ink {
@@ -358,7 +358,7 @@ private struct AreaToolButton: View {
             }
             .buttonStyle(ChromeButtonStyle(isActive: showsParts, horizontalPadding: 2))
             .help("Outline and fill")
-            .popover(isPresented: $showsParts, arrowEdge: .bottom) {
+            .dropDown(isPresented: $showsParts) {
                 AreaParts(
                     outlined: style.outline, filled: style.fill,
                     width: style.width, dash: style.dash,
@@ -370,7 +370,6 @@ private struct AreaToolButton: View {
                     onOpacity: { opacity in change { $0.opacity = opacity } },
                     onFillOpacity: { opacity in change { $0.fillOpacity = opacity } })
                     .padding(14)
-                    .islandPopoverBackground()
             }
         }
     }

@@ -1,66 +1,121 @@
 import SwiftUI
 
-/// Thickness (presets or any value), opacity and, for areas, outline and fill: in a
-/// tool's style popover and in a selected annotation's bar. Shows the values given and
-/// reports choices (a slider when it's let go, so a drag is one change).
-struct StyleControls: View {
-    var showsWidth: Bool
-    var showsArea: Bool
-    var lineWidth: CGFloat
+/// A line's thickness (presets or any value), dashes and opacity: for a drawing, a Line or
+/// an area's outline, in the toolbar and in a selected annotation's bar. Shows the values
+/// given and reports choices (a slider when it's let go, so a drag is one change).
+struct LineStyleControls: View {
+    var width: CGFloat
+    var dash: LineDash
     var opacity: Double
-    var outlined: Bool
-    var filled: Bool
-    var fillOpacity: Double
     var onWidth: (CGFloat) -> Void
+    var onDash: (LineDash) -> Void
     var onOpacity: (Double) -> Void
-    var onOutline: (Bool) -> Void
-    var onFill: (Bool) -> Void
-    var onFillOpacity: (Double) -> Void
 
     static let widthPresets: [CGFloat] = [1, 2, 4, 8]
     static let widthRange: ClosedRange<CGFloat> = 0.25...50
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if showsWidth && outlined {
-                SectionLabel("Thickness")
-                HStack(spacing: 4) {
-                    ForEach(Self.widthPresets, id: \.self) { width in
-                        Button { onWidth(width) } label: {
-                            Circle().fill(Color.primary)
-                                .frame(width: 3 + width, height: 3 + width)
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.chrome(active: abs(lineWidth - width) < 0.01))
-                        .help("\(Int(width)) pt")
+            SectionLabel("Thickness")
+            HStack(spacing: 4) {
+                ForEach(Self.widthPresets, id: \.self) { preset in
+                    Button { onWidth(preset) } label: {
+                        Circle().fill(Color.primary)
+                            .frame(width: 3 + preset, height: 3 + preset)
+                            .frame(width: 24, height: 24)
                     }
-                    WidthField(width: lineWidth, onCommit: onWidth)
-                        .padding(.leading, 4)
+                    .buttonStyle(.chrome(active: abs(width - preset) < 0.01))
+                    .help("\(Int(preset)) pt")
+                }
+                WidthField(width: width, onCommit: onWidth)
+                    .padding(.leading, 4)
+            }
+
+            SectionLabel("Style")
+            HStack(spacing: 4) {
+                ForEach(LineDash.allCases) { style in
+                    Button { onDash(style) } label: {
+                        Path { path in
+                            path.move(to: CGPoint(x: 3, y: 10))
+                            path.addLine(to: CGPoint(x: 31, y: 10))
+                        }
+                        .stroke(Color.primary, style: StrokeStyle(lineWidth: 2, dash: style.pattern(width: 2) ?? []))
+                        .frame(width: 34, height: 20)
+                    }
+                    .buttonStyle(.chrome(active: dash == style))
+                    .help(style.title)
                 }
             }
 
             SectionLabel("Opacity")
             PercentSlider(value: opacity, onCommit: onOpacity)
+        }
+    }
+}
 
-            if showsArea {
-                SectionLabel("Outline and Fill")
-                // An area keeps an outline or a fill: the last one on stays on.
-                HStack(spacing: 4) {
-                    Button { if !outlined || filled { onOutline(!outlined) } } label: {
-                        Image(systemName: "rectangle.dashed").frame(width: 20)
-                    }
-                    .buttonStyle(.chrome(active: outlined))
-                    .help(outlined ? "Outline: on" : "Outline: off")
-                    Button { if !filled || outlined { onFill(!filled) } } label: {
-                        Image(systemName: "rectangle.fill").frame(width: 20)
-                    }
-                    .buttonStyle(.chrome(active: filled))
-                    .help(filled ? "Fill: on" : "Fill: off")
+/// A button for a line's style; its popover holds LineStyleControls.
+struct LineStyleButton: View {
+    var width: CGFloat
+    var dash: LineDash
+    var opacity: Double
+    var onWidth: (CGFloat) -> Void
+    var onDash: (LineDash) -> Void
+    var onOpacity: (Double) -> Void
+    @State private var shows = false
+
+    var body: some View {
+        Button { shows.toggle() } label: { Image(systemName: "lineweight").frame(width: 20) }
+            .buttonStyle(.chrome(active: shows))
+            .help("Line style")
+            .popover(isPresented: $shows, arrowEdge: .bottom) {
+                LineStyleControls(width: width, dash: dash, opacity: opacity,
+                                  onWidth: onWidth, onDash: onDash, onOpacity: onOpacity)
+                    .padding(14)
+            }
+    }
+}
+
+/// An area's outline and fill: two icons that turn them on and off (an area keeps one of
+/// them, so the last one on stays on), then the settings of those that are on: the
+/// outline's line style, the fill's opacity. In the Area tool's menu and in a selected
+/// area's bar.
+struct AreaParts: View {
+    var outlined: Bool
+    var filled: Bool
+    var width: CGFloat
+    var dash: LineDash
+    var opacity: Double
+    var fillOpacity: Double
+    var onOutline: (Bool) -> Void
+    var onFill: (Bool) -> Void
+    var onWidth: (CGFloat) -> Void
+    var onDash: (LineDash) -> Void
+    var onOpacity: (Double) -> Void
+    var onFillOpacity: (Double) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
+                Button { if !outlined || filled { onOutline(!outlined) } } label: {
+                    Image(systemName: "rectangle.dashed").frame(width: 20)
                 }
+                .buttonStyle(.chrome(active: outlined))
+                .help(outlined ? "Outline: on" : "Outline: off")
+                Button { if !filled || outlined { onFill(!filled) } } label: {
+                    Image(systemName: "rectangle.fill").frame(width: 20)
+                }
+                .buttonStyle(.chrome(active: filled))
+                .help(filled ? "Fill: on" : "Fill: off")
+            }
+            if outlined {
+                Text("Outline").font(.system(size: 12, weight: .semibold))
+                LineStyleControls(width: width, dash: dash, opacity: opacity,
+                                  onWidth: onWidth, onDash: onDash, onOpacity: onOpacity)
+            }
+            if filled {
+                Text("Fill").font(.system(size: 12, weight: .semibold))
+                SectionLabel("Opacity")
                 PercentSlider(value: fillOpacity, onCommit: onFillOpacity)
-                    .disabled(!filled)
-                    .opacity(filled ? 1 : 0.4)
-                    .help("The fill's opacity")
             }
         }
     }
@@ -96,7 +151,7 @@ private struct WidthField: View {
 
     private func commit() {
         let typed = Double(text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
-        if let typed, StyleControls.widthRange.contains(CGFloat(typed)), abs(CGFloat(typed) - width) >= 0.01 {
+        if let typed, LineStyleControls.widthRange.contains(CGFloat(typed)), abs(CGFloat(typed) - width) >= 0.01 {
             onCommit(CGFloat(typed))
         } else {
             text = Self.format(width)

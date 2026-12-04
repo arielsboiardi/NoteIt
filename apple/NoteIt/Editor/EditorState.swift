@@ -849,6 +849,7 @@ struct AnnotationSnapshot: Equatable {
     let filled: Bool
     let fillOpacity: CGFloat
     let outlined: Bool
+    let dash: LineDash
 
     init(_ annotation: PDFAnnotation) {
         bounds = annotation.bounds
@@ -862,6 +863,7 @@ struct AnnotationSnapshot: Equatable {
         filled = annotation.isFilled
         fillOpacity = annotation.fillOpacity
         outlined = annotation.hasOutline
+        dash = annotation.lineDash
     }
 
     func apply(to annotation: PDFAnnotation) {
@@ -870,7 +872,7 @@ struct AnnotationSnapshot: Equatable {
         annotation.color = color
         annotation.contents = contents
         annotation.restoreStyle(opacity: opacity, filled: filled, fillOpacity: fillOpacity, outlined: outlined)
-        if annotation.supportsWidth && outlined { annotation.setLineWidth(lineWidth) }
+        if annotation.supportsWidth && outlined { annotation.setLineWidth(lineWidth, dash: dash) }
         if let splinePoints { AnnotationFactory.setSpline(splinePoints, closed: splineClosed, of: annotation) }
         annotation.applyStoredStyle()
         if annotation.isArea { annotation.bounds = bounds }

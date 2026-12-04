@@ -131,6 +131,7 @@ struct ToolStyle: Equatable {
     var outline = true
     var fill = false
     var fillOpacity: Double = 0.5
+    var dash = LineDash.solid
 
     init(_ preset: MarkupColor, width: CGFloat) {
         color = preset.platformColor
@@ -144,12 +145,36 @@ struct ToolStyle: Equatable {
         !fill ? "rectangle.dashed" : outline ? "rectangle.inset.filled" : "rectangle.fill"
     }
 
-    /// Gives a new annotation this style's opacity and, for an area, its fill and outline.
+    /// Gives a new annotation this style's opacity, dashes and, for an area, its fill and outline.
     func apply(to annotation: PDFAnnotation) {
         annotation.setOpacity(opacity)
+        if dash != .solid { annotation.setLineDash(dash) }
         guard annotation.isArea else { return }
         if fill { annotation.setFill(true, opacity: fillOpacity) }
         if fill && !outline { annotation.setOutline(false, width: width) }
+    }
+}
+
+/// How a line is drawn. Dashes and gaps are in proportion to the width (at least 1 pt).
+enum LineDash: String, CaseIterable, Identifiable {
+    case solid, dashed, dotted
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    /// The dash pattern for a line `width` wide; nil for a solid line.
+    func pattern(width: CGFloat) -> [CGFloat]? {
+        let unit = max(width, 1)
+        switch self {
+        case .solid: return nil
+        case .dashed: return [3 * unit, 3 * unit]
+        case .dotted: return [unit, 2 * unit]
+        }
+    }
+
+    /// Reads a pattern back: short dashes are dots.
+    init(firstDash: CGFloat, width: CGFloat) {
+        self = firstDash <= 1.5 * max(width, 1) ? .dotted : .dashed
     }
 }
 

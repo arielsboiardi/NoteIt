@@ -19,6 +19,11 @@ Item {
         property: "autosave"
         value: AppSettings.autosave
     }
+    Binding {
+        target: pane.document
+        property: "autoReload"
+        value: AppSettings.autoReload
+    }
 
     // ---- Editing state --------------------------------------------------------
     /// "view" or "annotate".
@@ -223,8 +228,8 @@ Item {
         onVisibleChanged: if (visible) focusField()
     }
 
-    // The file changed on disk and wasn't read again on its own (autosave is off, or there
-    // are changes here not yet saved): read it again, or keep the version here.
+    // The file changed on disk and wasn't read again on its own (automatic reloading is
+    // off, or there are changes here not yet saved): read it again, or keep the version here.
     Island {
         objectName: "changedOnDisk"
         anchors.horizontalCenter: parent.horizontalCenter

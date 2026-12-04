@@ -15,6 +15,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QPointer>
 #include <QSettings>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -78,6 +79,9 @@ private slots:
     void overviewRotatesAndDeletes();
     void readsFileChangedOnDisk();
     void asksWhenBothChanged();
+    void preferencesChangeSaving();
+    // Closes the document: keep it last.
+    void asksBeforeClosingUnsaved();
 
 private:
     QPointF windowPoint(int page, qreal x, qreal y);
@@ -117,6 +121,7 @@ void AnnotatingTest::initTestCase()
 
     // These tests expect changes to be saved and files read again on their own.
     QSettings().setValue(QStringLiteral("autosave"), true);
+    QSettings().setValue(QStringLiteral("autoReload"), true);
 
     m_engine = std::make_unique<QQmlApplicationEngine>();
     m_engine->addImageProvider(QStringLiteral("pages"), new PageImageProvider);
@@ -610,6 +615,68 @@ void AnnotatingTest::asksWhenBothChanged()
     QCOMPARE(annotations(4).size(), before);
     QCOMPARE(annotations(5).size(), 1);
     QVERIFY(!m_document->isModified());
+}
+
+void AnnotatingTest::preferencesChangeSaving()
+{
+    QVERIFY(QMetaObject::invokeMethod(m_window, "showPreferences"));
+    auto *preferences = m_window->findChild<QQuickWindow *>(QStringLiteral("preferences"));
+    QVERIFY(preferences);
+    QTRY_VERIFY(preferences->isVisible());
+    QQuickItem *reload = findItem(preferences->contentItem(), QStringLiteral("reloadAutomatically"));
+    QVERIFY(reload);
+    QVERIFY(reload->property("checked").toBool());
+    QVERIFY(m_document->autoReload());
+
+    // NOTEIT_TEST_SNAPSHOT3=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT3"); !path.isEmpty()) {
+        QTest::qWait(300);
+        preferences->grabWindow().save(path);
+    }
+
+    QTest::mouseClick(preferences, Qt::LeftButton, {},
+                      reload->mapToScene(QPointF(reload->width() - 10, reload->height() / 2)).toPoint());
+    QTRY_VERIFY(!m_document->autoReload());
+    QVERIFY(m_document->autosave()); // the other setting is its own
+    QTest::mouseClick(preferences, Qt::LeftButton, {},
+                      reload->mapToScene(QPointF(reload->width() - 10, reload->height() / 2)).toPoint());
+    QTRY_VERIFY(m_document->autoReload());
+    preferences->close();
+}
+
+void AnnotatingTest::asksBeforeClosingUnsaved()
+{
+    QTRY_VERIFY_WITH_TIMEOUT(!m_document->isModified(), 5000);
+    m_document->setAutosave(false);
+    const int before = annotations(6).size();
+    QVERIFY(m_document->addArea(6, QRectF(100, 400, 100, 50), Qt::blue, 2) > 0);
+    QObject *alert = m_window->findChild<QObject *>(QStringLiteral("alertDialog"));
+    QVERIFY(alert);
+
+    QVERIFY(QMetaObject::invokeMethod(m_window, "closeTab", Q_ARG(QVariant, 0)));
+    QTRY_VERIFY(alert->property("opened").toBool());
+    auto *content = alert->property("contentItem").value<QQuickItem *>();
+
+    // NOTEIT_TEST_SNAPSHOT4=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT4"); !path.isEmpty()) {
+        QTest::qWait(400);
+        m_window->grabWindow().save(path);
+    }
+
+    // Cancel: the tab stays, with its changes.
+    click(findItem(content, QStringLiteral("alertButton2")));
+    QTRY_VERIFY(!alert->property("visible").toBool());
+    QVERIFY(m_document->isModified());
+    QCOMPARE(m_window->property("currentPane").value<QQuickItem *>() != nullptr, true);
+
+    // Don't Save: the tab closes and the file keeps what it had.
+    QPointer<PdfDocument> document = m_document;
+    QVERIFY(QMetaObject::invokeMethod(m_window, "closeTab", Q_ARG(QVariant, 0)));
+    QTRY_VERIFY(alert->property("opened").toBool());
+    click(findItem(content, QStringLiteral("alertButton1")));
+    QTRY_VERIFY(document.isNull());
+    QString error;
+    QCOMPARE(MuDocument::open(m_path, &error)->annotations(6).size(), before);
 }
 
 QTEST_MAIN(AnnotatingTest)

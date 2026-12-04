@@ -105,6 +105,16 @@ void Workspace::open(const QUrl &url)
         return;
     }
 
+    // Save As moves a document to another file: its tab, the recents and the session follow.
+    connect(document, &PdfDocument::sourceChanged, this, [this, document] {
+        const int row = int(m_documents.indexOf(document));
+        if (row < 0)
+            return;
+        emit dataChanged(index(row), index(row), {TitleRole, PathRole});
+        m_recents.add(document->source().toLocalFile());
+        saveSession();
+    });
+
     const int row = int(m_documents.size());
     beginInsertRows({}, row, row);
     m_documents.append(document);

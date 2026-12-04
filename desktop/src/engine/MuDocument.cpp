@@ -1734,7 +1734,7 @@ bool MuDocument::isModified() const
     return pdfDocument(MuContext::forThisThread(), m_doc) && undoPosition() != m_savedPosition;
 }
 
-bool MuDocument::save(const QString &path, QString *error)
+bool MuDocument::save(const QString &path, QString *error, bool markSaved)
 {
     QByteArray bytes;
     {
@@ -1784,7 +1784,9 @@ bool MuDocument::save(const QString &path, QString *error)
         *error = file.errorString();
         return false;
     }
-    QMutexLocker lock(&m_mutex);
-    m_savedPosition = undoPosition();
+    if (markSaved) {
+        QMutexLocker lock(&m_mutex);
+        m_savedPosition = undoPosition();
+    }
     return true;
 }

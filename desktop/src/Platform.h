@@ -20,6 +20,9 @@ class Platform : public QObject
     /// The style of the window buttons: "mac" (the system's, beside the tabs),
     /// "windows" or "linux" (drawn by the app at the end of the tab bar).
     Q_PROPERTY(QString windowButtons READ windowButtons CONSTANT)
+    /// Whether alert() shows the system's own alert (macOS). Elsewhere the app draws its
+    /// own (AlertDialog.qml), which looks the same on Windows and Linux.
+    Q_PROPERTY(bool nativeAlerts READ nativeAlerts CONSTANT)
 
 public:
     using QObject::QObject;
@@ -27,6 +30,13 @@ public:
     static bool isMac();
     static QString fileManagerName();
     static QString windowButtons();
+    static bool nativeAlerts();
+
+    /// Shows the system's alert and returns the index of the button clicked (0: the first,
+    /// the default). `commandDIndex` gets ⌘D (Don't Save). -1 without nativeAlerts.
+    Q_INVOKABLE static int alert(const QString &message, const QString &informativeText,
+                                 const QStringList &buttons, bool warning = false,
+                                 int commandDIndex = -1);
 
     /// Opens the folder containing `path` in the file manager, selecting the file where
     /// the system supports it.

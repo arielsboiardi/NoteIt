@@ -88,6 +88,14 @@ void PdfDocument::setAutosave(bool autosave)
         m_autosave.start();
 }
 
+void PdfDocument::setAutoReload(bool autoReload)
+{
+    if (autoReload == m_autoReload)
+        return;
+    m_autoReload = autoReload;
+    emit autoReloadChanged();
+}
+
 void PdfDocument::setChangedOnDisk(bool changed)
 {
     if (changed == m_changedOnDisk)
@@ -907,6 +915,45 @@ bool PdfDocument::save()
     return true;
 }
 
+bool PdfDocument::saveAs(const QUrl &url)
+{
+    if (!engine() || !url.isLocalFile())
+        return false;
+    const QString path = url.toLocalFile();
+    if (QFileInfo(path) == QFileInfo(m_source.toLocalFile()))
+        return save();
+    m_autosave.stop();
+    QString error;
+    if (!m_doc->save(path, &error)) {
+        emit saveFailed(error.isEmpty() ? tr("The file could not be saved.") : error);
+        return false;
+    }
+    // The document is the new file's now: watch that one instead.
+    if (!m_watcher.files().isEmpty())
+        m_watcher.removePaths(m_watcher.files());
+    m_source = QUrl::fromLocalFile(path);
+    m_fileStamp = fileStamp();
+    watchFile();
+    setChangedOnDisk(false);
+    setProtectsSignatures(false);
+    emit sourceChanged();
+    emit statusChanged(); // the title may be the file name
+    emit historyChanged();
+    return true;
+}
+
+bool PdfDocument::saveCopy(const QUrl &url)
+{
+    if (!engine() || !url.isLocalFile())
+        return false;
+    QString error;
+    if (!m_doc->save(url.toLocalFile(), &error, false)) {
+        emit saveFailed(error.isEmpty() ? tr("The copy could not be saved.") : error);
+        return false;
+    }
+    return true;
+}
+
 // ---- The file ----
 
 QPair<QDateTime, qint64> PdfDocument::fileStamp() const
@@ -942,7 +989,7 @@ void PdfDocument::checkFile()
         m_fileCheck.start();
         return;
     }
-    if (m_status != Ready || (m_autosaveEnabled && !m_doc->isModified())) {
+    if (m_status != Ready || (m_autoReload && !m_doc->isModified())) {
         reload();
         return;
     }

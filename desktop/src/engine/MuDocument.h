@@ -194,8 +194,9 @@ public:
     /// Whether there are changes since opening or the last save.
     bool isModified() const;
     /// Writes the document to `path`, replacing the file safely (a full rewrite to a
-    /// temporary file, then renamed over it).
-    bool save(const QString &path, QString *error);
+    /// temporary file, then renamed over it). `markSaved: false` writes a copy: the
+    /// document still counts as modified afterwards.
+    bool save(const QString &path, QString *error, bool markSaved = true);
 
 private:
     MuDocument() = default;

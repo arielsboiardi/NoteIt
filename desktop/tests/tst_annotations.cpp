@@ -81,6 +81,7 @@ private slots:
     void documentWithoutAutosaveWaitsForSave();
     void documentWithoutAutosaveAsksBeforeReloading();
     void signedDocumentIsNeverSavedByItself();
+    void documentSavesAsAndCopies();
 
 private:
     std::shared_ptr<MuDocument> openCopy();
@@ -584,6 +585,7 @@ void AnnotationsTest::documentReloadsChangedFile()
 {
     PdfDocument doc;
     doc.setAutosave(true);
+    doc.setAutoReload(true);
     doc.setSource(QUrl::fromLocalFile(m_path));
     QSignalSpy reloaded(&doc, &PdfDocument::reloaded);
     const int docId = doc.docId();
@@ -727,6 +729,45 @@ void AnnotationsTest::signedDocumentIsNeverSavedByItself()
     QVERIFY(!doc.protectsSignatures());
     QVERIFY(doc.addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
     QTRY_VERIFY_WITH_TIMEOUT(!doc.isModified(), 5000);
+}
+
+void AnnotationsTest::documentSavesAsAndCopies()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    QSignalSpy source(&doc, &PdfDocument::sourceChanged);
+    QVERIFY(doc.addArea(0, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+
+    // A copy: the document stays with its file, still unsaved.
+    const QString copy = m_dir.filePath(QStringLiteral("copy.pdf"));
+    QVERIFY(doc.saveCopy(QUrl::fromLocalFile(copy)));
+    QVERIFY(doc.isModified());
+    QCOMPARE(doc.filePath(), m_path);
+    QCOMPARE(source.size(), 0);
+    QString error;
+    QCOMPARE(MuDocument::open(copy, &error)->annotations(0).size(), 1);
+    QCOMPARE(reopen()->annotations(0).size(), 0);
+
+    // Save As: the document moves to the new file; the old one is left as it was.
+    const QString other = m_dir.filePath(QStringLiteral("other.pdf"));
+    QVERIFY(doc.saveAs(QUrl::fromLocalFile(other)));
+    QVERIFY(!doc.isModified());
+    QCOMPARE(doc.filePath(), other);
+    QCOMPARE(doc.fileName(), QStringLiteral("other"));
+    QCOMPARE(source.size(), 1);
+    QCOMPARE(MuDocument::open(other, &error)->annotations(0).size(), 1);
+    QCOMPARE(reopen()->annotations(0).size(), 0);
+
+    // Later saves go there, and it's the new file that's watched.
+    QVERIFY(doc.addArea(1, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+    QVERIFY(doc.save());
+    QCOMPARE(MuDocument::open(other, &error)->annotations(1).size(), 1);
+    {
+        auto changer = MuDocument::open(other, &error);
+        QVERIFY(changer->addArea(2, QRectF(100, 400, 100, 50), kBlue, 2) > 0);
+        QVERIFY(changer->save(other, &error));
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(doc.changedOnDisk(), 5000);
 }
 
 QTEST_GUILESS_MAIN(AnnotationsTest)

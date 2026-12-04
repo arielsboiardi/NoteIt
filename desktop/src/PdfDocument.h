@@ -43,10 +43,11 @@ class PdfDocument : public QObject
     /// The file changed on disk and wasn't read again on its own: reload() takes the
     /// file's version, keepChanges() this one. Until then nothing is saved automatically.
     Q_PROPERTY(bool changedOnDisk READ changedOnDisk NOTIFY changedOnDiskChanged)
-    /// Save changes shortly after they're made, and read the file again when another app
-    /// changes it (unless there are unsaved changes here). Off: only save() writes, and a
-    /// change on disk sets changedOnDisk.
+    /// Save changes shortly after they're made. Off: only save() writes.
     Q_PROPERTY(bool autosave READ autosave WRITE setAutosave NOTIFY autosaveChanged)
+    /// Read the file again when another app changes it, unless there are unsaved changes
+    /// here. Off: a change on disk sets changedOnDisk.
+    Q_PROPERTY(bool autoReload READ autoReload WRITE setAutoReload NOTIFY autoReloadChanged)
     /// The file is digitally signed and no save of ours has broken the signatures yet.
     /// Saving rewrites the file, which invalidates them, so it's never done automatically.
     Q_PROPERTY(bool protectsSignatures READ protectsSignatures NOTIFY protectsSignaturesChanged)
@@ -82,6 +83,8 @@ public:
     bool changedOnDisk() const { return m_changedOnDisk; }
     bool autosave() const { return m_autosaveEnabled; }
     void setAutosave(bool autosave);
+    bool autoReload() const { return m_autoReload; }
+    void setAutoReload(bool autoReload);
     bool protectsSignatures() const { return m_protectsSignatures; }
     /// Whether the file holds a digital signature (a signature dictionary's /ByteRange).
     static bool isSignedFile(const QString &path);
@@ -193,6 +196,11 @@ public:
     /// Saves now, also over a version changed on disk (the user asked). Returns false and
     /// emits saveFailed if the file can't be written.
     Q_INVOKABLE bool save();
+    /// Saves to another file, which the document then belongs to (later saves go there).
+    Q_INVOKABLE bool saveAs(const QUrl &url);
+    /// Writes a copy to another file. The document stays with its own file, unsaved
+    /// changes included.
+    Q_INVOKABLE bool saveCopy(const QUrl &url);
 
     /// The engine document, once it is ready (for C++ helpers like TextSelection).
     std::shared_ptr<MuDocument> engine() const { return m_status == Ready ? m_doc : nullptr; }
@@ -209,6 +217,7 @@ signals:
     void layoutChanged();
     void changedOnDiskChanged();
     void autosaveChanged();
+    void autoReloadChanged();
     void protectsSignaturesChanged();
     /// The file was read again after it changed on disk.
     void reloaded();
@@ -255,5 +264,6 @@ private:
     QPair<QDateTime, qint64> m_fileStamp;
     bool m_changedOnDisk = false;
     bool m_autosaveEnabled = false;
+    bool m_autoReload = false;
     bool m_protectsSignatures = false;
 };

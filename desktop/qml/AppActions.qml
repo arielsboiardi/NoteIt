@@ -32,11 +32,23 @@ QtObject {
         enabled: actions.hasDocument && actions.pane.document.modified
         onTriggered: actions.window.saveDocument(actions.pane.document)
     }
-    property Action autosave: Action {
-        text: qsTr("Save and Reload Automatically")
-        checkable: true
-        checked: AppSettings.autosave
-        onTriggered: AppSettings.autosave = !AppSettings.autosave
+    property Action saveAs: Action {
+        text: qsTr("Save As…")
+        shortcut: Shortcuts.saveAs
+        enabled: actions.hasDocument
+        onTriggered: actions.window.saveDocumentAs(actions.pane.document, false)
+    }
+    property Action saveCopy: Action {
+        text: qsTr("Save a Copy…")
+        shortcut: Shortcuts.optionCommand("Shift+S")
+        enabled: actions.hasDocument
+        onTriggered: actions.window.saveDocumentAs(actions.pane.document, true)
+    }
+    property Action preferences: Action {
+        // "Settings…" goes to the app menu on macOS.
+        text: Platform.isMac ? qsTr("Settings…") : qsTr("Preferences…")
+        shortcut: "Ctrl+,"
+        onTriggered: actions.window.showPreferences()
     }
     property Action documentInfo: Action {
         text: qsTr("Document Info…")

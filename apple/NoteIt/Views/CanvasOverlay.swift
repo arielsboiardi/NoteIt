@@ -74,6 +74,15 @@ struct CanvasOverlay: View {
         // The points of a Line, selected or being drawn (dragging them is handled by the
         // PDF view).
         if let line = overlay.linePoints {
+            // Smaller and fainter, between the points: drag one to bend the line there.
+            ForEach(Array(line.midpoints.enumerated()), id: \.offset) { _, point in
+                Circle()
+                    .fill(Color.white.opacity(0.9))
+                    .overlay(Circle().stroke(Color(line.color.withAlphaComponent(0.6)), lineWidth: 1.5))
+                    .frame(width: 7, height: 7)
+                    .position(point)
+            }
+            .allowsHitTesting(false)
             ForEach(Array(line.points.enumerated()), id: \.offset) { _, point in
                 Circle()
                     .fill(Color.white)

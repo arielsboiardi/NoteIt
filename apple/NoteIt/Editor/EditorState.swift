@@ -457,6 +457,8 @@ final class EditorState: ObservableObject {
         overlay.update(annotation: annotationFrame, text: textFrame, lines: lines, link: linkState)
         // PDFKit lays pages out lazily (and may add its own note bubbles then).
         view.hideBuiltInNoteBubbles()
+        // PDFKit makes annotation layers as pages appear and redraws them on zoom.
+        view.sharpenAnnotationLayers()
         let markers = noteMarkers(in: view)
         overlay.updateNotes(markers)
         overlay.updateNoteCard(noteCardAnchor(in: view, markers: markers))
@@ -606,10 +608,11 @@ final class EditorState: ObservableObject {
 
     /// Adds a smooth line through `points` (page coordinates) and selects it, so its
     /// points can be moved straight away.
-    func addLine(through points: [CGPoint], on page: PDFPage) {
+    func addLine(through points: [CGPoint], closed: Bool = false, on page: PDFPage) {
         let style = style(for: .ink)
         guard points.count > 1,
-              let line = AnnotationFactory.line(through: points, color: style.platformColor, width: style.width)
+              let line = AnnotationFactory.line(through: points, closed: closed,
+                                                color: style.platformColor, width: style.width)
         else { return }
         add([(page, line)], actionName: "Draw Line")
         selectedAnnotation = line
@@ -827,8 +830,9 @@ struct AnnotationSnapshot: Equatable {
     let lineWidth: CGFloat
     /// Text markup's quad points: the marked range.
     let quadPoints: [CGPoint]?
-    /// The points a Line passes through.
+    /// The points a Line passes through, and whether it closes.
     let splinePoints: [CGPoint]?
+    let splineClosed: Bool
 
     init(_ annotation: PDFAnnotation) {
         bounds = annotation.bounds
@@ -837,6 +841,7 @@ struct AnnotationSnapshot: Equatable {
         lineWidth = annotation.lineWidth
         quadPoints = annotation.isTextMarkup ? annotation.quadrilateralPoints?.map(\.pdfPoint) : nil
         splinePoints = annotation.splinePoints
+        splineClosed = annotation.splineIsClosed
     }
 
     func apply(to annotation: PDFAnnotation) {
@@ -845,7 +850,7 @@ struct AnnotationSnapshot: Equatable {
         annotation.color = color
         annotation.contents = contents
         if annotation.supportsWidth { annotation.setLineWidth(lineWidth) }
-        if let splinePoints { AnnotationFactory.setSpline(splinePoints, of: annotation) }
+        if let splinePoints { AnnotationFactory.setSpline(splinePoints, closed: splineClosed, of: annotation) }
         annotation.refreshAppearance()
     }
 }
@@ -909,6 +914,8 @@ struct MarkupEnds: Equatable {
 /// Handles on the points of a Line (overlay coordinates).
 struct LinePoints: Equatable {
     let points: [CGPoint]
+    /// Halfway between consecutive points, on the selected Line: dragging one adds a point.
+    var midpoints: [CGPoint] = []
     let color: PlatformColor
 }
 

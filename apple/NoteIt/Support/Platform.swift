@@ -101,7 +101,7 @@ extension PDFAnnotation {
         }
         // A Line is hit near the curve, so text around it stays selectable.
         if let points = splinePoints {
-            return Spline.distance(from: point, toPolyline: Spline.samples(through: points)) <= tolerance + lineWidth / 2
+            return Spline.distance(from: point, toPolyline: Spline.samples(through: points, closed: splineIsClosed)) <= tolerance + lineWidth / 2
         }
         return lineRects.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
     }
@@ -132,8 +132,9 @@ extension PDFAnnotation {
     /// PDFKit draws it afresh (and saves a new one).
     func refreshAppearance() {
         // Text markup loaded from a file has a saved picture too, which would keep showing
-        // the old range after its quads change.
-        guard isArea || isTextMarkup else { return }
+        // the old range after its quads change. So do drawings: a Line whose points were
+        // moved kept its old curve, stretched to the new bounds.
+        guard isArea || isTextMarkup || subtypeName == "Ink" else { return }
         removeValue(forAnnotationKey: .appearanceDictionary)
     }
 

@@ -157,16 +157,24 @@ enum AnnotationFactory {
     }
 
     /// A smooth line through `points` (page coordinates) whose points can be moved later.
-    static func line(through points: [CGPoint], color: PlatformColor, width: CGFloat) -> PDFAnnotation? {
+    static func line(through points: [CGPoint], closed: Bool = false, color: PlatformColor,
+                     width: CGFloat) -> PDFAnnotation? {
         guard let annotation = ink(points: points, color: color, width: width) else { return nil }
-        setSpline(points, of: annotation)
+        setSpline(points, closed: closed, of: annotation)
         return annotation
     }
 
-    /// Redraws a Line through new points (page coordinates).
-    static func setSpline(_ points: [CGPoint], of annotation: PDFAnnotation) {
+    /// Redraws a Line through new points (page coordinates), closed or open (unless
+    /// given, as it was; a closed Line needs three points).
+    static func setSpline(_ points: [CGPoint], closed: Bool? = nil, of annotation: PDFAnnotation) {
         guard !points.isEmpty else { return }
-        setStroke(Spline.samples(through: points), of: annotation)
+        let isClosed = (closed ?? annotation.splineIsClosed) && points.count > 2
+        setStroke(Spline.samples(through: points, closed: isClosed), of: annotation)
+        if isClosed {
+            annotation.setValue(NSNumber(value: true), forAnnotationKey: .splineClosed)
+        } else {
+            annotation.removeValue(forAnnotationKey: .splineClosed)
+        }
         let origin = annotation.bounds.origin
         let values = points.flatMap { [$0.x - origin.x, $0.y - origin.y] }
         annotation.setValue(values.map { NSNumber(value: Double($0)) } as NSArray, forAnnotationKey: .splinePoints)

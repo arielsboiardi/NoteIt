@@ -71,6 +71,11 @@ ApplicationWindow {
         showsMenuButton: !Platform.isMac && !AppSettings.showsMenuBar
         showsMenuBar: !Platform.isMac && AppSettings.showsMenuBar
         frame: windowFrame
+        // The page overview and a document still opening sit on the plain canvas.
+        readonly property bool onPages: window.currentPane !== null && window.currentPane.ready
+                                        && !window.currentPane.overviewVisible
+        documentFill: onPages ? Theme.documentCanvas : Theme.canvas
+        documentForeground: onPages ? Theme.documentText : Theme.text
         onOpenRequested: window.openFile()
         onMenuRequested: item => window.showAppMenu(item)
     }

@@ -29,6 +29,10 @@ Rectangle {
     readonly property real menuBarHeight: 32
     /// Set up on Windows and Linux, where the bar replaces the system's title bar.
     property WindowFrame frame: null
+    /// The selected document tab's colour and text colour: those of what its pane shows
+    /// (the pages' surroundings, or the plain canvas of the page overview).
+    property color documentFill: Theme.documentCanvas
+    property color documentForeground: Theme.documentText
     readonly property bool drawsWindowButtons: Platform.windowButtons !== "mac"
 
     signal openRequested()
@@ -103,7 +107,7 @@ Rectangle {
                     id: documentTab
                     width: bar.tabWidth
                     selected: entry.selected
-                    fill: Theme.documentCanvas
+                    fill: bar.documentFill
                     tip: entry.path
                     onActivated: bar.workspace.currentIndex = entry.index
                     onMiddleClicked: bar.workspace.close(entry.index)
@@ -119,7 +123,7 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             name: "file-text"
                             size: 13
-                            color: entry.selected ? Qt.alpha(Theme.documentText, 0.55) : Theme.secondaryText
+                            color: entry.selected ? Qt.alpha(bar.documentForeground, 0.55) : Theme.secondaryText
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -128,7 +132,7 @@ Rectangle {
                             elide: Text.ElideMiddle
                             font.pixelSize: Theme.smallFontSize
                             font.weight: entry.selected ? Font.Medium : Font.Normal
-                            color: entry.selected ? Theme.documentText : Theme.text
+                            color: entry.selected ? bar.documentForeground : Theme.text
                         }
                         ChromeButton {
                             id: closeButton
@@ -137,7 +141,7 @@ Rectangle {
                             padding: 0
                             iconName: "x"
                             iconSize: 11
-                            foreground: entry.selected ? Theme.documentText : Theme.text
+                            foreground: entry.selected ? bar.documentForeground : Theme.text
                             tip: Shortcuts.tip(qsTr("Close Tab"), "Ctrl+W")
                             background: Rectangle {
                                 implicitWidth: 18

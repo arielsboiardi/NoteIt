@@ -41,21 +41,29 @@ struct DropMenuRow: View {
     let title: String
     var systemImage: String?
     var checked = false
+    /// Picking it closes the menu. Off for settings tried one after another (a text
+    /// box's size), which stay open until a click elsewhere or Escape.
+    var closes = true
+    /// The title's font (a font's name in that font); nil: the menu's.
+    var titleFont: Font?
     let action: () -> Void
     @Environment(\.closeDropDown) private var dismiss
     @State private var hovered = false
 
-    init(_ title: String, systemImage: String? = nil, checked: Bool = false, action: @escaping () -> Void) {
+    init(_ title: String, systemImage: String? = nil, checked: Bool = false, closes: Bool = true,
+         titleFont: Font? = nil, action: @escaping () -> Void) {
         self.title = title
+        self.titleFont = titleFont
         self.systemImage = systemImage
         self.checked = checked
+        self.closes = closes
         self.action = action
     }
 
     var body: some View {
         Button {
             action()
-            dismiss()
+            if closes { dismiss() }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark")
@@ -65,7 +73,7 @@ struct DropMenuRow: View {
                 if let systemImage {
                     Image(systemName: systemImage).frame(width: 18)
                 }
-                Text(title)
+                Text(title).font(titleFont).lineLimit(1)
                 Spacer(minLength: 16)
             }
             .font(.system(size: 13))

@@ -16,12 +16,12 @@ enum EditorMode: String, CaseIterable, Identifiable {
 }
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
-    case select, hand, highlight, underline, strikeOut, ink, note, area
+    case select, hand, highlight, underline, strikeOut, ink, note, area, text
 
     var id: String { rawValue }
 
     /// The tools shown in the Annotate pill, in order.
-    static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note, .area]
+    static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note, .area, .text]
     /// The pointer tools shown in the View pill.
     static let viewTools: [AnnotationTool] = [.select, .hand]
 
@@ -38,6 +38,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .ink: "Pen"
         case .note: "Note"
         case .area: "Area"
+        case .text: "Text"
         }
     }
 
@@ -51,6 +52,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .ink: "pencil.tip"
         case .note: "note.text"
         case .area: "rectangle.dashed"
+        case .text: "character.textbox"
         }
     }
 
@@ -78,6 +80,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .ink: "4"
         case .note: "5"
         case .area: "6"
+        case .text: "7"
         }
     }
 
@@ -88,6 +91,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .strikeOut: ToolStyle(.red, width: 1)
         case .ink: ToolStyle(.blue, width: 2)
         case .area: ToolStyle(.red, width: 2)
+        case .text: ToolStyle(color: .black, width: 1)
         case .note, .select, .hand: ToolStyle(.yellow, width: 1)
         }
     }
@@ -134,9 +138,17 @@ struct ToolStyle: Equatable {
     /// The fill's own colour; nil: the same as `color`, and changing with it.
     var fillColor: PlatformColor?
     var dash = LineDash.solid
+    /// A text box's font, alignment and background (nil: none).
+    var textFont = TextBoxFont()
+    var alignment = TextBoxAlignment.left
+    var background: PlatformColor?
 
     init(_ preset: MarkupColor, width: CGFloat) {
-        color = preset.platformColor
+        self.init(color: preset.platformColor, width: width)
+    }
+
+    init(color: PlatformColor, width: CGFloat) {
+        self.color = color
         self.width = width
     }
 

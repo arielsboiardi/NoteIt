@@ -225,8 +225,8 @@ struct AnnotatePalette: View {
             PaletteDivider()
 
             HStack(spacing: 4) {
-                ForEach(MarkupColor.allCases) { color in
-                    Swatch(color: color.color, isSelected: selectedPreset == color, title: color.title) {
+                ForEach(presets) { color in
+                    Swatch(color: color.color, isSelected: selectedPreset?.id == color.id, title: color.title) {
                         updateStyle { $0.color = color.platformColor }
                     }
                 }
@@ -245,6 +245,16 @@ struct AnnotatePalette: View {
                     }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+
+            if styledTool == .text {
+                PaletteDivider()
+                TextStyleButton(font: style.textFont, alignment: style.alignment, background: style.background,
+                                onFont: { font in updateStyle { $0.textFont = font } },
+                                onAlignment: { alignment in updateStyle { $0.alignment = alignment } },
+                                onBackground: { background in updateStyle { $0.background = background } })
+                    .font(.system(size: 17))
+                    .frame(width: 40, height: 40)
             }
 
             if styledTool == .ink {
@@ -274,7 +284,9 @@ struct AnnotatePalette: View {
     /// With no tool picked, the colours show (and set) the highlighter's colour.
     private var styledTool: AnnotationTool { editor.tool.isViewTool ? .highlight : editor.tool }
     private var style: ToolStyle { editor.style(for: styledTool) }
-    private var selectedPreset: MarkupColor? { MarkupColor.nearest(to: style.color) }
+    /// Text has dark colours of its own.
+    private var presets: [ColorPreset] { styledTool == .text ? ColorPreset.text : ColorPreset.markup }
+    private var selectedPreset: ColorPreset? { presets.first { $0.platformColor.isApproximately(style.color) } }
 
     private func updateStyle(_ change: (inout ToolStyle) -> Void) {
         var updated = style

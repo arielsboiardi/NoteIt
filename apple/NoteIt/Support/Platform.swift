@@ -133,7 +133,8 @@ extension PDFAnnotation {
         // Text markup loaded from a file has a saved picture too, which would keep showing
         // the old range after its quads change. So do drawings: a Line whose points were
         // moved kept its old curve, stretched to the new bounds.
-        guard isArea || isTextMarkup || subtypeName == "Ink" else { return }
+        // A text box's saved picture would keep its old text and font.
+        guard isArea || isTextMarkup || isTextBox || subtypeName == "Ink" else { return }
         removeValue(forAnnotationKey: .appearanceDictionary)
     }
 
@@ -178,6 +179,8 @@ extension PDFAnnotation {
     /// The colours' alpha, the fill's colour and a missing outline, from the stored values:
     /// when a document opens, and after any change to them.
     func applyStoredStyle() {
+        // A text box's colour is its background, which has no opacity of its own.
+        guard !isTextBox else { return }
         let base = color.withAlphaComponent(1)
         if abs(color.alphaValue - opacity) > 0.001 { color = base.withAlphaComponent(opacity) }
         // The fill keeps its own colour (the file keeps that); only its opacity is put back.

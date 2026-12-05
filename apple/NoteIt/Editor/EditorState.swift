@@ -163,6 +163,8 @@ final class EditorState: ObservableObject {
     @Published var searchText = ""
     @Published private(set) var searchResults: [PDFSelection] = []
     @Published var focusSearchToken = 0
+    /// The text box being typed in.
+    @Published private(set) var textEditingAnnotation: PDFAnnotation?
     /// The annotation whose note card is open.
     @Published var noteEditingAnnotation: PDFAnnotation? {
         didSet { if noteEditingAnnotation !== oldValue { refreshOverlays() } }
@@ -173,6 +175,10 @@ final class EditorState: ObservableObject {
     @Published var selectedAnnotation: PDFAnnotation? {
         didSet {
             guard selectedAnnotation !== oldValue else { return }
+            // Selecting something else ends typing in a text box.
+            if let editing = textEditingAnnotation, selectedAnnotation !== editing {
+                endTextEditing(select: false)
+            }
             refreshOverlays()
         }
     }
@@ -466,6 +472,7 @@ final class EditorState: ObservableObject {
         view.hideBuiltInNoteBubbles()
         // PDFKit makes annotation layers as pages appear and redraws them on zoom.
         view.sharpenAnnotationLayers()
+        view.layoutTextEditor()
         let markers = noteMarkers(in: view)
         overlay.updateNotes(markers)
         overlay.updateNoteCard(noteCardAnchor(in: view, markers: markers))
@@ -478,7 +485,7 @@ final class EditorState: ObservableObject {
         var markers: [NoteMarker] = []
         for page in view.visiblePages {
             let noted = page.annotations
-                .filter { $0.isUserAnnotation && $0.subtypeName != "Text" && !note(of: $0).isEmpty }
+                .filter { $0.isUserAnnotation && $0.subtypeName != "Text" && !$0.isTextBox && !note(of: $0).isEmpty }
                 .map { (annotation: $0, center: markerCenter(for: $0, on: page, in: view)) }
                 .sorted { $0.center.y < $1.center.y }
             // Each side stacks markers that would overlap (several notes on one line).
@@ -638,6 +645,109 @@ final class EditorState: ObservableObject {
         selectedAnnotation = area
     }
 
+    // MARK: - Text boxes
+
+    /// The text box being typed in, as it was before (nil: new).
+    private var textEditBefore: AnnotationSnapshot?
+
+    /// Adds an empty text box in the Text tool's style, its top-left corner at `topLeft`
+    /// (page coordinates), `width` wide or growing with its text, and starts typing in it.
+    /// It becomes an undoable addition once it has text.
+    func addTextBox(topLeft: CGPoint, width: CGFloat?, on page: PDFPage) {
+        let style = style(for: .text)
+        let box = AnnotationFactory.textBox(topLeft: topLeft, width: width, font: style.textFont,
+                                            color: style.color, alignment: style.alignment,
+                                            background: style.background)
+        // Kept on the page.
+        let pageBox = page.bounds(for: .cropBox)
+        var frame = box.bounds
+        frame.origin.x = min(max(frame.minX, pageBox.minX), max(pageBox.maxX - frame.width, pageBox.minX))
+        frame.origin.y = min(max(frame.minY, pageBox.minY), max(pageBox.maxY - frame.height, pageBox.minY))
+        box.bounds = frame
+        page.addAnnotation(box)
+        pdfView?.annotationsChanged(on: page)
+        beginTextEditing(box, isNew: true)
+    }
+
+    /// Starts typing in a text box.
+    func beginTextEditing(_ annotation: PDFAnnotation, isNew: Bool = false) {
+        guard annotation.isTextBox, annotation.page != nil else { return }
+        if let current = textEditingAnnotation, current !== annotation { endTextEditing() }
+        noteEditingAnnotation = nil
+        textEditBefore = isNew ? nil : AnnotationSnapshot(annotation)
+        textEditingAnnotation = annotation
+        selectedAnnotation = annotation
+        pdfView?.showTextEditor(for: annotation)
+    }
+
+    /// While typing: the box's text, the box fitted to it.
+    func textEditorChanged(_ text: String) {
+        guard let annotation = textEditingAnnotation else { return }
+        annotation.contents = text
+        annotation.fitText()
+        if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
+        refreshOverlays()
+    }
+
+    /// Changes a text box's style. While typing in it, the change is part of the typing's
+    /// undo step (a box being typed in for the first time isn't in the document yet).
+    func styleTextBox(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
+        guard annotation === textEditingAnnotation else {
+            edit(annotation, actionName: actionName, change: change)
+            return
+        }
+        change(annotation)
+        annotation.refreshAppearance()
+        if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
+        revision += 1
+        refreshOverlays()
+    }
+
+    /// The text box the toolbar's text settings apply to: the one being typed in, or the
+    /// selected one.
+    var styledTextBox: PDFAnnotation? {
+        if let textEditingAnnotation { return textEditingAnnotation }
+        if let selectedAnnotation, selectedAnnotation.isTextBox { return selectedAnnotation }
+        return nil
+    }
+
+    /// Stops typing: a box left empty goes; otherwise the typing is one undo step. `select`:
+    /// the box stays selected, for its bar.
+    func endTextEditing(select: Bool = true) {
+        guard let annotation = textEditingAnnotation else { return }
+        let before = textEditBefore
+        textEditingAnnotation = nil
+        textEditBefore = nil
+        pdfView?.hideTextEditor()
+        guard let page = annotation.page else { return }
+        let isEmpty = (annotation.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if before == nil {
+            // New: added only now, with its text, or not at all.
+            page.removeAnnotation(annotation)
+            if isEmpty {
+                if selectedAnnotation === annotation { selectedAnnotation = nil }
+                pdfView?.annotationsChanged(on: page)
+                refreshOverlays()
+            } else {
+                annotation.modificationDate = Date()
+                add([(page, annotation)], actionName: "Add Text Box")
+                if select { selectedAnnotation = annotation }
+            }
+        } else if let before {
+            if isEmpty {
+                // Back as it was, then deleted: undo brings back the old text.
+                before.apply(to: annotation)
+                delete(annotation)
+            } else if before != AnnotationSnapshot(annotation) {
+                annotation.modificationDate = Date()
+                registerRestore(before, of: annotation, actionName: "Edit Text")
+            } else {
+                pdfView?.annotationsChanged(on: page)
+                refreshOverlays()
+            }
+        }
+    }
+
     // MARK: - Undoable annotation changes
 
     func add(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
@@ -671,6 +781,14 @@ final class EditorState: ObservableObject {
 
     func setNote(_ text: String, of annotation: PDFAnnotation) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A text box's text is the box itself: emptied, it goes.
+        if annotation.isTextBox {
+            if trimmed.isEmpty { return delete(annotation) }
+            return edit(annotation, actionName: "Edit Text") {
+                $0.contents = text
+                $0.fitText()
+            }
+        }
         edit(annotation, actionName: trimmed.isEmpty ? "Delete Note" : "Edit Note") {
             $0.contents = trimmed.isEmpty ? nil : text
         }
@@ -851,6 +969,13 @@ struct AnnotationSnapshot: Equatable {
     let fillColor: PlatformColor?
     let outlined: Bool
     let dash: LineDash
+    /// A text box's font (PostScript name and size), text colour, alignment and whether it
+    /// grows with its text.
+    let fontName: String?
+    let fontSize: CGFloat
+    let fontColor: PlatformColor?
+    let alignment: NSTextAlignment
+    let growsWithText: Bool
 
     init(_ annotation: PDFAnnotation) {
         bounds = annotation.bounds
@@ -866,6 +991,12 @@ struct AnnotationSnapshot: Equatable {
         fillColor = annotation.fillColor
         outlined = annotation.hasOutline
         dash = annotation.lineDash
+        let isTextBox = annotation.isTextBox
+        fontName = isTextBox ? annotation.font?.fontName : nil
+        fontSize = isTextBox ? annotation.font?.pointSize ?? 0 : 0
+        fontColor = isTextBox ? annotation.fontColor : nil
+        alignment = isTextBox ? annotation.alignment : .left
+        growsWithText = isTextBox && annotation.growsWithText
     }
 
     func apply(to annotation: PDFAnnotation) {
@@ -879,6 +1010,13 @@ struct AnnotationSnapshot: Equatable {
         if let splinePoints { AnnotationFactory.setSpline(splinePoints, closed: splineClosed, of: annotation) }
         annotation.applyStoredStyle()
         if annotation.isArea { annotation.bounds = bounds }
+        if annotation.isTextBox {
+            if let fontName, let font = PlatformFont(name: fontName, size: fontSize) { annotation.font = font }
+            annotation.fontColor = fontColor
+            annotation.alignment = alignment
+            annotation.growsWithText = growsWithText
+            annotation.bounds = bounds
+        }
         annotation.refreshAppearance()
     }
 }

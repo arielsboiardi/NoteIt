@@ -60,9 +60,9 @@ struct CanvasOverlay: View {
                 .allowsHitTesting(false)
         }
 
-        // Resize grips on a selected area (dragging them is handled by the PDF view).
-        if let frame = overlay.annotationFrame, editor.selectedAnnotation?.isArea == true {
-            ForEach(ResizeHandle.allCases, id: \.self) { handle in
+        // Resize grips on a selected area or text box (dragging them is handled by the PDF view).
+        if let frame = overlay.annotationFrame, let selected = editor.selectedAnnotation {
+            ForEach(ResizeHandle.handles(for: selected), id: \.self) { handle in
                 // Page space has y up; the overlay has y down.
                 let point = CGPoint(x: frame.midX + handle.x * frame.width / 2,
                                     y: frame.midY - handle.y * frame.height / 2)
@@ -138,9 +138,10 @@ struct CanvasOverlay: View {
                 .transition(.opacity)
         }
 
-        // Clicked annotation: colour, note, delete (not while its note is open).
+        // Clicked annotation: colour, note, delete (not while its note is open, nor while
+        // typing in it).
         if let frame = overlay.annotationFrame, let annotation = editor.selectedAnnotation,
-           overlay.noteCardAnchor == nil {
+           overlay.noteCardAnchor == nil, editor.textEditingAnnotation !== annotation {
             AnnotationBar(editor: editor, annotation: annotation)
                 .environment(\.dropDownInline, true)
                 .fixedSize()
@@ -323,6 +324,14 @@ private struct AnnotationBar: View {
     var body: some View {
         let _ = editor.revision // refresh after colour or note changes
         let hasNote = !editor.note(of: annotation).isEmpty
+        if annotation.isTextBox {
+            TextBoxBar(editor: editor, annotation: annotation)
+        } else {
+            bar(hasNote: hasNote)
+        }
+    }
+
+    private func bar(hasNote: Bool) -> some View {
         HStack(spacing: 2) {
             // Marks and notes have no line style: their opacity is part of the colour.
             ColorDots(selection: annotation.supportsWidth ? annotation.color.withAlphaComponent(1) : annotation.color,
@@ -368,6 +377,69 @@ private struct AnnotationBar: View {
             }
             .buttonStyle(.chrome)
             .help("Delete \(annotation.displayName)")
+        }
+        .padding(5)
+        .island(cornerRadius: 11)
+    }
+}
+
+/// A selected text box's bar: its text colour, text style, typing in it, and delete.
+private struct TextBoxBar: View {
+    @ObservedObject var editor: EditorState
+    let annotation: PDFAnnotation
+
+    var body: some View {
+        let _ = editor.revision // refresh after changes
+        HStack(spacing: 2) {
+            ColorDots(selection: annotation.textColor, size: 15, presets: ColorPreset.text) { color in
+                editor.edit(annotation, actionName: "Change Text Colour") { $0.fontColor = color.withAlphaComponent(1) }
+            }
+            .padding(.horizontal, 4)
+
+            Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+
+            #if os(macOS)
+            TextStyleRow(
+                font: annotation.textBoxFont, alignment: annotation.textBoxAlignment,
+                background: annotation.textBoxBackground,
+                onFont: { font in editor.edit(annotation, actionName: "Change Font") { $0.setTextBoxFont(font) } },
+                onAlignment: { alignment in
+                    editor.edit(annotation, actionName: "Change Alignment") { $0.setTextBoxAlignment(alignment) }
+                },
+                onBackground: { background in
+                    editor.edit(annotation, actionName: "Change Background") { $0.setTextBoxBackground(background) }
+                })
+
+            Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+            #else
+            // A narrow screen has no room for the row: the system's popover holds it.
+            TextStyleButton(
+                font: annotation.textBoxFont, alignment: annotation.textBoxAlignment,
+                background: annotation.textBoxBackground,
+                onFont: { font in editor.edit(annotation, actionName: "Change Font") { $0.setTextBoxFont(font) } },
+                onAlignment: { alignment in
+                    editor.edit(annotation, actionName: "Change Alignment") { $0.setTextBoxAlignment(alignment) }
+                },
+                onBackground: { background in
+                    editor.edit(annotation, actionName: "Change Background") { $0.setTextBoxBackground(background) }
+                })
+            #endif
+
+            Button {
+                editor.beginTextEditing(annotation)
+            } label: {
+                Image(systemName: "character.cursor.ibeam")
+            }
+            .buttonStyle(.chrome)
+            .help("Edit Text")
+
+            Button {
+                editor.delete(annotation)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.chrome)
+            .help("Delete Text Box")
         }
         .padding(5)
         .island(cornerRadius: 11)

@@ -272,14 +272,14 @@ private struct CommentField: View {
     @FocusState private var focused: Bool
 
     /// A sticky note's text is the note itself, not a comment on something else.
-    private var isStickyNote: Bool { annotation.subtypeName == "Text" }
+    private var isStickyNote: Bool { annotation.subtypeName == "Text" || annotation.isTextBox }
     private var font: Font { isStickyNote ? .system(size: 12) : .system(size: 12).italic() }
     private var saved: String { annotation.contents ?? "" }
 
     var body: some View {
         let note = editor.note(of: annotation)
         if isSelected || focused {
-            TextField(isStickyNote ? "Note" : "Add a comment…", text: $draft, axis: .vertical)
+            TextField(annotation.isTextBox ? "Text" : isStickyNote ? "Note" : "Add a comment…", text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(font)
                 .foregroundStyle(isStickyNote ? .primary : .secondary)

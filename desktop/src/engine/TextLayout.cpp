@@ -7,8 +7,11 @@ extern "C" {
 #include <mupdf/ucdn.h>
 }
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <mutex>
 
 // Rules for the fz_try blocks below, as in MuDocument.cpp: only C calls inside them, no
 // `return` from them, and fz_var on variables assigned inside. Every MuPDF error is caught
@@ -147,6 +150,7 @@ struct Fonts
 {
     fz_font *standard = nullptr;  ///< MuPDF's copy of the style's standard font
     fz_font *cjk = nullptr;       ///< for measuring CJK text, if MuPDF has one
+    fz_font *custom = nullptr;    ///< the style's own font, if it's installed
     int cjkOrdering = -1;
 };
 
@@ -169,7 +173,89 @@ std::string number(qreal value)
     return s == "-0" ? "0" : s;
 }
 
+std::mutex g_fontsMutex;
+std::function<QByteArray(const QString &)> g_fontFinder;
+/// Fonts found by PostScript name, kept for as long as the program runs; null: not
+/// installed (looked for once).
+std::map<QString, fz_font *> g_fonts;
+
+/// The ascent and descent of the font a style draws its lines with.
+Metrics styleMetrics(const Style &style)
+{
+    if (!style.fontName.isEmpty()) {
+        fz_context *ctx = MuContext::forThisThread();
+        if (fz_font *font = ctx ? customFont(ctx, style) : nullptr) {
+            Metrics metrics = familyMetrics(style.family);
+            fz_try(ctx)
+            {
+                metrics.ascent = fz_font_ascender(ctx, font);
+                metrics.descent = -fz_font_descender(ctx, font);
+            }
+            fz_catch(ctx)
+                metrics = familyMetrics(style.family);
+            fz_drop_font(ctx, font);
+            return metrics;
+        }
+    }
+    return familyMetrics(style.family);
+}
+
 } // namespace
+
+void setFontFinder(std::function<QByteArray(const QString &postScriptName)> finder)
+{
+    std::lock_guard<std::mutex> lock(g_fontsMutex);
+    g_fontFinder = std::move(finder);
+    // Looked for again with the new finder.
+    for (auto it = g_fonts.begin(); it != g_fonts.end();) {
+        if (!it->second)
+            it = g_fonts.erase(it);
+        else
+            ++it;
+    }
+}
+
+fz_font *customFont(fz_context *ctx, const Style &style)
+{
+    if (style.fontName.isEmpty())
+        return nullptr;
+    std::function<QByteArray(const QString &)> finder;
+    {
+        std::lock_guard<std::mutex> lock(g_fontsMutex);
+        const auto found = g_fonts.find(style.fontName);
+        if (found != g_fonts.end())
+            return found->second ? fz_keep_font(ctx, found->second) : nullptr;
+        finder = g_fontFinder;
+    }
+    if (!finder)
+        return nullptr;
+    const QByteArray data = finder(style.fontName);
+    const QByteArray name = style.fontName.toUtf8();
+    fz_font *font = nullptr;
+    fz_buffer *buffer = nullptr;
+    if (!data.isEmpty()) {
+        fz_var(font);
+        fz_var(buffer);
+        fz_try(ctx)
+        {
+            buffer = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(data.constData()),
+                                                    size_t(data.size()));
+            font = fz_new_font_from_buffer(ctx, name.constData(), buffer, 0, 0);
+        }
+        fz_always(ctx)
+            fz_drop_buffer(ctx, buffer);
+        fz_catch(ctx)
+            font = nullptr;
+    }
+    std::lock_guard<std::mutex> lock(g_fontsMutex);
+    const auto [it, added] = g_fonts.emplace(style.fontName, font);
+    if (!added) {
+        // Found meanwhile on another thread.
+        fz_drop_font(ctx, font);
+        font = it->second;
+    }
+    return font ? fz_keep_font(ctx, font) : nullptr;
+}
 
 const char *fontName(const Style &style)
 {
@@ -190,6 +276,7 @@ void readFontName(const char *name, Style *style)
             }
         }
     }
+    // By what its name says…
     const QString lower = full.toLower();
     if (lower.contains(QLatin1String("courier")) || lower.contains(QLatin1String("mono")))
         style->family = Family::Mono;
@@ -203,11 +290,40 @@ void readFontName(const char *name, Style *style)
         || lower.contains(QLatin1String("heavy")) || lower.contains(QLatin1String("semibold"));
     style->italic = lower.contains(QLatin1String("italic")) || lower.contains(QLatin1String("oblique"));
     style->fontName = full;
+    // …and a font that's installed by what it is (whether it's serif, MuPDF can't tell).
+    fz_context *ctx = MuContext::forThisThread();
+    Style probe;
+    probe.fontName = full;
+    if (fz_font *font = ctx ? customFont(ctx, probe) : nullptr) {
+        fz_try(ctx)
+        {
+            style->bold = fz_font_is_bold(ctx, font);
+            style->italic = fz_font_is_italic(ctx, font);
+            if (fz_font_is_monospaced(ctx, font))
+                style->family = Family::Mono;
+        }
+        fz_catch(ctx)
+        {
+        }
+        fz_drop_font(ctx, font);
+    }
 }
 
 QByteArray fileFontName(const Style &style)
 {
     if (!style.fontName.isEmpty()) {
+        // Installed: kept while it's as bold and slanted as the style.
+        fz_context *ctx = MuContext::forThisThread();
+        if (fz_font *font = ctx ? customFont(ctx, style) : nullptr) {
+            bool same = false;
+            fz_try(ctx)
+                same = bool(fz_font_is_bold(ctx, font)) == style.bold
+                    && bool(fz_font_is_italic(ctx, font)) == style.italic;
+            fz_catch(ctx)
+                same = false;
+            fz_drop_font(ctx, font);
+            return same ? style.fontName.toUtf8() : QByteArray(fontName(style));
+        }
         Style read;
         readFontName(style.fontName.toUtf8().constData(), &read);
         if (read.family == style.family && read.bold == style.bold && read.italic == style.italic)
@@ -216,14 +332,15 @@ QByteArray fileFontName(const Style &style)
     return QByteArray(fontName(style));
 }
 
-qreal ascent(const Style &style) { return ceilAt(familyMetrics(style.family).ascent, style.size); }
-qreal descent(const Style &style) { return ceilAt(familyMetrics(style.family).descent, style.size); }
+qreal ascent(const Style &style) { return ceilAt(styleMetrics(style).ascent, style.size); }
+qreal descent(const Style &style) { return ceilAt(styleMetrics(style).descent, style.size); }
 
 void release(fz_context *ctx, Drawing *drawing)
 {
     for (fz_font *font : drawing->fonts)
         fz_drop_font(ctx, font);
     drawing->fonts.clear();
+    drawing->glyphs.clear();
 }
 
 void lay(fz_context *ctx, const QString &text, const Style &style, qreal width, Drawing *drawing)
@@ -252,6 +369,9 @@ void lay(fz_context *ctx, const QString &text, const Style &style, qreal width, 
     }
 
     Fonts fonts;
+    // The box's own font, if it's installed: its characters are drawn in it, others as
+    // in the standard font.
+    fonts.custom = customFont(ctx, style);
     fz_var(fonts.standard);
     fz_var(fonts.cjk);
     fz_try(ctx)
@@ -286,6 +406,38 @@ void lay(fz_context *ctx, const QString &text, const Style &style, qreal width, 
             g.descent = std::max(g.descent, ceilAt(fallback.descent, size));
         }
         const uint32_t drawn = c == '\t' ? ' ' : c;
+
+        // In the box's own font, if it has the character.
+        int customGid = 0;
+        float customAdvance = 0;
+        if (fonts.custom) {
+            fz_var(customGid);
+            fz_var(customAdvance);
+            fz_try(ctx)
+            {
+                customGid = fz_encode_character(ctx, fonts.custom, int(drawn));
+                if (customGid)
+                    customAdvance = fz_advance_glyph(ctx, fonts.custom, customGid, 0);
+            }
+            fz_catch(ctx)
+                customGid = 0;
+        }
+        if (customGid) {
+            std::size_t index = 0;
+            while (index < drawing->fonts.size() && drawing->fonts[index] != fonts.custom)
+                ++index;
+            if (index == drawing->fonts.size())
+                drawing->fonts.push_back(fz_keep_font(ctx, fonts.custom));
+            g.font = 2 + int(index);
+            g.code = customGid;
+            g.advance = customAdvance * size;
+            // Not from a fallback font: as tall as the font's own lines.
+            g.ascent = baseAscent;
+            g.descent = baseDescent;
+            paragraphs.back().push_back(g);
+            continue;
+        }
+
         const int ansi = drawn >= 32 ? fz_windows_1252_from_unicode(int(drawn)) : -1;
 
         int gid = 0;
@@ -449,8 +601,46 @@ void lay(fz_context *ctx, const QString &text, const Style &style, qreal width, 
         : std::ceil(longest) + 2 * MuDocument::kTextSideInset + kSlack + (empty ? size : 0);
     drawing->height = MuDocument::kTextTopInset + std::max(std::ceil(height), baseAscent + baseDescent) + kBottomInset;
 
+    // The glyphs drawn in each embedded font.
+    drawing->glyphs.assign(drawing->fonts.size(), {});
+    for (const std::vector<Glyph> &glyphs : lines)
+        for (const Glyph &g : glyphs)
+            if (g.font >= 2)
+                drawing->glyphs[std::size_t(g.font - 2)].emplace(g.code, g.c);
+
     fz_drop_font(ctx, fonts.standard);
     fz_drop_font(ctx, fonts.cjk);
+    fz_drop_font(ctx, fonts.custom);
+}
+
+std::string toUnicode(const Drawing &drawing, std::size_t font)
+{
+    std::string out = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+                      "/CIDSystemInfo <</Registry (Adobe) /Ordering (UCS) /Supplement 0>> def\n"
+                      "/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n"
+                      "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
+    if (font < drawing.glyphs.size()) {
+        const std::map<int, uint32_t> &glyphs = drawing.glyphs[font];
+        // At most 100 to a block.
+        auto it = glyphs.cbegin();
+        while (it != glyphs.cend()) {
+            std::string block;
+            int count = 0;
+            for (; it != glyphs.cend() && count < 100; ++it, ++count) {
+                char line[40];
+                const uint32_t c = it->second;
+                if (c >= 0x10000)
+                    std::snprintf(line, sizeof line, "<%04X> <%04X%04X>\n", it->first,
+                                  unsigned(0xD800 + ((c - 0x10000) >> 10)), unsigned(0xDC00 + ((c - 0x10000) & 0x3FF)));
+                else
+                    std::snprintf(line, sizeof line, "<%04X> <%04X>\n", it->first, unsigned(c));
+                block += line;
+            }
+            out += std::to_string(count) + " beginbfchar\n" + block + "endbfchar\n";
+        }
+    }
+    out += "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    return out;
 }
 
 std::string content(const Drawing &drawing, const Style &style)

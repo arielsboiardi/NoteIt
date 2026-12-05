@@ -285,7 +285,8 @@ Island {
             objectName: "formatFamily"
             panelName: "formatFamilyPanel"
             padding: 6
-            tip: qsTr("Font: %1").arg(bar.textStyle.fontName ? bar.textStyle.fontName
+            tip: qsTr("Font: %1").arg(bar.textStyle.fontFamily ? bar.textStyle.fontFamily
+                                      : bar.textStyle.fontName ? bar.textStyle.fontName
                                       : bar.textStyle.family === "serif" ? qsTr("Serif")
                                       : bar.textStyle.family === "mono" ? qsTr("Monospaced") : qsTr("Sans Serif"))
             contentItem: Row {
@@ -293,7 +294,7 @@ Island {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Ag"
-                    font.family: bar.familyFont(bar.textStyle.family)
+                    font.family: bar.textStyle.fontFamily || bar.familyFont(bar.textStyle.family)
                     font.pixelSize: 14
                     color: Theme.text
                 }
@@ -314,14 +315,89 @@ Island {
                         objectName: "family-" + modelData.id
                         text: modelData.title
                         fontFamily: bar.familyFont(modelData.id)
-                        current: !bar.textStyle.fontName && bar.textStyle.family === modelData.id
-                        onClicked: bar.applyText({ family: modelData.id })
+                        current: !bar.textStyle.fontName && !bar.textStyle.fontFamily
+                                 && bar.textStyle.family === modelData.id
+                        onClicked: bar.applyText({ family: modelData.id, fontFamily: "", fontName: "" })
                     }
                 }
+                // The box's own font: an installed one, or one from another app.
                 ListRow {
-                    visible: !!bar.textStyle.fontName
-                    text: bar.textStyle.fontName || ""
+                    objectName: "family-own"
+                    visible: !!(bar.textStyle.fontFamily || bar.textStyle.fontName)
+                    text: bar.textStyle.fontFamily || bar.textStyle.fontName || ""
+                    fontFamily: bar.textStyle.fontFamily || ""
                     current: true
+                }
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.separator
+                }
+                ListRow {
+                    objectName: "allFonts"
+                    text: qsTr("All Fonts…")
+                    onClicked: {
+                        allFonts.shown = !allFonts.shown
+                        if (allFonts.shown) {
+                            if (allFonts.families.length === 0)
+                                allFonts.families = bar.view.document.fontFamilies()
+                            fontSearch.forceActiveFocus()
+                        }
+                    }
+                }
+                // Every installed family, each in itself, found by name.
+                Column {
+                    id: allFonts
+                    property bool shown: false
+                    property var families: []
+                    visible: shown
+                    spacing: 6
+                    TextField {
+                        id: fontSearch
+                        objectName: "fontSearch"
+                        width: 230
+                        height: 26
+                        leftPadding: 8
+                        placeholderText: qsTr("Search fonts")
+                        placeholderTextColor: Theme.secondaryText
+                        font.pixelSize: Theme.smallFontSize
+                        color: Theme.text
+                        selectByMouse: true
+                        background: Rectangle {
+                            radius: 5
+                            color: Theme.field
+                            border.color: fontSearch.activeFocus ? Theme.accent : Theme.separator
+                            border.width: 1
+                        }
+                        // Return takes the first family found.
+                        onAccepted: if (fontList.count > 0) bar.applyText({ fontFamily: fontList.model[0], fontName: "" })
+                        Keys.onEscapePressed: {
+                            text = ""
+                            bar.view.textEdit ? bar.view.focusTextEdit() : bar.view.forceActiveFocus()
+                        }
+                    }
+                    ListView {
+                        id: fontList
+                        objectName: "fontList"
+                        width: 230
+                        height: 260
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: {
+                            const wanted = fontSearch.text.trim().toLowerCase()
+                            return allFonts.families.filter(f => f.toLowerCase().includes(wanted))
+                        }
+                        delegate: ListRow {
+                            required property string modelData
+                            objectName: "font-" + modelData
+                            width: ListView.view.width
+                            text: modelData
+                            fontFamily: modelData
+                            current: bar.textStyle.fontFamily === modelData
+                            onClicked: bar.applyText({ fontFamily: modelData, fontName: "" })
+                        }
+                        ScrollBar.vertical: ScrollBar {}
+                    }
                 }
             }
         }

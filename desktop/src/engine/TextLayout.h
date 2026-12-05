@@ -3,6 +3,8 @@
 
 #include "MuDocument.h"
 
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -22,8 +24,10 @@ typedef struct fz_font fz_font;
 /// - A box that grows with its text is as wide as its longest line, plus 2 pt to spare;
 ///   a box with a width wraps its text to it, between words (or between CJK characters).
 ///
-/// The text is drawn in the standard PDF font of its family and style (Helvetica-Bold…),
-/// by name, as every reader has those. Text those fonts can't encode (Greek, Cyrillic,
+/// A box in a font of its own (`fontName`, a PostScript name), when that font is found
+/// (see setFontFinder), is measured and drawn in it, embedded: its lines as tall as its
+/// ascent and descent. Otherwise, the text is drawn in the standard PDF font of its
+/// family and style (Helvetica-Bold…), by name, as every reader has those. Text those fonts can't encode (Greek, Cyrillic,
 /// most accented Latin letters outside Windows-1252) is drawn with MuPDF's copy of the
 /// same font embedded, other scripts with MuPDF's fallback fonts, and CJK text with a
 /// standard CJK font by name (not embedded), as MuPDF's own FreeText drawing does.
@@ -40,6 +44,12 @@ QByteArray fileFontName(const Style &style);
 /// names like "HeBo"; anything else by what its name says, Helvetica if nothing), and
 /// `style->fontName` set to it if it isn't a standard font's.
 void readFontName(const char *name, Style *style);
+
+/// How fonts are found by PostScript name: the data of a font file holding that one font,
+/// or nothing. Without one, fonts of their own are drawn in the standard fonts.
+void setFontFinder(std::function<QByteArray(const QString &postScriptName)> finder);
+/// The font `style.fontName` names, if it's found: kept (drop it), or null.
+fz_font *customFont(fz_context *ctx, const Style &style);
 
 qreal ascent(const Style &style);
 qreal descent(const Style &style);
@@ -71,6 +81,9 @@ struct Drawing
     int cjk = -1;
     /// Embedded fonts, kept: release with release().
     std::vector<fz_font *> fonts;
+    /// The glyphs drawn in each of `fonts` and the characters they're for, for embedding
+    /// only those and saying what text they are.
+    std::vector<std::map<int, uint32_t>> glyphs;
 };
 
 /// Lays out `text` (lines separated by "\n") in `style`: wrapped to `width`, or with
@@ -84,5 +97,7 @@ void release(fz_context *ctx, Drawing *drawing);
 /// the background, if any, then the text. Fonts are named /F (the standard font), /CJK
 /// and /E0, /E1… (drawing.fonts).
 std::string content(const Drawing &drawing, const Style &style);
+/// The ToUnicode CMap of embedded font `font` (glyph numbers to the characters drawn).
+std::string toUnicode(const Drawing &drawing, std::size_t font);
 
 }

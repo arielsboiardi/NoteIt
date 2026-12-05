@@ -1684,6 +1684,28 @@ void drawTextBox(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
         const bool serif = style.family == MuDocument::TextFamily::Serif;
         const int embeddedCount = int(drawing.fonts.size());
         fz_font **embedded = drawing.fonts.data();
+        // Each embedded font's glyphs (with glyph 0, which a font must keep), to embed only
+        // those; and the cut-down fonts, made below.
+        std::vector<std::vector<int>> used(static_cast<std::size_t>(embeddedCount));
+        std::vector<int *> usedGlyphs;
+        std::vector<int> usedCounts;
+        std::vector<std::string> toUnicodeStore;
+        for (std::size_t i = 0; i < used.size(); ++i) {
+            std::vector<int> &glyphs = used[i];
+            glyphs.push_back(0);
+            if (i < drawing.glyphs.size())
+                for (const auto &[glyph, c] : drawing.glyphs[i])
+                    if (glyph != 0)
+                        glyphs.push_back(glyph);
+            toUnicodeStore.push_back(TextLayout::toUnicode(drawing, i));
+            usedGlyphs.push_back(glyphs.data());
+            usedCounts.push_back(int(glyphs.size()));
+        }
+        std::vector<fz_font *> subsetStore(std::size_t(embeddedCount), nullptr);
+        fz_font **subsets = subsetStore.data();
+        int **glyphLists = usedGlyphs.data();
+        const std::string *toUnicodes = toUnicodeStore.data();
+        const int *glyphCounts = usedCounts.data();
 
         fz_buffer *buffer = nullptr;
         pdf_obj *res = nullptr, *form = nullptr;
@@ -1712,7 +1734,44 @@ void drawTextBox(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
                 for (int i = 0; i < embeddedCount; ++i) {
                     char name[16];
                     fz_snprintf(name, sizeof name, "E%d", i);
-                    pdf_dict_puts_drop(ctx, fonts, name, pdf_add_cid_font(ctx, pdf, embedded[i]));
+                    // A TrueType font cut down to the glyphs drawn (same glyph numbers): an
+                    // installed font can be large. Others whole.
+                    fz_font *font = embedded[i];
+                    fz_buffer *data = font->buffer;
+                    unsigned char *bytes = nullptr;
+                    const size_t length = data ? fz_buffer_storage(ctx, data, &bytes) : 0;
+                    const bool trueType = length > 4
+                        && ((bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0)
+                            || memcmp(bytes, "true", 4) == 0);
+                    if (trueType) {
+                        fz_buffer *cut = nullptr;
+                        fz_var(cut);
+                        fz_try(ctx)
+                        {
+                            cut = fz_subset_ttf_for_gids(ctx, data, glyphLists[i], glyphCounts[i], 0, 1);
+                            subsets[i] = fz_new_font_from_buffer(ctx, font->name, cut, 0, 0);
+                        }
+                        fz_always(ctx)
+                            fz_drop_buffer(ctx, cut);
+                        fz_catch(ctx)
+                            subsets[i] = nullptr;
+                        if (subsets[i])
+                            font = subsets[i];
+                    }
+                    pdf_obj *added = pdf_add_cid_font(ctx, pdf, font);
+                    pdf_dict_puts_drop(ctx, fonts, name, added);
+                    // What text the glyphs are (for copying it), where MuPDF couldn't say:
+                    // a cut-down font has no character map of its own.
+                    if (!pdf_dict_get(ctx, added, PDF_NAME(ToUnicode))) {
+                        fz_buffer *cmap = fz_new_buffer_from_copied_data(
+                            ctx, reinterpret_cast<const unsigned char *>(toUnicodes[i].data()), toUnicodes[i].size());
+                        fz_try(ctx)
+                            pdf_dict_put_drop(ctx, added, PDF_NAME(ToUnicode), pdf_add_stream(ctx, pdf, cmap, nullptr, 0));
+                        fz_always(ctx)
+                            fz_drop_buffer(ctx, cmap);
+                        fz_catch(ctx)
+                            fz_rethrow(ctx);
+                    }
                 }
                 form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, width, height), fz_identity, res, buffer);
                 pdf_obj *ap = pdf_dict_put_dict(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(AP), 1);
@@ -1725,6 +1784,8 @@ void drawTextBox(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
                 pdf_drop_obj(ctx, res);
                 fz_drop_buffer(ctx, buffer);
                 fz_drop_font(ctx, cjkFont);
+                for (int i = 0; i < embeddedCount; ++i)
+                    fz_drop_font(ctx, subsets[i]);
             }
             fz_catch(ctx)
                 failed = true;
@@ -2240,6 +2301,11 @@ QSizeF MuDocument::textBoxSize(const QString &text, const TextStyle &style, qrea
 
 qreal MuDocument::textLineHeight(const TextStyle &style) { return TextLayout::lineHeight(style); }
 qreal MuDocument::textBaseline(const TextStyle &style) { return TextLayout::ascent(style); }
+
+void MuDocument::setFontFinder(std::function<QByteArray(const QString &postScriptName)> finder)
+{
+    TextLayout::setFontFinder(std::move(finder));
+}
 
 QList<QByteArray> MuDocument::standardFontFiles()
 {

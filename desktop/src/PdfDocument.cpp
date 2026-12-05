@@ -4,6 +4,7 @@
 #include "DocumentRegistry.h"
 #include "LinkPreviewer.h"
 #include "PageAppearance.h"
+#include "SystemFonts.h"
 #include "Printing.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
@@ -36,6 +37,7 @@ constexpr int kFileRetries = 60;
 PdfDocument::PdfDocument(QObject *parent)
     : QObject(parent)
 {
+    SystemFonts::install();
     m_autosave.setSingleShot(true);
     m_autosave.setInterval(kAutosaveDelay);
     connect(&m_autosave, &QTimer::timeout, this, &PdfDocument::autosaveNow);
@@ -482,6 +484,12 @@ QString markupName(Kind kind)
 
 using TextStyle = MuDocument::TextStyle;
 
+QString installedFamily(const QString &fontName)
+{
+    const std::optional<SystemFonts::Face> face = SystemFonts::face(fontName);
+    return face ? face->family : QString();
+}
+
 QVariantMap textStyleMap(const TextStyle &style)
 {
     const QString family = style.family == MuDocument::TextFamily::Serif ? QStringLiteral("serif")
@@ -492,7 +500,9 @@ QVariantMap textStyleMap(const TextStyle &style)
             {QStringLiteral("bold"), style.bold}, {QStringLiteral("italic"), style.italic},
             {QStringLiteral("color"), style.color}, {QStringLiteral("align"), align},
             {QStringLiteral("background"), style.background.isValid() ? QVariant(style.background) : QVariant()},
-            {QStringLiteral("fontName"), style.fontName}};
+            {QStringLiteral("fontName"), style.fontName},
+            // The installed family of the style's own font, if it's installed.
+            {QStringLiteral("fontFamily"), installedFamily(style.fontName)}};
 }
 
 TextStyle textStyleFrom(const QVariantMap &map)
@@ -519,6 +529,17 @@ TextStyle textStyleFrom(const QVariantMap &map)
             style.background = QColor(background.toString());
     }
     style.fontName = map.value(QStringLiteral("fontName")).toString();
+    // An installed family chosen: its style nearest to bold and italic, unless the font
+    // named is already one of the family's of that boldness and slant.
+    const QString fontFamily = map.value(QStringLiteral("fontFamily")).toString();
+    if (!fontFamily.isEmpty()) {
+        const std::optional<SystemFonts::Face> face = SystemFonts::face(style.fontName);
+        if (!face || face->family != fontFamily || face->bold != style.bold || face->italic != style.italic) {
+            const QString name = SystemFonts::postScriptName(fontFamily, style.bold, style.italic);
+            if (!name.isEmpty())
+                style.fontName = name;
+        }
+    }
     return style;
 }
 
@@ -941,12 +962,22 @@ const QStringList &standardFamilies()
 QVariantMap PdfDocument::textMetrics(const QVariantMap &style) const
 {
     const TextStyle textStyle = textStyleFrom(style);
+    // An installed font is drawn in itself, when it can be embedded.
+    std::optional<SystemFonts::Face> face = SystemFonts::face(textStyle.fontName);
+    if (face && !SystemFonts::canEmbed(textStyle.fontName))
+        face.reset();
     return {{QStringLiteral("lineHeight"), MuDocument::textLineHeight(textStyle)},
             {QStringLiteral("baseline"), MuDocument::textBaseline(textStyle)},
             {QStringLiteral("side"), MuDocument::kTextSideInset},
             {QStringLiteral("top"), MuDocument::kTextTopInset},
             // The font the text is drawn in, for showing it as it will be.
-            {QStringLiteral("family"), standardFamilies().at(int(textStyle.family))}};
+            {QStringLiteral("family"), face ? face->family : standardFamilies().at(int(textStyle.family))},
+            {QStringLiteral("styleName"), face ? face->style : QString()}};
+}
+
+QStringList PdfDocument::fontFamilies() const
+{
+    return SystemFonts::families();
 }
 
 QColor PdfDocument::shownColor(const QColor &color, const QString &appearance) const

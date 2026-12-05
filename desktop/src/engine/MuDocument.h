@@ -12,6 +12,7 @@
 #include <QSizeF>
 #include <QString>
 
+#include <functional>
 #include <list>
 #include <optional>
 #include <map>
@@ -230,6 +231,9 @@ public:
     /// Courier, each regular, bold, italic and bold italic), as font files: for showing
     /// text as it will be drawn.
     static QList<QByteArray> standardFontFiles();
+    /// How text boxes in fonts of their own find those fonts, by PostScript name: the data
+    /// of a font file holding that one font, or nothing (see TextLayout.h).
+    static void setFontFinder(std::function<QByteArray(const QString &postScriptName)> finder);
     /// Where text sits in a text box: in from the sides and down from the top, in points.
     static constexpr qreal kTextSideInset = 2;
     static constexpr qreal kTextTopInset = 3;

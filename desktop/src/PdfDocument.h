@@ -190,6 +190,8 @@ public:
     /// A line's height and its baseline's distance from its top, in points; and where
     /// text sits in a box ({ side, top }); and `family`, the Qt font family it is drawn in.
     Q_INVOKABLE QVariantMap textMetrics(const QVariantMap &style) const;
+    /// The installed font families text boxes can be in.
+    Q_INVOKABLE QStringList fontFamilies() const;
     /// `color` as pages show it with `appearance` (see PageAppearance), for things drawn
     /// over a page: the text being typed in a text box.
     Q_INVOKABLE QColor shownColor(const QColor &color, const QString &appearance) const;

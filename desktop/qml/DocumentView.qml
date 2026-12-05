@@ -1721,7 +1721,7 @@ ListView {
     function toolTextStyle() {
         const t = AppSettings.toolStyle("text")
         return { family: t.family, size: t.size, bold: !!t.bold, italic: !!t.italic, color: t.color,
-                 align: t.align, background: t.background ? t.background : null }
+                 align: t.align, background: t.background ? t.background : null, fontFamily: t.fontFamily || "" }
     }
 
     /// Starts typing in a new box in the text tool's style, its top-left corner at
@@ -1884,6 +1884,8 @@ ListView {
             horizontalAlignment: !style || style.align === "left" ? TextEdit.AlignLeft
                                  : style.align === "center" ? TextEdit.AlignHCenter : TextEdit.AlignRight
             font.family: textEditor.metrics.family
+            // An installed font's own style ("Demi Bold"), where it has one.
+            font.styleName: textEditor.metrics.styleName || ""
             font.pixelSize: Math.max(1, (style ? style.size : 14) * textEditor.zoom)
             font.bold: !!style && style.bold
             font.italic: !!style && style.italic

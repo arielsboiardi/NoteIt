@@ -87,7 +87,7 @@ QtObject {
         area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5,
                 fillColor: "" },
         text: { color: "#000000", width: 1, opacity: 1, family: "sans", size: 14, bold: false, italic: false,
-                align: "left", background: "" }
+                align: "left", background: "", fontFamily: "" }
     })
 
     function toolStyle(tool) {

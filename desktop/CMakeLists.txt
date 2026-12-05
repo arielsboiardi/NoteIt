@@ -133,6 +133,7 @@ qt_add_qml_module(noteit_core
         src/LinkPreviewer.h src/LinkPreviewer.cpp
         src/TextSelection.h src/TextSelection.cpp
         src/FixedLineHeight.h src/FixedLineHeight.cpp
+        src/SystemFonts.h src/SystemFonts.cpp
         src/DocumentRegistry.h src/DocumentRegistry.cpp
         src/engine/MuDocument.h src/engine/MuDocument.cpp
         src/engine/Spline.h src/engine/Spline.cpp

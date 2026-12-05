@@ -4,6 +4,7 @@
 
 #include "PdfDocument.h"
 #include "Printing.h"
+#include "SystemFonts.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
 
@@ -224,6 +225,7 @@ private slots:
     void editsTextBoxes();
     void keepsOtherAppsDrawingOfTextBoxes();
     void keepsOtherAppsFonts();
+    void drawsInstalledFonts();
     void hidesTextBoxBeingTyped();
     void printsPagesWithAnnotations();
     void printsPagesWithoutAnnotations();
@@ -1202,6 +1204,53 @@ void AnnotationsTest::keepsOtherAppsFonts()
     QVERIFY(!box.text.bold);
 }
 
+void AnnotationsTest::drawsInstalledFonts()
+{
+    SystemFonts::install();
+    if (SystemFonts::postScriptName(QStringLiteral("Avenir Next"), true, false) != QLatin1String("AvenirNext-Bold"))
+        QSKIP("Avenir Next isn't installed here");
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleTextBoxes, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    const qint64 before = QFileInfo(m_path).size();
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto avenir = doc->annotations(0)[4];
+    QCOMPARE(avenir.text.fontName, QStringLiteral("AvenirNext-Bold"));
+    // Measured in Avenir Next, as the Apple app measured it.
+    const QSizeF size = MuDocument::textBoxSize(avenir.contents, avenir.text, 0);
+    QVERIFY2(near(size.height(), avenir.rect.height(), 0.01),
+             qPrintable(QStringLiteral("%1 high, not %2").arg(size.height()).arg(avenir.rect.height())));
+    QVERIFY2(near(size.width(), avenir.rect.width(), 1.01),
+             qPrintable(QStringLiteral("%1 wide, not %2").arg(size.width()).arg(avenir.rect.width())));
+    // Drawn in it, embedded with just the letters used.
+    QVERIFY(doc->setTextBoxText(0, avenir.id, QStringLiteral("Avenir Next, bold")));
+    const auto changed = doc->annotations(0)[4];
+    QCOMPARE(changed.text.fontName, QStringLiteral("AvenirNext-Bold"));
+    QVERIFY(inked(*doc, 0, changed.rect) > 0.02);
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_FONT");
+    if (!keep.isEmpty()) {
+        QFile::remove(keep);
+        QVERIFY(QFile::copy(m_path, keep));
+    }
+    QVERIFY2(QFileInfo(m_path).size() - before < 40000,
+             qPrintable(QStringLiteral("%1 bytes more").arg(QFileInfo(m_path).size() - before)));
+    const auto saved = reopen()->annotations(0)[4];
+    QCOMPARE(saved.text.fontName, QStringLiteral("AvenirNext-Bold"));
+    QVERIFY(saved.text.bold);
+    // Another weight of the family, and one that isn't installed: the standard font.
+    MuDocument::TextStyle style = changed.text;
+    style.fontName = SystemFonts::postScriptName(QStringLiteral("Avenir Next"), false, true);
+    style.bold = false;
+    style.italic = true;
+    QVERIFY(doc->setTextBoxStyle(0, avenir.id, style));
+    QCOMPARE(doc->annotations(0)[4].text.fontName, style.fontName);
+    QVERIFY(doc->annotations(0)[4].text.italic);
+    QVERIFY(inked(*doc, 0, doc->annotations(0)[4].rect) > 0.02);
+}
+
 void AnnotationsTest::hidesTextBoxBeingTyped()
 {
     auto doc = openCopy();
@@ -1871,5 +1920,5 @@ void AnnotationsTest::closingDoesNotSaveOverNewerFile()
     QCOMPARE(reopen()->annotations(1).size(), 1);
 }
 
-QTEST_GUILESS_MAIN(AnnotationsTest)
+QTEST_MAIN(AnnotationsTest)
 #include "tst_annotations.moc"

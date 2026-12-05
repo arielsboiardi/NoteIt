@@ -91,6 +91,7 @@ private slots:
     void textToolDragsWidth();
     void textBoxEditedInOneStep();
     void formatBarStylesText();
+    void formatBarChoosesAnyFont();
     void textBoxResizesAndRecolours();
     void savesToFile();
     void annotationsPanelLists();
@@ -1211,6 +1212,88 @@ void AnnotatingTest::formatBarStylesText()
         QTest::keyClick(m_window, Qt::Key_Escape);
         QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
     }
+}
+
+void AnnotatingTest::formatBarChoosesAnyFont()
+{
+    const int id = textBoxes().first().toMap()["id"].toInt();
+    QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    const auto clicker = [this](QQuickItem *item) { click(item); };
+    QQuickItem *familyButton = findItem(format, QStringLiteral("formatFamily"));
+    QQuickItem *families = openPanel(familyButton, QStringLiteral("formatFamilyPanel"), clicker);
+    QVERIFY(families);
+
+    // All Fonts…: the installed families, found by name.
+    click(findItem(families, QStringLiteral("allFonts")));
+    QQuickItem *search = findItem(families, QStringLiteral("fontSearch"));
+    QTRY_VERIFY(search->isVisible());
+    auto *list = findItem(families, QStringLiteral("fontList"));
+    QTRY_VERIFY(list->property("count").toInt() > 0);
+    search->setProperty("text", QStringLiteral("avenir next"));
+    QQuickItem *avenir = nullptr;
+    QTRY_VERIFY((avenir = findItem(list, QStringLiteral("font-Avenir Next"))) != nullptr
+                || list->property("count").toInt() == 0);
+    if (!avenir) {
+        closePanel(familyButton, QStringLiteral("formatFamilyPanel"));
+        QSKIP("Avenir Next isn't installed here");
+    }
+    QTRY_VERIFY(avenir->isVisible());
+    click(avenir);
+    QVariantMap style = annotation(id)["textStyle"].toMap();
+    QCOMPARE(style["fontFamily"].toString(), QStringLiteral("Avenir Next"));
+    // As bold and italic as before: Avenir Next's style of them.
+    const bool bold = style["bold"].toBool();
+    QCOMPARE(style["fontName"].toString(),
+             bold ? QStringLiteral("AvenirNext-BoldItalic") : QStringLiteral("AvenirNext-Italic"));
+    QVERIFY(style["italic"].toBool());
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Text Style"));
+    QVERIFY(findItem(families, QStringLiteral("family-own"))->isVisible());
+    // The text tool takes it.
+    QVariant tool;
+    QMetaObject::invokeMethod(m_pages, "toolTextStyle", Q_RETURN_ARG(QVariant, tool));
+    QCOMPARE(tool.toMap()["fontFamily"].toString(), QStringLiteral("Avenir Next"));
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT11"); !path.isEmpty()) {
+        search->setProperty("text", QString());
+        QTest::qWait(600);
+        m_window->grabWindow().save(path + QStringLiteral(".list.png"));
+    }
+
+    closePanel(familyButton, QStringLiteral("formatFamilyPanel"));
+
+    // Bold toggled: Avenir Next's other italic.
+    click(findItem(format, QStringLiteral("formatBold")));
+    style = annotation(id)["textStyle"].toMap();
+    QCOMPARE(style["bold"].toBool(), !bold);
+    QCOMPARE(style["fontName"].toString(),
+             bold ? QStringLiteral("AvenirNext-Italic") : QStringLiteral("AvenirNext-BoldItalic"));
+    QCOMPARE(style["fontFamily"].toString(), QStringLiteral("Avenir Next"));
+
+    // NOTEIT_TEST_SNAPSHOT11=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT11"); !path.isEmpty()) {
+        QTest::qWait(600);
+        m_window->grabWindow().save(path);
+        QMetaObject::invokeMethod(m_pages, "beginTextEdit", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+        QTest::qWait(600);
+        m_window->grabWindow().save(path + QStringLiteral(".edit.png"));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+        QTRY_VERIFY(format->isVisible());
+    }
+
+    // Back to a standard family, as bold as before.
+    families = openPanel(familyButton, QStringLiteral("formatFamilyPanel"), clicker);
+    click(findItem(families, QStringLiteral("family-serif")));
+    closePanel(familyButton, QStringLiteral("formatFamilyPanel"));
+    click(findItem(format, QStringLiteral("formatBold")));
+    style = annotation(id)["textStyle"].toMap();
+    QCOMPARE(style["family"].toString(), QStringLiteral("serif"));
+    QCOMPARE(style["bold"].toBool(), bold);
+    QVERIFY(style["fontName"].toString().isEmpty());
+    QVERIFY(style["fontFamily"].toString().isEmpty());
+    QMetaObject::invokeMethod(m_pages, "toolTextStyle", Q_RETURN_ARG(QVariant, tool));
+    QVERIFY(tool.toMap()["fontFamily"].toString().isEmpty());
 }
 
 void AnnotatingTest::textBoxResizesAndRecolours()

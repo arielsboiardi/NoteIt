@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NoteIt
 
-// A button that opens a panel of settings under it, always on that side.
+// A button that opens a panel of settings: under it in the toolbar, over it in the
+// selected annotation's bar (away from the annotation).
 //
 // In the toolbar the panel is a popup over everything. In the selected annotation's bar
 // (`inlineIn` set to the page view) it's drawn in the page view instead, so it moves with
@@ -53,9 +54,10 @@ ChromeButton {
             visible; button.follows; button.x; button.y
             return parent && visible ? button.mapToItem(parent, 0, 0) : Qt.point(0, 0)
         }
-        // Centred under the button, kept inside the page view.
+        // Centred on the button, kept inside the page view.
         x: parent ? Math.max(8, Math.min(origin.x + (button.width - width) / 2, parent.width - width - 8)) : 0
-        y: origin.y + button.height + 8
+        // Above the bar, which sits above its annotation: the annotation stays in sight.
+        y: origin.y - height - 8
 
         onContentItemChanged: if (contentItem) {
             contentItem.parent = inlinePanel

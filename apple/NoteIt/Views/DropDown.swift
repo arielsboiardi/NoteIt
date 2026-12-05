@@ -29,7 +29,7 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Draws the inline drop-downs opened inside this view, centred under their buttons
+    /// Draws the inline drop-downs opened inside this view, centred above their buttons
     /// (moved sideways to stay inside the view).
     func inlineDropDowns() -> some View {
         overlayPreferenceValue(InlineDropDownKey.self) { items in
@@ -46,7 +46,9 @@ extension View {
                             .alignmentGuide(.leading) { d in
                                 -min(max(button.midX - d.width / 2, 8), proxy.size.width - d.width - 8)
                             }
-                            .alignmentGuide(.top) { _ in -(button.maxY + DropDownStyle.gap) }
+                            // Above the bar: the bar sits above its annotation, so this
+                            // keeps the annotation in sight while it's styled.
+                            .alignmentGuide(.top) { d in d.height - button.minY + DropDownStyle.gap }
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)

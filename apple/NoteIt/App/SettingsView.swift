@@ -4,6 +4,7 @@ import SwiftUI
 /// NoteIt → Settings… (⌘,)
 struct SettingsView: View {
     @AppStorage(ReadingSettings.handSelectsTextKey) private var handSelectsText = true
+    @AppStorage(ReadingSettings.handSelectsAnnotationsKey) private var handSelectsAnnotations = false
     @AppStorage(ReadingSettings.autosaveKey) private var autosave = false
     @AppStorage(ReadingSettings.autoReloadKey) private var autoReload = false
 
@@ -32,6 +33,12 @@ struct SettingsView: View {
                 Text(handSelectsText
                      ? "Over text, the hand selects it; elsewhere it moves the page."
                      : "The hand always moves the page.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Toggle("Select annotations", isOn: $handSelectsAnnotations)
+                Text(handSelectsAnnotations
+                     ? "A click on an annotation selects it; a drag still moves the page."
+                     : "Clicks on annotations go through to the page.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

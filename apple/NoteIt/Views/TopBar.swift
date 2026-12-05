@@ -167,6 +167,7 @@ private struct ModeButtonStyle: ButtonStyle {
 private struct ViewTools: View {
     @ObservedObject var editor: EditorState
     @AppStorage(ReadingSettings.handSelectsTextKey) private var handSelectsText = true
+    @AppStorage(ReadingSettings.handSelectsAnnotationsKey) private var handSelectsAnnotations = false
 
     var body: some View {
         HStack(spacing: 3) {
@@ -179,6 +180,7 @@ private struct ViewTools: View {
                 editor.toggle(.hand)
             } menu: {
                 DropMenuRow("Select Text Under the Pointer", checked: handSelectsText) { handSelectsText.toggle() }
+                DropMenuRow("Select Annotations", checked: handSelectsAnnotations) { handSelectsAnnotations.toggle() }
             }
 
             #if os(macOS)

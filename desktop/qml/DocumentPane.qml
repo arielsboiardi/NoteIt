@@ -111,6 +111,7 @@ Item {
         requestedLayout: AppSettings.pageLayout
         loupeEnabled: pane.loupeVisible
         handSelectsText: AppSettings.handSelectsText
+        handSelectsAnnotations: AppSettings.handSelectsAnnotations
     }
 
     // Ctrl + wheel (⌘ + wheel on macOS) zooms. A layer above the pages, outside the list,

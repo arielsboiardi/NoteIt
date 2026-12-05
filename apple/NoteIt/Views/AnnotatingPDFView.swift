@@ -250,10 +250,28 @@ final class AnnotatingPDFView: PDFView {
                 editor.beginLiveEdit(annotation)
             }
             return true
+        case .hand:
+            // With "Select Annotations" on, a click selects an annotation; it returns
+            // false all the same, so a drag from it still moves the page.
+            if ReadingSettings.handSelectsAnnotations, linkAnnotation(at: viewPoint) == nil,
+               let annotation = userAnnotation(at: viewPoint) {
+                editor.selectedAnnotation = annotation
+                clearSelection()
+                if annotation.subtypeName == "Text" { editor.noteEditingAnnotation = annotation }
+            } else {
+                editor.selectedAnnotation = nil
+            }
+            return false
         default:
             editor.selectedAnnotation = nil
             return false
         }
+    }
+
+    /// The Hand picks annotations (its "Select Annotations" setting), and one is here.
+    private func handPicksAnnotation(at viewPoint: CGPoint) -> Bool {
+        tool == .hand && ReadingSettings.handSelectsAnnotations
+            && linkAnnotation(at: viewPoint) == nil && userAnnotation(at: viewPoint) != nil
     }
 
     @discardableResult
@@ -953,10 +971,12 @@ final class AnnotatingPDFView: PDFView {
             : nil
         // Arrow only selects. Hand moves the page; over text it selects text if the
         // "Hand selects text" setting is on (the default).
+        // On an annotation it picked, the hand moves the page rather than selecting text.
+        let picked = handPicksAnnotation(at: point)
         let pans = tool == .hand && !isOverLink(point)
-            && !(ReadingSettings.handSelectsText && isOverText(point))
+            && (picked || !(ReadingSettings.handSelectsText && isOverText(point)))
         if event.clickCount == 1, pans {
-            clearSelection()
+            if !picked { clearSelection() }
             panLocation = event.locationInWindow
             NSCursor.closedHand.set()
             return
@@ -1055,7 +1075,7 @@ final class AnnotatingPDFView: PDFView {
         updateLoupe(at: point)
         switch tool {
         case .hand:
-            if isOverLink(point) {
+            if isOverLink(point) || handPicksAnnotation(at: point) {
                 NSCursor.pointingHand.set()
             } else if ReadingSettings.handSelectsText && isOverText(point) {
                 NSCursor.iBeam.set()

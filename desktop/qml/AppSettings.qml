@@ -16,6 +16,8 @@ QtObject {
     property real sidebarWidth: sidebarStandardWidth
     /// With the hand tool: over text the pointer selects it; elsewhere it moves the page.
     property bool handSelectsText: true
+    /// With the hand tool: a click on an annotation selects it.
+    property bool handSelectsAnnotations: false
     /// How pages are coloured for reading; see PageAppearance.cpp. Shared by all tabs.
     property string pageAppearance: "normal"
     /// The last style other than Normal, which the page colours button turns back on.
@@ -101,6 +103,7 @@ QtObject {
         property alias sidebarWidth: settings.sidebarWidth
         property alias handSelectsText: settings.handSelectsText
         property alias toolStyles: settings.toolStylesJson
+        property alias handSelectsAnnotations: settings.handSelectsAnnotations
         property alias pageAppearance: settings.pageAppearance
         property alias lastPageAppearance: settings.lastPageAppearance
         property alias pageLayout: settings.pageLayout

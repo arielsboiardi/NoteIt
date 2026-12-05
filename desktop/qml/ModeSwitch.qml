@@ -65,6 +65,12 @@ Item {
                     checked: AppSettings.handSelectsText
                     onTriggered: AppSettings.handSelectsText = checked
                 }
+                MenuItem {
+                    text: qsTr("Select Annotations")
+                    checkable: true
+                    checked: AppSettings.handSelectsAnnotations
+                    onTriggered: AppSettings.handSelectsAnnotations = checked
+                }
             }
             SplitButton {
                 iconName: "zoom-in"

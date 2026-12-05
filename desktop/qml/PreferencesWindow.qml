@@ -113,6 +113,13 @@ Window {
                 explanation: checked ? qsTr("Over text, the hand selects it; elsewhere it moves the page.")
                                      : qsTr("The hand always moves the page.")
             }
+            Setting {
+                text: qsTr("Select annotations")
+                checked: AppSettings.handSelectsAnnotations
+                onToggled: AppSettings.handSelectsAnnotations = checked
+                explanation: checked ? qsTr("A click on an annotation selects it; a drag still moves the page.")
+                                     : qsTr("Clicks on annotations go through to the page.")
+            }
         }
 
         Section {

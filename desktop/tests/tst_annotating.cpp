@@ -68,6 +68,7 @@ private slots:
     void emptyNoteGoes();
     void undoAndRedoFromKeyboard();
     void selectToolSelects();
+    void handSelectsAnnotations();
     void dragMovesDrawing();
     void gripResizesArea();
     void barRecolours();
@@ -369,6 +370,29 @@ void AnnotatingTest::selectToolSelects()
 }
 
 void AnnotatingTest::dragMovesDrawing()
+void AnnotatingTest::handSelectsAnnotations()
+{
+    selectTool(QStringLiteral("hand"));
+    const int ink = annotations(0)[2].toMap()["id"].toInt();
+
+    // Off (the default): a click on the drawing goes through.
+    clickAt(150, lineY(8));
+    QCOMPARE(selectedId(), 0);
+
+    // On: it selects it, and leaves it where it was.
+    const QVariantMap before = annotation(ink);
+    m_pages->setProperty("handSelectsAnnotations", true);
+    clickAt(150, lineY(8));
+    QCOMPARE(selectedId(), ink);
+    QCOMPARE(annotation(ink)["x"], before["x"]);
+    QTRY_VERIFY(m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"))->isVisible());
+
+    m_pages->setProperty("handSelectsAnnotations", false);
+    selectTool(QStringLiteral("select"));
+    clickAt(500, lineY(10));
+    QCOMPARE(selectedId(), 0);
+}
+
 {
     const int ink = annotations(0)[2].toMap()["id"].toInt();
     const QVariantMap before = annotation(ink);

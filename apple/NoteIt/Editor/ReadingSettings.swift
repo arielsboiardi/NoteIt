@@ -107,6 +107,7 @@ enum PageLayout: String, CaseIterable, Identifiable {
 /// Reading preferences shared by all windows and remembered between launches.
 enum ReadingSettings {
     static let handSelectsTextKey = "handSelectsText"
+    static let handSelectsAnnotationsKey = "handSelectsAnnotations"
     static let loupeShapeKey = "loupeShape"
     static let loupeMagnificationKey = "loupeMagnification"
     static let pageAppearanceKey = "pageAppearance"
@@ -120,6 +121,12 @@ enum ReadingSettings {
     /// Hand tool: select text when over text, move the page elsewhere (default), or always move.
     static var handSelectsText: Bool {
         UserDefaults.standard.object(forKey: handSelectsTextKey) as? Bool ?? true
+    }
+
+    /// Hand tool: a click on an annotation selects it (a drag still moves the page). Off
+    /// by default.
+    static var handSelectsAnnotations: Bool {
+        UserDefaults.standard.bool(forKey: handSelectsAnnotationsKey)
     }
 
     /// Save changes shortly after they're made. Off (the default): changes wait for Save,

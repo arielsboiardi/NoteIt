@@ -13,7 +13,8 @@ import NoteIt
 //
 // Pointer, with the hand tool: over text, dragging selects (double-click a word,
 // triple-click a line, Shift-click extends) when `handSelectsText` is on; anywhere else
-// dragging moves the pages. With the select tool, dragging over text selects it and
+// dragging moves the pages; with `handSelectsAnnotations` a click on an annotation
+// selects it too (a drag from it still moves the pages). With the select tool, dragging over text selects it and
 // elsewhere does nothing; finished, a selection shows the markup bar above it.
 //
 // Annotation tools: highlight, underline and strikethrough mark the text selected by a
@@ -38,6 +39,7 @@ ListView {
     /// "hand", "select" or an annotation tool.
     property string tool: "hand"
     property bool handSelectsText: true
+    property bool handSelectsAnnotations: false
     readonly property bool handTool: tool === "hand"
     readonly property bool markupTool: tool === "highlight" || tool === "underline" || tool === "strikeOut"
     /// Tools that draw on the page rather than select text.
@@ -484,7 +486,7 @@ ListView {
             cursorShape: dragCursor >= 0 ? dragCursor
                        : hoverCursor >= 0 ? hoverCursor
                        : view.drawTool ? Qt.CrossCursor
-                       : overLink >= 0 && !selecting ? Qt.PointingHandCursor
+                       : (overLink >= 0 || overAnnotation) && !selecting ? Qt.PointingHandCursor
                        : selecting || (overText && (!view.handTool || view.handSelectsText)) ? Qt.IBeamCursor
                        : view.handTool ? (view.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
                        : Qt.ArrowCursor
@@ -493,6 +495,8 @@ ListView {
             property bool selecting: false
             property int overLink: -1
             /// The link a press started on: released over it, it's followed.
+            /// With the hand, over an annotation it can select.
+            property bool overAnnotation: false
             property int pressedLink: -1
             /// The stroke being drawn with the pen, in page points.
             property var inkPoints: []
@@ -800,6 +804,7 @@ ListView {
                 overLink = -1
                 view.linkHovered(-1, -1)
             }
+                overAnnotation = false
 
             onPositionChanged: mouse => {
                 const x = mouse.x / view.zoom
@@ -836,7 +841,9 @@ ListView {
                 if (pressedLink >= 0 && overLink !== pressedLink)
                     pressedLink = -1
                 view.linkHovered(pressed ? -1 : pageView.page, overLink)
-                overText = overLink < 0 && view.selection.hasTextAt(pageView.page, x, y)
+                overAnnotation = overLink < 0 && view.handTool && view.handSelectsAnnotations
+                                 && view.annotationAt(pageView.annotations, x, y) !== null
+                overText = overLink < 0 && !overAnnotation && view.selection.hasTextAt(pageView.page, x, y)
                 hoverCursor = pressed ? -1 : cursorAt(x, y)
             }
 
@@ -928,7 +935,16 @@ ListView {
                     return
                 }
 
-                const hit = view.tool === "select" || view.markupTool ? view.annotationAt(pageView.annotations, x, y) : null
+                const handPicks = view.handTool && view.handSelectsAnnotations
+                const hit = view.tool === "select" || view.markupTool || handPicks
+                    ? view.annotationAt(pageView.annotations, x, y) : null
+                if (hit && handPicks) {
+                    // Selected, and a drag from it still moves the pages.
+                    view.selection.clear()
+                    view.select(pageView.page, hit.id)
+                    mouse.accepted = false
+                    return
+                }
                 if (hit && view.tool === "select" && mouse.modifiers === Qt.NoModifier) {
                     view.selection.clear()
                     view.select(pageView.page, hit.id)

@@ -1478,11 +1478,10 @@ ListView {
         readonly property bool presetColour: item !== null && (!colourHasOpacity || item.opacity >= 0.999)
             && Theme.markupColors.some(c => view.sameColor(item.color, c.color))
         visible: item !== null && view.openNote === null && !view.editingAnnotation && at.x > -1000
-        // Centred above it, or below it when that's under the toolbar.
+        // Centred above it, always: it scrolls with the page, under the toolbar and out of
+        // the window, rather than jumping below.
         x: item ? Math.max(8, Math.min(at.x + item.width * view.zoom / 2 - width / 2, view.width - width - 8)) : 0
-        y: !item ? 0
-           : at.y - 4 - height - 8 >= view.chromeInset ? at.y - 4 - height - 8
-           : at.y + item.height * view.zoom + 4 + 8
+        y: item ? at.y - 4 - height - 8 : 0
 
         Repeater {
             model: Theme.markupColors
@@ -1530,6 +1529,8 @@ ListView {
         PanelButton {
             objectName: "annotationLineStyle"
             panelName: "annotationLineStylePanel"
+            inlineIn: view
+            follows: annotationBar.x + annotationBar.y
             visible: annotationBar.item !== null && annotationBar.item.kind === "ink"
             iconName: "line-weight"
             tip: qsTr("Line style")
@@ -1547,6 +1548,8 @@ ListView {
             id: annotationAreaStyle
             objectName: "annotationAreaStyle"
             panelName: "annotationAreaPanel"
+            inlineIn: view
+            follows: annotationBar.x + annotationBar.y
             readonly property var item: annotationBar.item
             visible: item !== null && item.kind === "area"
             iconName: !item || !item.filled ? "square-dashed" : item.lineWidth > 0 ? "square-dashed-filled" : "square-filled"
@@ -1747,10 +1750,8 @@ ListView {
             : Qt.point(-1000, -1000)
         visible: view.selectionAnchor !== null && at.x > -1000
         x: Math.max(8, Math.min(at.x, view.width - width - 8))
-        // Above the selection, or below its first line when that's under the toolbar.
-        y: at.y - height - 8 >= view.chromeInset
-           ? at.y - height - 8
-           : at.y + (view.selectionAnchor ? view.selectionAnchor.height * view.zoom : 0) + 8
+        // Above the selection, always, scrolling with the page.
+        y: at.y - height - 8
 
         Repeater {
             model: Theme.markupColors

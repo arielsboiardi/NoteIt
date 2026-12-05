@@ -346,6 +346,8 @@ private struct AnnotationBar: View {
 
             Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
 
+            // On the Mac, the rest of its settings are in the format bar under the toolbar.
+            #if os(iOS)
             if annotation.isArea {
                 AnnotationAreaParts(editor: editor, annotation: annotation)
             } else if annotation.supportsWidth {
@@ -361,6 +363,7 @@ private struct AnnotationBar: View {
                         editor.edit(annotation, actionName: "Change Opacity") { $0.setOpacity(opacity) }
                     })
             }
+            #endif
 
             Button {
                 editor.noteEditingAnnotation = annotation
@@ -383,7 +386,8 @@ private struct AnnotationBar: View {
     }
 }
 
-/// A selected text box's bar: its text colour, text style, typing in it, and delete.
+/// A selected text box's bar: its text colour, typing in it, and delete (on iOS its text
+/// style too; on the Mac that's in the format bar).
 private struct TextBoxBar: View {
     @ObservedObject var editor: EditorState
     let annotation: PDFAnnotation
@@ -398,21 +402,8 @@ private struct TextBoxBar: View {
 
             Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
 
-            #if os(macOS)
-            TextStyleRow(
-                font: annotation.textBoxFont, alignment: annotation.textBoxAlignment,
-                background: annotation.textBoxBackground,
-                onFont: { font in editor.edit(annotation, actionName: "Change Font") { $0.setTextBoxFont(font) } },
-                onAlignment: { alignment in
-                    editor.edit(annotation, actionName: "Change Alignment") { $0.setTextBoxAlignment(alignment) }
-                },
-                onBackground: { background in
-                    editor.edit(annotation, actionName: "Change Background") { $0.setTextBoxBackground(background) }
-                })
-
-            Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
-            #else
-            // A narrow screen has no room for the row: the system's popover holds it.
+            #if os(iOS)
+            // The system's popover holds its text style (on the Mac, the format bar does).
             TextStyleButton(
                 font: annotation.textBoxFont, alignment: annotation.textBoxAlignment,
                 background: annotation.textBoxBackground,
@@ -545,6 +536,7 @@ private struct PostItShape: Shape {
 }
 
 /// A selected area's outline and fill: a button showing which it has, and its menu.
+#if os(iOS)
 private struct AnnotationAreaParts: View {
     @ObservedObject var editor: EditorState
     let annotation: PDFAnnotation
@@ -603,3 +595,4 @@ private struct AnnotationAreaParts: View {
             })
     }
 }
+#endif

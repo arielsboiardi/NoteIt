@@ -116,6 +116,19 @@ struct DocumentView: View {
                     .padding(.trailing, Theme.islandMargin)
                     .padding(.top, windowTopInset)
             }
+            // The format bar: the settings of the selected annotation or the active tool,
+            // under the toolbar, centred over the pages.
+            .overlay(alignment: .top) {
+                if showsFormatBar {
+                    FormatBar(editor: editor)
+                        .frame(maxWidth: .infinity)
+                        .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
+                        .padding(.trailing, Theme.islandMargin)
+                        .padding(.top, windowTopInset + TopBar.topPadding + TopBar.islandHeight + FormatBar.gap)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: showsFormatBar)
             #endif
         }
         #if os(macOS)
@@ -194,13 +207,24 @@ struct DocumentView: View {
         #endif
     }
 
-    /// The height of the toolbar that floats over the top of the pages (none on iOS).
+    /// The height of the toolbar that floats over the top of the pages (none on iOS). The
+    /// format bar floats over them like an annotation's bar: the pages don't move when it
+    /// comes and goes with the tool.
     private var floatingBarHeight: CGFloat {
         #if os(macOS)
         windowTopInset + TopBar.height
         #else
         0
         #endif
+    }
+
+    /// For a line, an area or a text box: the active tool in Annotate mode, or the
+    /// selected one (in View mode too: the Hand can select them).
+    private var showsFormatBar: Bool {
+        guard !editor.showsPageOverview, editor.mode == .annotate || editor.selectedAnnotation != nil else {
+            return false
+        }
+        return FormatTarget(editor: editor).hasFormatBar
     }
 
     private var showsSidebarColumn: Bool {

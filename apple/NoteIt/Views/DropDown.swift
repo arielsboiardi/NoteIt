@@ -29,9 +29,11 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Draws the inline drop-downs opened inside this view, centred above their buttons
-    /// (moved sideways to stay inside the view).
-    func inlineDropDowns() -> some View {
+    /// Draws the inline drop-downs opened inside this view, centred on their buttons
+    /// (moved sideways to stay inside the view). They open above their bar, which sits
+    /// above its annotation, so the annotation stays in sight while it's styled; where
+    /// there's no room above (under `topInset`, the floating toolbar), just below the bar.
+    func inlineDropDowns(topInset: CGFloat = 0) -> some View {
         overlayPreferenceValue(InlineDropDownKey.self) { items in
             GeometryReader { proxy in
                 ZStack(alignment: .topLeading) {
@@ -46,9 +48,9 @@ extension View {
                             .alignmentGuide(.leading) { d in
                                 -min(max(button.midX - d.width / 2, 8), proxy.size.width - d.width - 8)
                             }
-                            // Above the bar: the bar sits above its annotation, so this
-                            // keeps the annotation in sight while it's styled.
-                            .alignmentGuide(.top) { d in d.height - button.minY + DropDownStyle.gap }
+                            .alignmentGuide(.top) { d in
+                                -DropDownPlacement.top(height: d.height, button: button, topInset: topInset)
+                            }
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
@@ -66,6 +68,22 @@ extension View {
         #else
         return background(.regularMaterial, in: shape)
         #endif
+    }
+}
+
+enum DropDownPlacement {
+    static let margin: CGFloat = 8
+
+    /// Where a drop-down `height` tall goes: its top edge, in the view. Above its bar if
+    /// there's room under `topInset` (the floating toolbar); otherwise just below the
+    /// bar, over the annotation, rather than jumping across it.
+    static func top(height: CGFloat, button: CGRect, topInset: CGFloat) -> CGFloat {
+        let gap = DropDownStyle.gap
+        // The bar's buttons sit in a bar with some padding round them.
+        let bar = button.insetBy(dx: 0, dy: -6)
+        let above = bar.minY - gap - height
+        if above >= topInset + margin { return above }
+        return bar.maxY + gap
     }
 }
 

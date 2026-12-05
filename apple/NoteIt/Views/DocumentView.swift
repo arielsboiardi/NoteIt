@@ -106,7 +106,8 @@ struct DocumentView: View {
             // stay lined up with the page.
             .overlay {
                 if !editor.showsPageOverview {
-                    CanvasOverlay(overlay: editor.overlay, editor: editor, parts: .popups)
+                    CanvasOverlay(overlay: editor.overlay, editor: editor, parts: .popups,
+                                  topInset: floatingBarHeight)
                 }
             }
             .overlay(alignment: .top) {

@@ -9,6 +9,9 @@ struct CanvasOverlay: View {
     /// Which parts to draw. The Mac draws page marks with the page (under the floating
     /// sidebar) and popups in a separate copy above it.
     var parts: Parts = .all
+    /// How much of the top the floating toolbar covers: drop-downs open below their bar
+    /// rather than under it.
+    var topInset: CGFloat = 0
 
     enum Parts {
         /// Everything.
@@ -33,6 +36,7 @@ struct CanvasOverlay: View {
                 if showsPopups { popups(in: geometry.size) }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            .inlineDropDowns(topInset: topInset)
         }
         // Keep the lens and previews inside the page area, off the toolbars.
         .clipped()
@@ -140,7 +144,6 @@ struct CanvasOverlay: View {
             AnnotationBar(editor: editor, annotation: annotation)
                 .environment(\.dropDownInline, true)
                 .fixedSize()
-                .inlineDropDowns()
                 .position(barPosition(for: frame, in: size))
                 .transition(.opacity)
         }

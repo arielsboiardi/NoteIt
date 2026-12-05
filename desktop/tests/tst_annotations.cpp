@@ -455,6 +455,34 @@ void AnnotationsTest::drawsLines()
 }
 
 /// The subtype of annotation `id` on the first page of a saved file, and its /LE names.
+/// The normal appearance stream of object `id` in the file at `path`.
+QByteArray storedAppearance(const QString &path, int id)
+{
+    QByteArray result;
+    fz_context *ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+    pdf_document *doc = nullptr;
+    fz_buffer *buffer = nullptr;
+    fz_try(ctx)
+    {
+        doc = pdf_open_document(ctx, path.toUtf8().constData());
+        pdf_obj *obj = pdf_load_object(ctx, doc, id);
+        buffer = pdf_load_stream(ctx, pdf_dict_getp(ctx, obj, "AP/N"));
+        unsigned char *data = nullptr;
+        const size_t size = fz_buffer_storage(ctx, buffer, &data);
+        result = QByteArray(reinterpret_cast<const char *>(data), qsizetype(size));
+        pdf_drop_obj(ctx, obj);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_buffer(ctx, buffer);
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx)
+        result = {};
+    fz_drop_context(ctx);
+    return result;
+}
+
 QPair<QString, QStringList> storedSubtype(const QString &path, int id)
 {
     QPair<QString, QStringList> result;
@@ -557,6 +585,11 @@ void AnnotationsTest::linesHaveArrows()
     const auto stored = storedSubtype(m_path, id);
     QCOMPARE(stored.first, QStringLiteral("Line"));
     QCOMPARE(stored.second, QStringList({QStringLiteral("OpenArrow"), QStringLiteral("OpenArrow")}));
+    // Drawn at the curve's (and PDFKit's) size, not MuPDF's three times bigger: at 6 pt the
+    // end's wings reach back 18 pt, to x = 282, and 9 pt to each side.
+    const QByteArray drawn = storedAppearance(m_path, id);
+    QVERIFY2(drawn.startsWith("%NoteIt line arrows\n"), drawn.constData());
+    QVERIFY2(drawn.contains("\n282 ") && drawn.contains(" 300 "), drawn.constData());
 
     // Only a solid line has arrows: dashed, it loses them, in one step that undo takes back.
     QVERIFY(doc->setAnnotationDash(0, id, MuDocument::LineDash::Dashed));

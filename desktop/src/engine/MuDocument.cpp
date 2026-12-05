@@ -1405,6 +1405,79 @@ bool isArrowEnding(fz_context *ctx, pdf_obj *ending)
     return text && *text && strcmp(text, "None") != 0;
 }
 
+/// A straight Line's open arrows. MuPDF draws them three times the size PDFKit does (and
+/// the arrowheads drawn into a curve), so they're redrawn here at that size: MuPDF's
+/// drawing up to its first path (opacity, dashes, width, colour), then the line, then the
+/// heads. Only Lines whose ends are open arrows or none; other line endings keep MuPDF's.
+constexpr char kLineArrowsMark[] = "%NoteIt line arrows\n";
+
+void fixLineAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
+{
+    enum pdf_line_ending start = PDF_ANNOT_LE_NONE;
+    enum pdf_line_ending end = PDF_ANNOT_LE_NONE;
+    pdf_annot_line_ending_styles(ctx, annot, &start, &end);
+    auto ours = [](enum pdf_line_ending e) { return e == PDF_ANNOT_LE_NONE || e == PDF_ANNOT_LE_OPEN_ARROW; };
+    if (!ours(start) || !ours(end) || (start == PDF_ANNOT_LE_NONE && end == PDF_ANNOT_LE_NONE))
+        return;
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    pdf_obj *form = pdf_dict_getp(ctx, obj, "AP/N");
+    pdf_obj *ends = pdf_dict_get(ctx, obj, PDF_NAME(L));
+    if (!pdf_is_stream(ctx, form) || pdf_array_len(ctx, ends) != 4 || appearanceStartsWith(ctx, obj, kLineArrowsMark))
+        return;
+    // In the appearance's space, as MuPDF draws it: /L as stored.
+    const fz_point a = fz_make_point(pdf_array_get_real(ctx, ends, 0), pdf_array_get_real(ctx, ends, 1));
+    const fz_point b = fz_make_point(pdf_array_get_real(ctx, ends, 2), pdf_array_get_real(ctx, ends, 3));
+    const float length = std::hypot(b.x - a.x, b.y - a.y);
+    if (length < 0.001f)
+        return;
+    const float ux = (b.x - a.x) / length;
+    const float uy = (b.y - a.y) / length;
+    const float back = float(Spline::arrowLength(pdf_annot_border_width(ctx, annot)));
+    const float side = back * float(Spline::kArrowSpread);
+
+    fz_buffer *existing = pdf_load_stream(ctx, form);
+    fz_buffer *buffer = nullptr;
+    fz_var(buffer);
+    fz_try(ctx)
+    {
+        buffer = fz_new_buffer(ctx, 256);
+        fz_append_string(ctx, buffer, kLineArrowsMark);
+        unsigned char *data = nullptr;
+        const size_t size = fz_buffer_storage(ctx, existing, &data);
+        size_t lineStart = 0;
+        bool foundPath = false;
+        for (size_t i = 0; i < size && !foundPath; ++i) {
+            if (data[i] != '\n')
+                continue;
+            foundPath = i >= lineStart + 2 && data[i - 1] == 'm' && data[i - 2] == ' ';
+            if (!foundPath)
+                fz_append_data(ctx, buffer, data + lineStart, i + 1 - lineStart);
+            lineStart = i + 1;
+        }
+        if (foundPath) {
+            fz_append_printf(ctx, buffer, "%g %g m %g %g l S\n[] 0 d 1 J 1 j\n", a.x, a.y, b.x, b.y);
+            // A wing, the tip, the other wing, as Spline::arrowhead draws a curve's.
+            auto head = [&](fz_point tip, float dx, float dy) {
+                fz_append_printf(ctx, buffer, "%g %g m %g %g l %g %g l S\n",
+                                 tip.x - back * dx - side * dy, tip.y - back * dy + side * dx, tip.x, tip.y,
+                                 tip.x - back * dx + side * dy, tip.y - back * dy - side * dx);
+            };
+            if (start == PDF_ANNOT_LE_OPEN_ARROW)
+                head(a, -ux, -uy);
+            if (end == PDF_ANNOT_LE_OPEN_ARROW)
+                head(b, ux, uy);
+            pdf_update_stream(ctx, pdf, form, buffer, 0);
+        }
+    }
+    fz_always(ctx)
+    {
+        fz_drop_buffer(ctx, buffer);
+        fz_drop_buffer(ctx, existing);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
 /// A Line's shape as it's to be written: worked out before the edit (with Qt), so the edit
 /// itself makes MuPDF calls only. Points in MuPDF's page space.
 struct LineShape
@@ -1840,6 +1913,8 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
                     fixNoteAppearance(ctx, pdf, a);
                 else if (pdf_annot_type(ctx, a) == PDF_ANNOT_INK)
                     fixLinePoints(ctx, a);
+                else if (pdf_annot_type(ctx, a) == PDF_ANNOT_LINE)
+                    fixLineAppearance(ctx, pdf, a);
             }
             addMissingResources(ctx, page);
             pdf_end_operation(ctx, pdf);

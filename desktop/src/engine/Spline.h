@@ -35,9 +35,10 @@ QList<QPointF> following(const QList<QPointF> &points, bool closed, const QList<
 /// Distance from `point` to the polyline through `samples`.
 qreal distance(QPointF point, const QList<QPointF> &samples);
 
-/// How far an arrowhead reaches back along a line `width` wide (as PDF readers draw a
-/// Line's /OpenArrow, about three times the width).
+/// How far an arrowhead reaches back along a line `width` wide: three times the width, as
+/// PDFKit draws a Line's /OpenArrow. Each wing spreads half that to the side.
 qreal arrowLength(qreal width);
+constexpr qreal kArrowSpread = 0.5;
 
 /// An arrowhead at the end of the polyline through `samples` (its last point), pointing
 /// the way the line runs into it: a wing, the tip, the other wing, to stroke as an open

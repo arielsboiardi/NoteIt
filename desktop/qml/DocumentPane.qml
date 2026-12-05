@@ -42,7 +42,8 @@ Item {
         { id: "strikeOut", title: qsTr("Strikethrough"), icon: "strikethrough" },
         { id: "ink", title: qsTr("Pen"), icon: "pencil" },
         { id: "note", title: qsTr("Note"), icon: "sticky-note" },
-        { id: "area", title: qsTr("Area"), icon: "square-dashed" }
+        { id: "area", title: qsTr("Area"), icon: "square-dashed" },
+        { id: "text", title: qsTr("Text"), icon: "type" }
     ]
 
     function isAnnotateTool(id) { return annotateTools.some(t => t.id === id) }
@@ -170,6 +171,17 @@ Item {
         width: parent.width - x - Theme.islandMargin
         pane: pane
         visible: pane.ready
+    }
+
+    // The format bar: the settings of the selected line or area, or of the Pen or the
+    // Area tool, under the toolbar, centred over the pages.
+    FormatBar {
+        id: formatBar
+        objectName: "formatBar"
+        pane: pane
+        y: pane.topInset + 12 + topBar.islandHeight + 6
+        x: topBar.x + Math.max(0, (topBar.width - width) / 2)
+        visible: pane.ready && !pane.overviewVisible && shown
     }
 
     Sidebar {

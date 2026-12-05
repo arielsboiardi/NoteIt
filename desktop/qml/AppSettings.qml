@@ -73,7 +73,9 @@ QtObject {
     }
 
     /// Each annotation tool's style, as JSON: { tool: { color, width, opacity } }; the
-    /// area tool's also has outline and fill (whether it draws them) and fillOpacity.
+    /// area tool's also has outline and fill (whether it draws them) and fillOpacity; the
+    /// text tool's the text's family ("sans", "serif" or "mono"), size, bold, italic,
+    /// align ("left", "center" or "right") and background ("" for none).
     property string toolStylesJson: "{}"
 
     readonly property var defaultStyles: ({
@@ -83,7 +85,9 @@ QtObject {
         ink: { color: "#3385fa", width: 2, opacity: 1, dash: "solid", arrows: "none" },
         note: { color: "#ffd11a", width: 1, opacity: 1 },
         area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5,
-                fillColor: "" }
+                fillColor: "" },
+        text: { color: "#000000", width: 1, opacity: 1, family: "sans", size: 14, bold: false, italic: false,
+                align: "left", background: "", fontFamily: "" }
     })
 
     function toolStyle(tool) {

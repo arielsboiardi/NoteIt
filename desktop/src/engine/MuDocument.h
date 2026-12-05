@@ -12,6 +12,7 @@
 #include <QSizeF>
 #include <QString>
 
+#include <functional>
 #include <list>
 #include <optional>
 #include <map>
@@ -132,9 +133,28 @@ public:
     // Standard PDF annotations, as the Apple app writes them (see AnnotationFactory.swift).
     // Every change is one undo step; changes are saved with save().
 
-    enum class AnnotationKind { Highlight, Underline, StrikeOut, Note, Ink, Area, Other };
+    enum class AnnotationKind { Highlight, Underline, StrikeOut, Note, Ink, Area, TextBox, Other };
     /// How a line is drawn: dashes in proportion to its width (/BS /D), as in the Apple app.
     enum class LineDash { Solid, Dashed, Dotted };
+
+    /// A text box's look (see "Text boxes" in MuDocument.cpp): one of the three standard
+    /// PDF families, written by name so every reader has it, as the Apple app does.
+    enum class TextFamily { Sans, Serif, Mono };
+    enum class TextAlign { Left, Center, Right };
+    struct TextStyle
+    {
+        TextFamily family = TextFamily::Sans;
+        qreal size = 14;
+        bool bold = false;
+        bool italic = false;
+        QColor color = Qt::black;
+        TextAlign align = TextAlign::Left;
+        QColor background; ///< invalid: none
+        /// The font named in the file when it isn't a standard one ("AvenirNext-Bold",
+        /// from the Apple app): kept in the file while family, bold and italic stay the
+        /// same, though the text is drawn here in the standard font they stand for.
+        QString fontName;
+    };
 
     struct Annotation
     {
@@ -161,7 +181,11 @@ public:
         bool filled = false;           ///< an area with a fill
         qreal fillOpacity = 1;         ///< the fill's own, 0–1
         QColor fillColor;              ///< a filled area's fill colour (often its colour)
-        QString contents;              ///< a note's text, or a comment on any annotation
+        QString contents;              ///< a note's or a text box's text, or a comment on any annotation
+        TextStyle text;                ///< a text box's
+        /// A text box that grows with its text (placed with a click) rather than wrapping
+        /// it to its width.
+        bool growsWithText = false;
         QDateTime modified;
         bool hidden = false;           ///< left out of the page's drawing
     };
@@ -191,6 +215,33 @@ public:
     int addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width,
                 qreal opacity = 1, LineDash dash = LineDash::Solid, bool startArrow = false,
                 bool endArrow = false);
+    /// A text box whose top-left corner is at `topLeft`: `width` wide (its text wraps), or
+    /// with `width` 0, growing with its text. Its height always fits its text.
+    int addTextBox(int index, QPointF topLeft, qreal width, const TextStyle &style, const QString &text = {});
+    /// A text box's text; the box fits it. `name` names the undo step.
+    bool setTextBoxText(int index, int id, const QString &text, const char *name = "Edit Text");
+    bool setTextBoxStyle(int index, int id, const TextStyle &style);
+    /// Gives a text box a width (it then wraps its text): `left` and `width` in points.
+    bool setTextBoxWidth(int index, int id, qreal left, qreal width);
+    /// The size a text box needs for `text`, as addTextBox() makes it (`width` 0: growing).
+    static QSizeF textBoxSize(const QString &text, const TextStyle &style, qreal width);
+    /// A text box's line height and the baseline's distance from the line's top, for the
+    /// family and size alone (lines with CJK text are taller).
+    static qreal textLineHeight(const TextStyle &style);
+    static qreal textBaseline(const TextStyle &style);
+    /// MuPDF's copies of the standard fonts text boxes are drawn in (Helvetica, Times and
+    /// Courier, each regular, bold, italic and bold italic), as font files: for showing
+    /// text as it will be drawn.
+    static QList<QByteArray> standardFontFiles();
+    /// How text boxes in fonts of their own find those fonts, by PostScript name: the data
+    /// of a font file holding that one font, or nothing (see TextLayout.h).
+    static void setFontFinder(std::function<QByteArray(const QString &postScriptName)> finder);
+    /// Where text sits in a text box: in from the sides and down from the top, in points.
+    static constexpr qreal kTextSideInset = 2;
+    static constexpr qreal kTextTopInset = 3;
+    /// Leaves annotation `id` on page `index` out of the page's drawing (id 0: none), not
+    /// as a change to the document: the text box being typed in, which the editor shows.
+    void setHiddenFromDrawing(int index, int id);
     /// Redraws a Line through new points, closed or open (a closed Line needs three),
     /// keeping its arrows. It turns into a straight Line or a curve as its points need.
     bool setLinePoints(int index, int id, const QList<QPointF> &points, bool closed, const char *name = "Move Point");
@@ -331,6 +382,8 @@ private:
     void pageChanged(int index);
     /// The position in the undo history, and the one at the last save (-1: none matches).
     int undoPosition() const;
+    /// The annotation left out of its page's drawing (see setHiddenFromDrawing()).
+    std::pair<int, int> m_hiddenFromDrawing{-1, 0};
     int m_savedPosition = 0;
     int m_openChanges = 0;
     QByteArray m_changesName;

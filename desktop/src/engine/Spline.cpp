@@ -168,7 +168,7 @@ QList<QPointF> arrowhead(const QList<QPointF> &samples, qreal width)
     if (distance <= 0.001)
         return {};
     const QPointF u = (tip - base) / distance;
-    const qreal side = reach * std::tan(M_PI / 6);
+    const qreal side = reach * kArrowSpread;
     return {QPointF(tip.x() - reach * u.x() - side * u.y(), tip.y() - reach * u.y() + side * u.x()),
             tip,
             QPointF(tip.x() - reach * u.x() + side * u.y(), tip.y() - reach * u.y() - side * u.x())};

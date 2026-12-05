@@ -4,6 +4,7 @@
 
 #include "PdfDocument.h"
 #include "Printing.h"
+#include "SystemFonts.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
 
@@ -33,6 +34,9 @@ const QString kAppleArrows = QStringLiteral(NOTEIT_TEST_DATA "/apple-arrows.pdf"
 // 50% of that, a highlight at 40% from (100, 240) to (300, 260), and an area filled blue
 // at 50% with no outline from (100, 300) to (300, 340).
 const QString kAppleOpacity = QStringLiteral(NOTEIT_TEST_DATA "/apple-opacity.pdf");
+// Six text boxes as the Apple app saves them (see make-fixtures.sh), their top-left
+// corners at x = 100 and y = 100, 160, 300, 380, 440 and 500.
+const QString kAppleTextBoxes = QStringLiteral(NOTEIT_TEST_DATA "/apple-textboxes.pdf");
 const QColor kYellow = QColor::fromRgbF(1, 0.82f, 0.10f);
 const QColor kBlue = QColor::fromRgbF(0.20f, 0.52f, 0.98f);
 
@@ -215,6 +219,14 @@ private slots:
     void undoesFilledAreas();
     void fillHasItsOwnColour();
     void flattenedCopyHasNoAnnotations();
+    void readsTextBoxesFromTheAppleApp();
+    void laysOutTextAsTheAppleApp();
+    void createsTextBoxes();
+    void editsTextBoxes();
+    void keepsOtherAppsDrawingOfTextBoxes();
+    void keepsOtherAppsFonts();
+    void drawsInstalledFonts();
+    void hidesTextBoxBeingTyped();
     void printsPagesWithAnnotations();
     void printsPagesWithoutAnnotations();
 
@@ -474,6 +486,34 @@ void AnnotationsTest::drawsLines()
 }
 
 /// The subtype of annotation `id` on the first page of a saved file, and its /LE names.
+/// The normal appearance stream of object `id` in the file at `path`.
+QByteArray storedAppearance(const QString &path, int id)
+{
+    QByteArray result;
+    fz_context *ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+    pdf_document *doc = nullptr;
+    fz_buffer *buffer = nullptr;
+    fz_try(ctx)
+    {
+        doc = pdf_open_document(ctx, path.toUtf8().constData());
+        pdf_obj *obj = pdf_load_object(ctx, doc, id);
+        buffer = pdf_load_stream(ctx, pdf_dict_getp(ctx, obj, "AP/N"));
+        unsigned char *data = nullptr;
+        const size_t size = fz_buffer_storage(ctx, buffer, &data);
+        result = QByteArray(reinterpret_cast<const char *>(data), qsizetype(size));
+        pdf_drop_obj(ctx, obj);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_buffer(ctx, buffer);
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx)
+        result = {};
+    fz_drop_context(ctx);
+    return result;
+}
+
 QPair<QString, QStringList> storedSubtype(const QString &path, int id)
 {
     QPair<QString, QStringList> result;
@@ -576,6 +616,11 @@ void AnnotationsTest::linesHaveArrows()
     const auto stored = storedSubtype(m_path, id);
     QCOMPARE(stored.first, QStringLiteral("Line"));
     QCOMPARE(stored.second, QStringList({QStringLiteral("OpenArrow"), QStringLiteral("OpenArrow")}));
+    // Drawn at the curve's (and PDFKit's) size, not MuPDF's three times bigger: at 6 pt the
+    // end's wings reach back 18 pt, to x = 282, and 9 pt to each side.
+    const QByteArray drawn = storedAppearance(m_path, id);
+    QVERIFY2(drawn.startsWith("%NoteIt line arrows\n"), drawn.constData());
+    QVERIFY2(drawn.contains("\n282 ") && drawn.contains(" 300 "), drawn.constData());
 
     // Only a solid line has arrows: dashed, it loses them, in one step that undo takes back.
     QVERIFY(doc->setAnnotationDash(0, id, MuDocument::LineDash::Dashed));
@@ -922,6 +967,359 @@ int pixelsNear(const QImage &image, const QColor &colour)
         }
     return count;
 }
+}
+
+namespace {
+
+/// How much of `rect` (page points) is drawn on: the share of its pixels that aren't white.
+qreal inked(const MuDocument &doc, int index, const QRectF &rect)
+{
+    QString error;
+    const QImage image = doc.render(index, 2, &error);
+    if (image.isNull())
+        return -1;
+    int dark = 0, total = 0;
+    for (int y = int(rect.top() * 2); y < int(rect.bottom() * 2); ++y) {
+        for (int x = int(rect.left() * 2); x < int(rect.right() * 2); ++x) {
+            if (x < 0 || y < 0 || x >= image.width() || y >= image.height())
+                continue;
+            ++total;
+            if (qGray(image.pixel(x, y)) < 200)
+                ++dark;
+        }
+    }
+    return total ? qreal(dark) / total : 0;
+}
+
+/// The page drawn at 2 pixels a point, cut to `rect`.
+QImage drawn(const MuDocument &doc, int index, const QRectF &rect)
+{
+    QString error;
+    return doc.render(index, 2, &error).copy(QRect(int(rect.left() * 2), int(rect.top() * 2),
+                                                   int(rect.width() * 2), int(rect.height() * 2)));
+}
+
+} // namespace
+
+void AnnotationsTest::readsTextBoxesFromTheAppleApp()
+{
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleTextBoxes, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 6);
+    for (const auto &box : list) {
+        QCOMPARE(box.kind, MuDocument::AnnotationKind::TextBox);
+        QCOMPARE(box.subtype, QStringLiteral("FreeText"));
+    }
+    using Family = MuDocument::TextFamily;
+    using Align = MuDocument::TextAlign;
+
+    const auto &hello = list[0];
+    QCOMPARE(hello.contents, QStringLiteral("Hello, world"));
+    QVERIFY(near(hello.rect, QRectF(100, 100, 80, 21), 0.01));
+    QCOMPARE(hello.text.family, Family::Sans);
+    QVERIFY(near(hello.text.size, 14));
+    QVERIFY(!hello.text.bold && !hello.text.italic);
+    QCOMPARE(hello.text.align, Align::Left);
+    QVERIFY(!hello.text.background.isValid());
+    QVERIFY(near(hello.color, Qt::black));
+    QVERIFY(hello.text.fontName.isEmpty());
+    QVERIFY(hello.growsWithText);
+
+    const auto &fox = list[1];
+    QVERIFY(near(fox.rect, QRectF(100, 160, 200, 63), 0.01));
+    QCOMPARE(fox.text.family, Family::Serif);
+    QVERIFY(fox.text.bold && !fox.text.italic);
+    QVERIFY(near(fox.text.size, 18));
+    QCOMPARE(fox.text.align, Align::Center);
+    QVERIFY(near(fox.text.background, QColor::fromRgbF(1, 0.95f, 0.6f)));
+    QVERIFY(fox.color.red() > 200 && fox.color.green() < 60);
+    QVERIFY(!fox.growsWithText);
+
+    const auto &lines = list[2];
+    QCOMPARE(lines.contents, QStringLiteral("Line one\nLine two"));
+    QCOMPARE(lines.text.family, Family::Mono);
+    QVERIFY(!lines.text.bold && lines.text.italic);
+    QCOMPARE(lines.text.align, Align::Right);
+
+    QCOMPARE(list[3].contents, QStringLiteral("日本語のテキスト"));
+
+    // A font of its own: kept by name, drawn in the standard font it stands for.
+    const auto &avenir = list[4];
+    QCOMPARE(avenir.text.fontName, QStringLiteral("AvenirNext-Bold"));
+    QCOMPARE(avenir.text.family, Family::Sans);
+    QVERIFY(avenir.text.bold && !avenir.text.italic);
+
+    const auto &greek = list[5];
+    QCOMPARE(greek.contents, QStringLiteral("Ελληνικά café"));
+    QVERIFY(greek.text.bold && greek.text.italic);
+}
+
+void AnnotationsTest::laysOutTextAsTheAppleApp()
+{
+    // The same text in the same style takes the box PDFKit made for it: the same height
+    // (line heights, CJK lines taller), and the width of a growing box within a point.
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleTextBoxes, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    auto doc = openCopy();
+    QVERIFY(doc);
+    for (const auto &box : doc->annotations(0)) {
+        if (!box.text.fontName.isEmpty())
+            continue; // measured in another font
+        const QSizeF size = MuDocument::textBoxSize(box.contents, box.text, box.growsWithText ? 0 : box.rect.width());
+        QVERIFY2(near(size.height(), box.rect.height(), 0.01),
+                 qPrintable(QStringLiteral("%1: %2, not %3").arg(box.contents).arg(size.height()).arg(box.rect.height())));
+        QVERIFY2(near(size.width(), box.rect.width(), 1.01),
+                 qPrintable(QStringLiteral("%1: %2 wide, not %3").arg(box.contents).arg(size.width()).arg(box.rect.width())));
+    }
+    MuDocument::TextStyle style;
+    QCOMPARE(MuDocument::textLineHeight(style), 15.0);
+    QCOMPARE(MuDocument::textBaseline(style), 11.0);
+    // An empty box has room for a line, and a final empty line (after a Return) its own.
+    QVERIFY(near(MuDocument::textBoxSize(QString(), style, 0).height(), 21, 0.01));
+    QVERIFY(near(MuDocument::textBoxSize(QStringLiteral("a\n"), style, 0).height(), 36, 0.01));
+}
+
+void AnnotationsTest::createsTextBoxes()
+{
+    auto doc = openCopy();
+    QVERIFY(doc);
+    MuDocument::TextStyle style;
+    style.family = MuDocument::TextFamily::Serif;
+    style.size = 18;
+    style.bold = true;
+    style.italic = true;
+    style.color = kBlue;
+    style.align = MuDocument::TextAlign::Center;
+    style.background = kYellow;
+    // Growing with its text, and wrapping to a width.
+    const int grows = doc->addTextBox(0, QPointF(320, 60), 0, style, QStringLiteral("Bold italic"));
+    QVERIFY(grows > 0);
+    QCOMPARE(doc->undoName(), QStringLiteral("Add Text Box"));
+    // Below the page's text, where the page is blank.
+    const int wraps = doc->addTextBox(0, QPointF(320, 725), 120, MuDocument::TextStyle(),
+                                      QStringLiteral("The quick brown fox jumps over the lazy dog"));
+    QVERIFY(wraps > 0);
+
+    const auto check = [&](const QList<MuDocument::Annotation> &list) {
+        QCOMPARE(list.size(), 2);
+        const auto &a = list[0];
+        QCOMPARE(a.kind, MuDocument::AnnotationKind::TextBox);
+        QCOMPARE(a.contents, QStringLiteral("Bold italic"));
+        QCOMPARE(a.text.family, MuDocument::TextFamily::Serif);
+        QVERIFY(a.text.bold && a.text.italic);
+        QVERIFY(near(a.text.size, 18));
+        QVERIFY(near(a.color, kBlue));
+        QVERIFY(near(a.text.background, kYellow));
+        QCOMPARE(a.text.align, MuDocument::TextAlign::Center);
+        QVERIFY(a.growsWithText);
+        QCOMPARE(a.width, 0.0);
+        const QSizeF size = MuDocument::textBoxSize(a.contents, a.text, 0);
+        QVERIFY(near(a.rect, QRectF(QPointF(320, 60), size), 0.01));
+        const auto &b = list[1];
+        QVERIFY(!b.growsWithText);
+        QVERIFY(near(b.rect.width(), 120, 0.01));
+        // Wrapped onto three lines of 15.
+        QVERIFY(near(b.rect.height(), 3 + 45 + 3, 0.01));
+    };
+    check(doc->annotations(0));
+    // Drawn: text in the box, and the background around it.
+    QVERIFY(inked(*doc, 0, QRectF(322, 726, 116, 48)) > 0.02);
+    QString error;
+    const QImage image = doc->render(0, 2, &error);
+    QVERIFY(near(QColor(image.pixel(322 * 2, 61 * 2)), kYellow));
+
+    // Saved and reopened, the same.
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    auto again = reopen();
+    check(again->annotations(0));
+    QVERIFY(inked(*again, 0, QRectF(322, 726, 116, 48)) > 0.02);
+    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_TEXT");
+    if (!keep.isEmpty()) {
+        QFile::remove(keep);
+        QVERIFY(QFile::copy(m_path, keep));
+    }
+}
+
+void AnnotationsTest::editsTextBoxes()
+{
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const int id = doc->addTextBox(0, QPointF(320, 60), 0, MuDocument::TextStyle(), QStringLiteral("Short"));
+    const QRectF before = doc->annotations(0)[0].rect;
+
+    // Longer text: wider, the top-left corner kept.
+    QVERIFY(doc->setTextBoxText(0, id, QStringLiteral("Much longer text")));
+    QCOMPARE(doc->undoName(), QStringLiteral("Edit Text"));
+    auto box = doc->annotations(0)[0];
+    QCOMPARE(box.contents, QStringLiteral("Much longer text"));
+    QVERIFY(box.rect.width() > before.width() + 20);
+    QVERIFY(near(box.rect.topLeft(), before.topLeft(), 0.01));
+
+    // Another style: bigger, the box fitted.
+    MuDocument::TextStyle style = box.text;
+    style.size = 24;
+    style.family = MuDocument::TextFamily::Mono;
+    QVERIFY(doc->setTextBoxStyle(0, id, style));
+    QCOMPARE(doc->undoName(), QStringLiteral("Change Text Style"));
+    box = doc->annotations(0)[0];
+    QCOMPARE(box.text.family, MuDocument::TextFamily::Mono);
+    QVERIFY(near(box.rect.height(), 3 + 25 + 3, 0.01));
+
+    // A colour is the text's, not the background's.
+    QVERIFY(doc->setAnnotationColor(0, id, Qt::red));
+    box = doc->annotations(0)[0];
+    QVERIFY(near(box.color, Qt::red));
+    QVERIFY(!box.text.background.isValid());
+
+    // A width: it wraps, and no longer grows.
+    QVERIFY(doc->setTextBoxWidth(0, id, 300, 80));
+    box = doc->annotations(0)[0];
+    QVERIFY(!box.growsWithText);
+    QVERIFY(near(box.rect.left(), 300, 0.01) && near(box.rect.width(), 80, 0.01));
+    QVERIFY(box.rect.height() > 3 + 25 + 3 + 20);
+
+    // Moved.
+    QVERIFY(doc->moveAnnotation(0, id, QPointF(10, 20)));
+    QVERIFY(near(doc->annotations(0)[0].rect.topLeft(), QPointF(310, 80), 0.01));
+
+    // Each change one step back.
+    for (int i = 0; i < 5; ++i)
+        QVERIFY(doc->undo());
+    box = doc->annotations(0)[0];
+    QCOMPARE(box.contents, QStringLiteral("Short"));
+    QVERIFY(near(box.rect, before, 0.01));
+    QVERIFY(box.growsWithText);
+}
+
+void AnnotationsTest::keepsOtherAppsDrawingOfTextBoxes()
+{
+    // The Apple app's drawing stays until a box changes: a change elsewhere on the page
+    // doesn't redraw it.
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleTextBoxes, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto list = doc->annotations(0);
+    const QRectF avenir = list[4].rect;
+    const QImage before = drawn(*doc, 0, avenir);
+    QVERIFY(inked(*doc, 0, avenir) > 0.02);
+    QVERIFY(doc->setTextBoxText(0, list[0].id, QStringLiteral("Changed")));
+    QCOMPARE(drawn(*doc, 0, avenir), before);
+    // Its own change: drawn here, still with text in it.
+    QVERIFY(doc->setTextBoxText(0, list[4].id, QStringLiteral("Avenir!")));
+    QVERIFY(inked(*doc, 0, doc->annotations(0)[4].rect) > 0.02);
+    // CJK and Greek text drawn here too.
+    QVERIFY(doc->setTextBoxText(0, list[3].id, QStringLiteral("日本語とテキスト")));
+    QVERIFY(doc->setTextBoxText(0, list[5].id, QStringLiteral("Ελληνικά καφές")));
+    QVERIFY(inked(*doc, 0, doc->annotations(0)[3].rect) > 0.02);
+    QVERIFY(inked(*doc, 0, doc->annotations(0)[5].rect) > 0.02);
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_TEXT");
+    if (!keep.isEmpty()) {
+        QFile::remove(keep);
+        QVERIFY(QFile::copy(m_path, keep));
+    }
+    const auto saved = reopen()->annotations(0);
+    QCOMPARE(saved[3].contents, QStringLiteral("日本語とテキスト"));
+    QCOMPARE(saved[5].contents, QStringLiteral("Ελληνικά καφές"));
+}
+
+void AnnotationsTest::keepsOtherAppsFonts()
+{
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleTextBoxes, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto avenir = doc->annotations(0)[4];
+    // Its text changed: the font stays Avenir in the file.
+    QVERIFY(doc->setTextBoxText(0, avenir.id, QStringLiteral("Still Avenir")));
+    QCOMPARE(doc->annotations(0)[4].text.fontName, QStringLiteral("AvenirNext-Bold"));
+    // Its size changed: still Avenir.
+    MuDocument::TextStyle style = doc->annotations(0)[4].text;
+    style.size = 20;
+    QVERIFY(doc->setTextBoxStyle(0, avenir.id, style));
+    QCOMPARE(doc->annotations(0)[4].text.fontName, QStringLiteral("AvenirNext-Bold"));
+    // No longer bold: the standard font.
+    style.bold = false;
+    QVERIFY(doc->setTextBoxStyle(0, avenir.id, style));
+    const auto box = doc->annotations(0)[4];
+    QVERIFY(box.text.fontName.isEmpty());
+    QCOMPARE(box.text.family, MuDocument::TextFamily::Sans);
+    QVERIFY(!box.text.bold);
+}
+
+void AnnotationsTest::drawsInstalledFonts()
+{
+    SystemFonts::install();
+    if (SystemFonts::postScriptName(QStringLiteral("Avenir Next"), true, false) != QLatin1String("AvenirNext-Bold"))
+        QSKIP("Avenir Next isn't installed here");
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleTextBoxes, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    const qint64 before = QFileInfo(m_path).size();
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto avenir = doc->annotations(0)[4];
+    QCOMPARE(avenir.text.fontName, QStringLiteral("AvenirNext-Bold"));
+    // Measured in Avenir Next, as the Apple app measured it.
+    const QSizeF size = MuDocument::textBoxSize(avenir.contents, avenir.text, 0);
+    QVERIFY2(near(size.height(), avenir.rect.height(), 0.01),
+             qPrintable(QStringLiteral("%1 high, not %2").arg(size.height()).arg(avenir.rect.height())));
+    QVERIFY2(near(size.width(), avenir.rect.width(), 1.01),
+             qPrintable(QStringLiteral("%1 wide, not %2").arg(size.width()).arg(avenir.rect.width())));
+    // Drawn in it, embedded with just the letters used.
+    QVERIFY(doc->setTextBoxText(0, avenir.id, QStringLiteral("Avenir Next, bold")));
+    const auto changed = doc->annotations(0)[4];
+    QCOMPARE(changed.text.fontName, QStringLiteral("AvenirNext-Bold"));
+    QVERIFY(inked(*doc, 0, changed.rect) > 0.02);
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_FONT");
+    if (!keep.isEmpty()) {
+        QFile::remove(keep);
+        QVERIFY(QFile::copy(m_path, keep));
+    }
+    QVERIFY2(QFileInfo(m_path).size() - before < 40000,
+             qPrintable(QStringLiteral("%1 bytes more").arg(QFileInfo(m_path).size() - before)));
+    const auto saved = reopen()->annotations(0)[4];
+    QCOMPARE(saved.text.fontName, QStringLiteral("AvenirNext-Bold"));
+    QVERIFY(saved.text.bold);
+    // Another weight of the family, and one that isn't installed: the standard font.
+    MuDocument::TextStyle style = changed.text;
+    style.fontName = SystemFonts::postScriptName(QStringLiteral("Avenir Next"), false, true);
+    style.bold = false;
+    style.italic = true;
+    QVERIFY(doc->setTextBoxStyle(0, avenir.id, style));
+    QCOMPARE(doc->annotations(0)[4].text.fontName, style.fontName);
+    QVERIFY(doc->annotations(0)[4].text.italic);
+    QVERIFY(inked(*doc, 0, doc->annotations(0)[4].rect) > 0.02);
+}
+
+void AnnotationsTest::hidesTextBoxBeingTyped()
+{
+    auto doc = openCopy();
+    QVERIFY(doc);
+    // Below the page's text, where the page is blank.
+    const int id = doc->addTextBox(0, QPointF(320, 740), 0, MuDocument::TextStyle(), QStringLiteral("Typing"));
+    const QRectF rect = doc->annotations(0)[0].rect;
+    QVERIFY(inked(*doc, 0, rect) > 0.02);
+    const quint64 revision = doc->pageRevision(0);
+    doc->setHiddenFromDrawing(0, id);
+    QVERIFY(doc->pageRevision(0) != revision);
+    QCOMPARE(inked(*doc, 0, rect), 0.0);
+    // Not a change to the document.
+    QCOMPARE(doc->undoName(), QStringLiteral("Add Text Box"));
+    QCOMPARE(doc->annotations(0).size(), 1);
+    doc->setHiddenFromDrawing(-1, 0);
+    QVERIFY(inked(*doc, 0, rect) > 0.02);
 }
 
 void AnnotationsTest::flattenedCopyHasNoAnnotations()
@@ -1773,5 +2171,5 @@ void AnnotationsTest::closingDoesNotSaveOverNewerFile()
     QCOMPARE(reopen()->annotations(1).size(), 1);
 }
 
-QTEST_GUILESS_MAIN(AnnotationsTest)
+QTEST_MAIN(AnnotationsTest)
 #include "tst_annotations.moc"

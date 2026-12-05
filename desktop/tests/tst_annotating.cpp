@@ -12,6 +12,7 @@
 #include "Workspace.h"
 #include "engine/MuDocument.h"
 
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <functional>
 #include <QQmlApplicationEngine>
@@ -75,8 +76,8 @@ private slots:
     void gripResizesArea();
     void barRecolours();
     void markColourCarriesOpacity();
-    void barStylesArea();
-    void barColoursFill();
+    void formatBarStylesArea();
+    void formatBarColoursFill();
     void areaToolFills();
     void deleteKeyDeletes();
     void touchingHighlightsJoin();
@@ -87,6 +88,13 @@ private slots:
     void lineCloses();
     void toolClickSelectsItsOwn();
     void penDrawsDashed();
+    void textToolPlacesAndTypes();
+    void emptyTextBoxGoes();
+    void textToolDragsWidth();
+    void textBoxEditedInOneStep();
+    void formatBarStylesText();
+    void formatBarChoosesAnyFont();
+    void textBoxResizesAndRecolours();
     void savesToFile();
     void annotationsPanelLists();
     void overviewRotatesAndDeletes();
@@ -108,6 +116,15 @@ private:
     void clickAt(qreal x, qreal y);
     QList<QPointF> linePoints(int id);
     void setPenStroke(const QString &stroke);
+    QQuickItem *formatBar() { return findItem(m_window->contentItem(), QStringLiteral("formatBar")); }
+    /// Back to the tools' standard styles (the format bar changes them with a selected annotation).
+    void resetToolStyles();
+    /// Types `text` into whatever has the focus.
+    void type(const QString &text);
+    QQuickItem *textEditor() { return m_pages->findChild<QQuickItem *>(QStringLiteral("textEditor")); }
+    QQuickItem *textInput() { return findItem(textEditor(), QStringLiteral("textEditorInput")); }
+    /// The text boxes on page 0, in the order they were added.
+    QVariantList textBoxes();
     void waitBetweenClicks() { QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50); }
 
     QTemporaryDir m_dir;
@@ -364,13 +381,19 @@ void AnnotatingTest::selectToolSelects()
     const int ink = annotations(0)[2].toMap()["id"].toInt();
     QCOMPARE(selectedId(), ink);
     QTRY_VERIFY(bar->isVisible());
-    QVERIFY(findItem(bar, QStringLiteral("annotationLineStyle"))->isVisible());
-    QVERIFY(!findItem(bar, QStringLiteral("annotationAreaStyle"))->isVisible());
+    // Its line's settings, in the format bar.
+    QQuickItem *format = formatBar();
+    QVERIFY(format && format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Selected Drawing"));
+    QVERIFY(findItem(format, QStringLiteral("formatWidth"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatOutline"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatArrows"))->isVisible());
 
     // Off it: nothing.
     clickAt(500, lineY(10));
     QCOMPARE(selectedId(), 0);
     QVERIFY(!bar->isVisible());
+    QVERIFY(!format->isVisible());
 }
 
 void AnnotatingTest::handSelectsAnnotations()
@@ -458,9 +481,8 @@ void AnnotatingTest::markColourCarriesOpacity()
     QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, mark));
     auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
     QTRY_VERIFY(bar->isVisible());
-    // A mark has no line style: its opacity comes with its colour.
-    QVERIFY(!findItem(bar, QStringLiteral("annotationLineStyle"))->isVisible());
-    QVERIFY(!findItem(bar, QStringLiteral("annotationAreaStyle"))->isVisible());
+    // A mark has no line style (no format bar): its opacity comes with its colour.
+    QVERIFY(!formatBar()->isVisible());
     QQuickItem *well = findItem(bar, QStringLiteral("annotationCustomColour"));
     QVERIFY(well && well->property("allowsOpacity").toBool());
     QMetaObject::invokeMethod(well, "chosen", Q_ARG(QColor, QColor(255, 0, 0, 128)));
@@ -502,35 +524,35 @@ void closePanel(QQuickItem *button, const QString &panelName)
 
 } // namespace
 
-void AnnotatingTest::barStylesArea()
+void AnnotatingTest::formatBarStylesArea()
 {
     const int area = selectedId();
-    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
-    QTRY_VERIFY(bar->isVisible());
-    QVERIFY(!findItem(bar, QStringLiteral("annotationLineStyle"))->isVisible());
-    QQuickItem *styleButton = findItem(bar, QStringLiteral("annotationAreaStyle"));
-    QQuickItem *parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
-    QVERIFY(parts);
-    QQuickItem *outlineButton = findItem(parts, QStringLiteral("outline"));
-    QQuickItem *fillButton = findItem(parts, QStringLiteral("fill"));
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Selected Area"));
+    const auto clicker = [this](QQuickItem *item) { click(item); };
+    QQuickItem *outlineButton = findItem(format, QStringLiteral("formatOutline"));
+    QQuickItem *fillButton = findItem(format, QStringLiteral("formatFill"));
     QVERIFY(outlineButton->property("active").toBool());
     QVERIFY(!fillButton->property("active").toBool());
-    QVERIFY(!findItem(parts, QStringLiteral("fillOpacity"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatFillOpacity"))->isVisible());
 
-    // Filled, at the Area tool's 50%.
+    // Filled, at the Area tool's 50%; the Area tool fills from now on too.
     click(fillButton);
     QTRY_VERIFY(annotation(area)["filled"].toBool());
     QVERIFY(qAbs(annotation(area)["fillOpacity"].toReal() - 0.5) < 0.01);
     QCOMPARE(m_document->undoName(), QStringLiteral("Change Fill"));
     QVERIFY(fillButton->property("active").toBool());
-    QVERIFY(findItem(parts, QStringLiteral("fillOpacity"))->isVisible());
-    QCOMPARE(styleButton->property("iconName").toString(), QStringLiteral("square-dashed-filled"));
+    QVERIFY(findItem(format, QStringLiteral("formatFillOpacity"))->isVisible());
+    QQuickItem *modeSwitch = findItem(m_window->contentItem(), QStringLiteral("modeSwitch"));
+    QCOMPARE(findItem(modeSwitch, QStringLiteral("areaButton"))->property("iconName").toString(),
+             QStringLiteral("square-dashed-filled"));
 
     // No outline, then the outline back at the Area tool's thickness.
     click(outlineButton);
     QTRY_COMPARE(annotation(area)["lineWidth"].toReal(), 0.0);
     QVERIFY(!outlineButton->property("active").toBool());
-    QVERIFY(!findItem(parts, QStringLiteral("customWidth"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatWidth"))->isVisible());
     // The fill can't go too: an area keeps one of them.
     click(fillButton);
     QVERIFY(annotation(area)["filled"].toBool());
@@ -539,23 +561,33 @@ void AnnotatingTest::barStylesArea()
     QCOMPARE(m_document->undoName(), QStringLiteral("Add Outline"));
 
     // Any thickness, typed.
-    QQuickItem *field = findItem(parts, QStringLiteral("customWidth"));
+    QQuickItem *widthButton = findItem(format, QStringLiteral("formatWidth"));
+    QQuickItem *widths = openPanel(widthButton, QStringLiteral("formatWidthPanel"), clicker);
+    QVERIFY(widths);
+    QQuickItem *field = findItem(widths, QStringLiteral("customWidth"));
     QVERIFY(field && field->isVisible());
     field->setProperty("text", QStringLiteral("3.5"));
     QMetaObject::invokeMethod(field, "commit");
     QVERIFY(qAbs(annotation(area)["lineWidth"].toReal() - 3.5) < 0.01);
+    closePanel(widthButton, QStringLiteral("formatWidthPanel"));
 
     // Dotted, staying dotted at another thickness.
-    click(findItem(parts, QStringLiteral("dash-dotted")));
+    QQuickItem *dashButton = findItem(format, QStringLiteral("formatDash"));
+    QQuickItem *dashes = openPanel(dashButton, QStringLiteral("formatDashPanel"), clicker);
+    QVERIFY(dashes);
+    click(findItem(dashes, QStringLiteral("dash-dotted")));
     QCOMPARE(annotation(area)["dash"].toString(), QStringLiteral("dotted"));
     QCOMPARE(m_document->undoName(), QStringLiteral("Change Line Style"));
-    click(findItem(parts, QStringLiteral("width-4")));
+    closePanel(dashButton, QStringLiteral("formatDashPanel"));
+    widths = openPanel(widthButton, QStringLiteral("formatWidthPanel"), clicker);
+    click(findItem(widths, QStringLiteral("width-4")));
     QCOMPARE(annotation(area)["lineWidth"].toReal(), 4.0);
     QCOMPARE(annotation(area)["dash"].toString(), QStringLiteral("dotted"));
+    closePanel(widthButton, QStringLiteral("formatWidthPanel"));
 
     // The outline's opacity and the fill's, each its own (as the sliders report them when let go).
-    QMetaObject::invokeMethod(parts, "opacityChosen", Q_ARG(double, 0.6));
-    QMetaObject::invokeMethod(parts, "fillOpacityChosen", Q_ARG(double, 0.3));
+    QMetaObject::invokeMethod(findItem(format, QStringLiteral("formatOpacity")), "chosen", Q_ARG(double, 0.6));
+    QMetaObject::invokeMethod(findItem(format, QStringLiteral("formatFillOpacity")), "chosen", Q_ARG(double, 0.3));
     QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 0.6) < 0.01);
     QVERIFY(qAbs(annotation(area)["fillOpacity"].toReal() - 0.3) < 0.01);
 
@@ -565,7 +597,6 @@ void AnnotatingTest::barStylesArea()
         m_window->grabWindow().save(path);
     }
 
-    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
     m_pages->forceActiveFocus();
     for (int i = 0; i < 8; ++i)
         QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
@@ -573,69 +604,68 @@ void AnnotatingTest::barStylesArea()
     QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 1) < 0.01);
     QCOMPARE(annotation(area)["dash"].toString(), QStringLiteral("solid"));
     QCOMPARE(annotation(area)["lineWidth"].toReal(), 2.0);
+    resetToolStyles();
 }
 
-void AnnotatingTest::barColoursFill()
+void AnnotatingTest::formatBarColoursFill()
 {
     const int area = selectedId();
     QVERIFY(area > 0);
     auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
     QTRY_VERIFY(bar->isVisible());
-    QQuickItem *styleButton = findItem(bar, QStringLiteral("annotationAreaStyle"));
-    QQuickItem *parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
-    QVERIFY(parts);
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    const auto clicker = [this](QQuickItem *item) { click(item); };
 
-    // Filled: the fill's colour row, linked to the outline.
-    click(findItem(parts, QStringLiteral("fill")));
+    // Filled: the fill's colour, linked to the outline.
+    QQuickItem *colourButton = findItem(format, QStringLiteral("formatFillColour"));
+    QVERIFY(!colourButton->isVisible());
+    click(findItem(format, QStringLiteral("formatFill")));
     QTRY_VERIFY(annotation(area)["filled"].toBool());
     QVERIFY(!annotation(area)["fillColor"].isValid());
-    QQuickItem *same = findItem(parts, QStringLiteral("fillSameAsOutline"));
+    QQuickItem *colours = openPanel(colourButton, QStringLiteral("formatFillColourPanel"), clicker);
+    QVERIFY(colours);
+    QQuickItem *same = findItem(colours, QStringLiteral("fillSameAsOutline"));
     QTRY_VERIFY(same->isVisible());
     QVERIFY(same->property("active").toBool());
 
     // A fill of its own colour, kept when the outline's changes.
-    // Below the window's bottom edge here (the panel opens downwards): pressed directly.
-    QMetaObject::invokeMethod(findItem(parts, QStringLiteral("fill-yellow")), "clicked");
+    click(findItem(colours, QStringLiteral("fill-yellow")));
     QCOMPARE(m_document->undoName(), QStringLiteral("Change Fill Colour"));
     QCOMPARE(annotation(area)["fillColor"].value<QColor>().name(), QStringLiteral("#ffd11a"));
     QVERIFY(!same->property("active").toBool());
-    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
+    closePanel(colourButton, QStringLiteral("formatFillColourPanel"));
     click(findItem(bar, QStringLiteral("annotationColor-green")));
     QVERIFY(qAbs(annotation(area)["color"].value<QColor>().greenF() - QColor(QStringLiteral("#4dcc59")).greenF()) < 0.01);
     QCOMPARE(annotation(area)["fillColor"].value<QColor>().name(), QStringLiteral("#ffd11a"));
 
     // Linked again.
-    parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
-    // Below the window's bottom edge here (the panel opens downwards): pressed directly.
-    QMetaObject::invokeMethod(findItem(parts, QStringLiteral("fillSameAsOutline")), "clicked");
+    colours = openPanel(colourButton, QStringLiteral("formatFillColourPanel"), clicker);
+    click(findItem(colours, QStringLiteral("fillSameAsOutline")));
     QVERIFY(!annotation(area)["fillColor"].isValid());
-    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
+    closePanel(colourButton, QStringLiteral("formatFillColourPanel"));
 
     m_pages->forceActiveFocus();
     for (int i = 0; i < 4; ++i)
         QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
     QVERIFY(!annotation(area)["filled"].toBool());
+    resetToolStyles();
 }
 
 void AnnotatingTest::areaToolFills()
 {
     const int area = selectedId();
-    QQuickItem *modeSwitch = findItem(m_window->contentItem(), QStringLiteral("modeSwitch"));
-    QVERIFY(modeSwitch);
-    const auto clicker = [this](QQuickItem *item) { click(item); };
-    // The Area tool's ▾: its outline and fill, as in a selected area's bar.
+    // The Area tool's outline and fill, in the format bar as for a selected area.
     selectTool(QStringLiteral("area"));
-    QQuickItem *options = findItem(modeSwitch, QStringLiteral("areaOptions"));
-    QQuickItem *parts = openPanel(options, QStringLiteral("areaPanel"), clicker);
-    QVERIFY(parts);
-    QQuickItem *fillButton = findItem(parts, QStringLiteral("fill"));
+    QCOMPARE(selectedId(), 0);
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Area"));
+    QQuickItem *fillButton = findItem(format, QStringLiteral("formatFill"));
     click(fillButton);
     QTRY_VERIFY(fillButton->property("active").toBool());
     QCOMPARE(m_pane->property("tool").toString(), QStringLiteral("area"));
-    // Clicking in it leaves the menu open, showing the fill's opacity.
-    QVERIFY(options->findChild<QObject *>(QStringLiteral("areaPanel"))->property("opened").toBool());
-    QVERIFY(findItem(parts, QStringLiteral("fillOpacity"))->isVisible());
-    closePanel(options, QStringLiteral("areaPanel"));
+    QVERIFY(findItem(format, QStringLiteral("formatFillOpacity"))->isVisible());
 
     drag({{400, lineY(12)}, {450, lineY(14)}, {500, lineY(16)}});
     const QVariantList list = annotations(0);
@@ -656,14 +686,12 @@ void AnnotatingTest::areaToolFills()
     QCOMPARE(annotations(0).size(), 5);
 
     // Fill only: no outline.
-    parts = openPanel(options, QStringLiteral("areaPanel"), clicker);
-    QQuickItem *outlineButton = findItem(parts, QStringLiteral("outline"));
+    QQuickItem *outlineButton = findItem(format, QStringLiteral("formatOutline"));
     click(outlineButton);
     QTRY_VERIFY(!outlineButton->property("active").toBool());
     // The fill can't go too: an area keeps one of them.
     click(fillButton);
     QVERIFY(fillButton->property("active").toBool());
-    closePanel(options, QStringLiteral("areaPanel"));
     drag({{520, lineY(2)}, {540, lineY(3)}, {560, lineY(4)}});
     QCOMPARE(annotations(0).size(), 6);
     QVERIFY(annotations(0)[5].toMap()["filled"].toBool());
@@ -672,23 +700,25 @@ void AnnotatingTest::areaToolFills()
     QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
     QCOMPARE(annotations(0).size(), 5);
     // Back as it was: outline only, the first area picked.
-    QMetaObject::invokeMethod(modeSwitch, "chooseAreaStyle",
-                              Q_ARG(QVariant, QVariantMap({{"outline", true}, {"fill", false}})));
+    resetToolStyles();
     clickAt(100, lineY(14));
     QCOMPARE(selectedId(), area);
 }
 
 void AnnotatingTest::penDrawsDashed()
 {
-    // The Pen's line style, from the toolbar: a dashed drawing.
+    // The Pen's line style, from the format bar: a dashed drawing.
     selectTool(QStringLiteral("ink"));
-    QQuickItem *modeSwitch = findItem(m_window->contentItem(), QStringLiteral("modeSwitch"));
-    QQuickItem *button = findItem(modeSwitch, QStringLiteral("lineStyle"));
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Pen"));
+    QQuickItem *button = findItem(format, QStringLiteral("formatDash"));
     QVERIFY(button && button->isVisible());
-    QQuickItem *controls = openPanel(button, QStringLiteral("lineStylePanel"), [this](QQuickItem *item) { click(item); });
+    const auto clicker = [this](QQuickItem *item) { click(item); };
+    QQuickItem *controls = openPanel(button, QStringLiteral("formatDashPanel"), clicker);
     QVERIFY(controls);
     click(findItem(controls, QStringLiteral("dash-dashed")));
-    closePanel(button, QStringLiteral("lineStylePanel"));
+    closePanel(button, QStringLiteral("formatDashPanel"));
     const int count = annotations(0).size();
     drag({{400, lineY(16)}, {450, lineY(17)}, {500, lineY(18)}});
     QCOMPARE(annotations(0).size(), count + 1);
@@ -697,10 +727,11 @@ void AnnotatingTest::penDrawsDashed()
     QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
     QCOMPARE(annotations(0).size(), count);
     // Back to solid, and the Select tool.
-    openPanel(button, QStringLiteral("lineStylePanel"), [this](QQuickItem *item) { click(item); });
+    openPanel(button, QStringLiteral("formatDashPanel"), clicker);
     click(findItem(controls, QStringLiteral("dash-solid")));
-    closePanel(button, QStringLiteral("lineStylePanel"));
+    closePanel(button, QStringLiteral("formatDashPanel"));
     selectTool(QStringLiteral("select"));
+    QVERIFY(!format->isVisible());
 }
 
 void AnnotatingTest::deleteKeyDeletes()
@@ -814,11 +845,21 @@ void AnnotatingTest::setPenStroke(const QString &stroke)
     settings->setProperty("penStroke", stroke);
 }
 
+void AnnotatingTest::resetToolStyles()
+{
+    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QVERIFY(settings);
+    settings->setProperty("toolStylesJson", QStringLiteral("{}"));
+}
+
 /// The Pen's Line stroke: a click for each point, a double click on the last.
 void AnnotatingTest::penPlacesLine()
 {
     setPenStroke(QStringLiteral("line"));
     selectTool(QStringLiteral("ink"));
+    // The format bar names it a Line, with its arrows.
+    QTRY_COMPARE(formatBar()->property("title").toString(), QStringLiteral("Line"));
+    QVERIFY(findItem(formatBar(), QStringLiteral("formatArrows"))->isVisible());
     const int before = annotations(0).size();
     clickAt(380, lineY(4));
     clickAt(440, lineY(2));
@@ -932,13 +973,376 @@ void AnnotatingTest::toolClickSelectsItsOwn()
     selectTool(QStringLiteral("select"));
 }
 
+// ---- Text boxes --------------------------------------------------------------------
+// In the blank strip between the page's heading and its first line (y 125 to 165).
+
+void AnnotatingTest::type(const QString &text)
+{
+    for (const QChar c : text) {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+        QKeyEvent release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+        QCoreApplication::sendEvent(m_window, &press);
+        QCoreApplication::sendEvent(m_window, &release);
+    }
+}
+
+QVariantList AnnotatingTest::textBoxes()
+{
+    QVariantList boxes;
+    for (const QVariant &a : annotations(0))
+        if (a.toMap()["kind"].toString() == QLatin1String("text"))
+            boxes.append(a);
+    return boxes;
+}
+
+void AnnotatingTest::textToolPlacesAndTypes()
+{
+    // The editor's fonts have the widths the boxes are drawn with, in each family, bold
+    // and italic too: typed text wraps where the box will.
+    const QString sample = QStringLiteral("Hamburgefonstiv WAVY quiz 0123");
+    for (const QString &family : {QStringLiteral("sans"), QStringLiteral("serif"), QStringLiteral("mono")}) {
+        for (int styled = 0; styled < 2; ++styled) {
+            const QVariantMap style{{"family", family}, {"size", 100}, {"bold", styled == 1}, {"italic", styled == 1}};
+            QFont font(m_document->textMetrics(style)["family"].toString());
+            font.setPixelSize(100);
+            font.setBold(styled == 1);
+            font.setItalic(styled == 1);
+            font.setKerning(false);
+            const qreal expected = m_document->textBoxSize(sample, style, 0).width() - 6;
+            const qreal shown = QFontMetricsF(font).horizontalAdvance(sample);
+            QVERIFY2(qAbs(shown - expected) <= 3,
+                     qPrintable(QStringLiteral("%1 %2: %3, not %4").arg(family).arg(styled).arg(shown).arg(expected)));
+        }
+    }
+
+    resetToolStyles();
+    selectTool(QStringLiteral("text"));
+    const int before = annotations(0).size();
+    const QString undoBefore = m_document->undoName();
+    QQuickItem *editor = textEditor();
+    QVERIFY(editor && !editor->isVisible());
+
+    // A click: a box growing with its text, its first line's middle at the click.
+    clickAt(120, 140);
+    QTRY_VERIFY(editor->isVisible());
+    QTRY_VERIFY(textInput()->hasActiveFocus());
+    const qreal emptyWidth = editor->width();
+    type(QStringLiteral("Hello"));
+    QCOMPARE(textInput()->property("text").toString(), QStringLiteral("Hello"));
+    QVERIFY(editor->width() > emptyWidth - 1);
+    // Not in the document until typing ends.
+    QCOMPARE(annotations(0).size(), before);
+    QCOMPARE(m_document->undoName(), undoBefore);
+    // The format bar shows the text's settings.
+    QTRY_VERIFY(formatBar()->isVisible());
+    QVERIFY(findItem(formatBar(), QStringLiteral("formatBold"))->isVisible());
+
+    // NOTEIT_TEST_SNAPSHOT8=out.png saves what typing looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT8"); !path.isEmpty()) {
+        QTest::qWait(400);
+        m_window->grabWindow().save(path);
+    }
+
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QVERIFY(!editor->isVisible());
+    QCOMPARE(annotations(0).size(), before + 1);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Add Text Box"));
+    const QVariantMap box = textBoxes().last().toMap();
+    QCOMPARE(box["contents"].toString(), QStringLiteral("Hello"));
+    QVERIFY(box["growsWithText"].toBool());
+    QCOMPARE(box["color"].value<QColor>().name(), QStringLiteral("#000000"));
+    // Its first line's middle where it was clicked (to a pixel).
+    QVERIFY(qAbs(box["x"].toReal() - 118) < 1.5);
+    QVERIFY(qAbs(box["y"].toReal() + 3 + 7.5 - 140) < 1.5);
+    const QSizeF size = m_document->textBoxSize(QStringLiteral("Hello"), box["textStyle"].toMap(), 0);
+    QVERIFY(qAbs(box["width"].toReal() - size.width()) < 0.01);
+    // Selected, for its bar.
+    QCOMPARE(selectedId(), box["id"].toInt());
+}
+
+void AnnotatingTest::emptyTextBoxGoes()
+{
+    const int before = annotations(0).size();
+    const QString undoBefore = m_document->undoName();
+    clickAt(250, 140);
+    QTRY_VERIFY(textEditor()->isVisible());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QVERIFY(!textEditor()->isVisible());
+    QCOMPARE(annotations(0).size(), before);
+    QCOMPARE(m_document->undoName(), undoBefore);
+}
+
+void AnnotatingTest::textToolDragsWidth()
+{
+    const int before = annotations(0).size();
+    // Dragged out: as wide as the drag, the text wrapping to it.
+    drag({{300, 128}, {360, 134}, {420, 140}});
+    QTRY_VERIFY(textEditor()->isVisible());
+    QTRY_VERIFY(textInput()->hasActiveFocus());
+    type(QStringLiteral("The quick brown fox jumps over"));
+    // A click elsewhere ends it (and starts another box there, left empty).
+    clickAt(500, 150);
+    QTRY_COMPARE(annotations(0).size(), before + 1);
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QCOMPARE(annotations(0).size(), before + 1);
+    const QVariantMap box = textBoxes().last().toMap();
+    QVERIFY(!box["growsWithText"].toBool());
+    QVERIFY(qAbs(box["width"].toReal() - 120) < 1.5);
+    QVERIFY(qAbs(box["x"].toReal() - 300) < 1.5);
+    // Two lines of 15 points or more.
+    QVERIFY(box["height"].toReal() >= 3 + 30 + 3 - 0.01);
+}
+
+void AnnotatingTest::textBoxEditedInOneStep()
+{
+    QVariantMap hello = textBoxes().first().toMap();
+    const int id = hello["id"].toInt();
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT10"); !path.isEmpty()) {
+        QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0));
+        QTest::qWait(600);
+        m_window->grabWindow().save(path + QStringLiteral(".drawn.png"));
+    }
+    // With the text tool, a click on a box types in it, the cursor at the end of its text.
+    clickAt(hello["x"].toReal() + 10, hello["y"].toReal() + 10);
+    QTRY_VERIFY(textEditor()->isVisible());
+    QTRY_VERIFY(textInput()->hasActiveFocus());
+    QCOMPARE(textInput()->property("text").toString(), QStringLiteral("Hello"));
+    // NOTEIT_TEST_SNAPSHOT10=out.png saves the editor over the box, to compare with the
+    // box as drawn (in NOTEIT_TEST_SNAPSHOT8's folder, drawn.png).
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT10"); !path.isEmpty()) {
+        QTest::qWait(600);
+        m_window->grabWindow().save(path);
+    }
+    // Left out of the page's drawing meanwhile, but still there.
+    QCOMPARE(annotation(id)["contents"].toString(), QStringLiteral("Hello"));
+    type(QStringLiteral(" world"));
+    // A style change while typing is part of the same step.
+    click(findItem(formatBar(), QStringLiteral("formatBold")));
+    QVERIFY(textInput()->hasActiveFocus());
+    QCOMPARE(annotation(id)["contents"].toString(), QStringLiteral("Hello"));
+    QTest::keyClick(m_window, Qt::Key_Return, Qt::ControlModifier);
+    QVERIFY(!textEditor()->isVisible());
+    hello = annotation(id);
+    QCOMPARE(hello["contents"].toString(), QStringLiteral("Hello world"));
+    QVERIFY(hello["textStyle"].toMap()["bold"].toBool());
+    QCOMPARE(m_document->undoName(), QStringLiteral("Edit Text"));
+    // The text tool draws bold from now on.
+    QVariant tool;
+    QMetaObject::invokeMethod(m_pages, "toolTextStyle", Q_RETURN_ARG(QVariant, tool));
+    QVERIFY(tool.toMap()["bold"].toBool());
+
+    // One step back: as it was.
+    QVERIFY(m_document->undo());
+    QCOMPARE(annotation(id)["contents"].toString(), QStringLiteral("Hello"));
+    QVERIFY(!annotation(id)["textStyle"].toMap()["bold"].toBool());
+    QVERIFY(m_document->redo());
+    QCOMPARE(annotation(id)["contents"].toString(), QStringLiteral("Hello world"));
+
+    // Emptied, it goes; undo brings it back.
+    const int count = annotations(0).size();
+    QMetaObject::invokeMethod(m_pages, "beginTextEdit", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+    QTRY_VERIFY(textInput()->hasActiveFocus());
+    QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(m_window, Qt::Key_Backspace);
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QCOMPARE(annotations(0).size(), count - 1);
+    QVERIFY(m_document->undo());
+    QCOMPARE(annotation(id)["contents"].toString(), QStringLiteral("Hello world"));
+}
+
+void AnnotatingTest::formatBarStylesText()
+{
+    const int id = textBoxes().first().toMap()["id"].toInt();
+    selectTool(QStringLiteral("select"));
+    QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Selected Text Box"));
+    const auto clicker = [this](QQuickItem *item) { click(item); };
+
+    // Serif, through the family panel.
+    QQuickItem *familyButton = findItem(format, QStringLiteral("formatFamily"));
+    QQuickItem *families = openPanel(familyButton, QStringLiteral("formatFamilyPanel"), clicker);
+    QVERIFY(families);
+    click(findItem(families, QStringLiteral("family-serif")));
+    QCOMPARE(annotation(id)["textStyle"].toMap()["family"].toString(), QStringLiteral("serif"));
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Text Style"));
+    closePanel(familyButton, QStringLiteral("formatFamilyPanel"));
+
+    // A point bigger, then 24 from the list: the box fitted to it.
+    const qreal height = annotation(id)["height"].toReal();
+    click(findItem(format, QStringLiteral("formatBigger")));
+    QCOMPARE(annotation(id)["textStyle"].toMap()["size"].toReal(), 15.0);
+    QQuickItem *sizesButton = findItem(format, QStringLiteral("formatSizes"));
+    QQuickItem *sizes = openPanel(sizesButton, QStringLiteral("formatSizesPanel"), clicker);
+    QVERIFY(sizes);
+    click(findItem(sizes, QStringLiteral("size-24")));
+    closePanel(sizesButton, QStringLiteral("formatSizesPanel"));
+    QCOMPARE(annotation(id)["textStyle"].toMap()["size"].toReal(), 24.0);
+    QVERIFY(annotation(id)["height"].toReal() > height + 8);
+
+    // Centred, on a yellow background; italic.
+    QQuickItem *alignButton = findItem(format, QStringLiteral("formatAlignment"));
+    QQuickItem *aligns = openPanel(alignButton, QStringLiteral("formatAlignmentPanel"), clicker);
+    click(findItem(aligns, QStringLiteral("align-center")));
+    closePanel(alignButton, QStringLiteral("formatAlignmentPanel"));
+    QCOMPARE(annotation(id)["textStyle"].toMap()["align"].toString(), QStringLiteral("center"));
+    QQuickItem *backgroundButton = findItem(format, QStringLiteral("formatBackground"));
+    QQuickItem *backgrounds = openPanel(backgroundButton, QStringLiteral("formatBackgroundPanel"), clicker);
+    click(findItem(backgrounds, QStringLiteral("background-yellow")));
+    closePanel(backgroundButton, QStringLiteral("formatBackgroundPanel"));
+    QCOMPARE(annotation(id)["textStyle"].toMap()["background"].value<QColor>().name(), QStringLiteral("#fff29e"));
+    click(findItem(format, QStringLiteral("formatItalic")));
+    QVERIFY(annotation(id)["textStyle"].toMap()["italic"].toBool());
+
+    // The text tool takes the changes, for the next box.
+    QVariant tool;
+    QMetaObject::invokeMethod(m_pages, "toolTextStyle", Q_RETURN_ARG(QVariant, tool));
+    const QVariantMap toolStyle = tool.toMap();
+    QCOMPARE(toolStyle["family"].toString(), QStringLiteral("serif"));
+    QCOMPARE(toolStyle["size"].toReal(), 24.0);
+    QVERIFY(toolStyle["italic"].toBool());
+
+    // NOTEIT_TEST_SNAPSHOT9=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT9"); !path.isEmpty()) {
+        QTest::qWait(600);
+        m_window->grabWindow().save(path);
+    }
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT9"); !path.isEmpty()) {
+        QMetaObject::invokeMethod(m_pages, "beginTextEdit", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+        QTest::qWait(600);
+        m_window->grabWindow().save(path + QStringLiteral(".edit.png"));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+    }
+}
+
+void AnnotatingTest::formatBarChoosesAnyFont()
+{
+    const int id = textBoxes().first().toMap()["id"].toInt();
+    QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    const auto clicker = [this](QQuickItem *item) { click(item); };
+    QQuickItem *familyButton = findItem(format, QStringLiteral("formatFamily"));
+    QQuickItem *families = openPanel(familyButton, QStringLiteral("formatFamilyPanel"), clicker);
+    QVERIFY(families);
+
+    // All Fonts…: the installed families, found by name.
+    click(findItem(families, QStringLiteral("allFonts")));
+    QQuickItem *search = findItem(families, QStringLiteral("fontSearch"));
+    QTRY_VERIFY(search->isVisible());
+    auto *list = findItem(families, QStringLiteral("fontList"));
+    QTRY_VERIFY(list->property("count").toInt() > 0);
+    search->setProperty("text", QStringLiteral("avenir next"));
+    QQuickItem *avenir = nullptr;
+    QTRY_VERIFY((avenir = findItem(list, QStringLiteral("font-Avenir Next"))) != nullptr
+                || list->property("count").toInt() == 0);
+    if (!avenir) {
+        closePanel(familyButton, QStringLiteral("formatFamilyPanel"));
+        QSKIP("Avenir Next isn't installed here");
+    }
+    QTRY_VERIFY(avenir->isVisible());
+    click(avenir);
+    QVariantMap style = annotation(id)["textStyle"].toMap();
+    QCOMPARE(style["fontFamily"].toString(), QStringLiteral("Avenir Next"));
+    // As bold and italic as before: Avenir Next's style of them.
+    const bool bold = style["bold"].toBool();
+    QCOMPARE(style["fontName"].toString(),
+             bold ? QStringLiteral("AvenirNext-BoldItalic") : QStringLiteral("AvenirNext-Italic"));
+    QVERIFY(style["italic"].toBool());
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Text Style"));
+    QVERIFY(findItem(families, QStringLiteral("family-own"))->isVisible());
+    // The text tool takes it.
+    QVariant tool;
+    QMetaObject::invokeMethod(m_pages, "toolTextStyle", Q_RETURN_ARG(QVariant, tool));
+    QCOMPARE(tool.toMap()["fontFamily"].toString(), QStringLiteral("Avenir Next"));
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT11"); !path.isEmpty()) {
+        search->setProperty("text", QString());
+        QTest::qWait(600);
+        m_window->grabWindow().save(path + QStringLiteral(".list.png"));
+    }
+
+    closePanel(familyButton, QStringLiteral("formatFamilyPanel"));
+
+    // Bold toggled: Avenir Next's other italic.
+    click(findItem(format, QStringLiteral("formatBold")));
+    style = annotation(id)["textStyle"].toMap();
+    QCOMPARE(style["bold"].toBool(), !bold);
+    QCOMPARE(style["fontName"].toString(),
+             bold ? QStringLiteral("AvenirNext-Italic") : QStringLiteral("AvenirNext-BoldItalic"));
+    QCOMPARE(style["fontFamily"].toString(), QStringLiteral("Avenir Next"));
+
+    // NOTEIT_TEST_SNAPSHOT11=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT11"); !path.isEmpty()) {
+        QTest::qWait(600);
+        m_window->grabWindow().save(path);
+        QMetaObject::invokeMethod(m_pages, "beginTextEdit", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+        QTest::qWait(600);
+        m_window->grabWindow().save(path + QStringLiteral(".edit.png"));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
+        QTRY_VERIFY(format->isVisible());
+    }
+
+    // Back to a standard family, as bold as before.
+    families = openPanel(familyButton, QStringLiteral("formatFamilyPanel"), clicker);
+    click(findItem(families, QStringLiteral("family-serif")));
+    closePanel(familyButton, QStringLiteral("formatFamilyPanel"));
+    click(findItem(format, QStringLiteral("formatBold")));
+    style = annotation(id)["textStyle"].toMap();
+    QCOMPARE(style["family"].toString(), QStringLiteral("serif"));
+    QCOMPARE(style["bold"].toBool(), bold);
+    QVERIFY(style["fontName"].toString().isEmpty());
+    QVERIFY(style["fontFamily"].toString().isEmpty());
+    QMetaObject::invokeMethod(m_pages, "toolTextStyle", Q_RETURN_ARG(QVariant, tool));
+    QVERIFY(tool.toMap()["fontFamily"].toString().isEmpty());
+}
+
+void AnnotatingTest::textBoxResizesAndRecolours()
+{
+    const int id = textBoxes().first().toMap()["id"].toInt();
+    QCOMPARE(selectedId(), id);
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
+    QTRY_VERIFY(bar->isVisible());
+    // Text colours, no note: its text is its own.
+    QVERIFY(!findItem(bar, QStringLiteral("annotationNote"))->isVisible());
+    QVERIFY(findItem(bar, QStringLiteral("annotationEditText"))->isVisible());
+    click(findItem(bar, QStringLiteral("annotationColor-blue")));
+    QCOMPARE(annotation(id)["color"].value<QColor>().name(), QStringLiteral("#1a52d9"));
+
+    // The right grip sets a width: the text wraps to it.
+    QVariantMap box = annotation(id);
+    const qreal right = box["x"].toReal() + box["width"].toReal();
+    const qreal middle = box["y"].toReal() + box["height"].toReal() / 2;
+    drag({{right, middle}, {right - 20, middle}, {box["x"].toReal() + 60, middle}});
+    box = annotation(id);
+    QVERIFY(!box["growsWithText"].toBool());
+    QVERIFY(qAbs(box["width"].toReal() - 60) < 1.5);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Resize"));
+    // "Hello world" on two lines now.
+    const qreal line = m_document->textMetrics(box["textStyle"].toMap())["lineHeight"].toReal();
+    QVERIFY(box["height"].toReal() >= 3 + 2 * line + 3 - 0.01);
+
+    // With the select tool, a double click types in it.
+    waitBetweenClicks();
+    const QPoint inside = windowPoint(0, box["x"].toReal() + 20, box["y"].toReal() + 10).toPoint();
+    QTest::mouseDClick(m_window, Qt::LeftButton, {}, inside);
+    QTRY_VERIFY(textEditor()->isVisible());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QVERIFY(!textEditor()->isVisible());
+    QCOMPARE(m_document->undoName(), QStringLiteral("Resize"));
+    resetToolStyles();
+}
+
 void AnnotatingTest::savesToFile()
 {
     QTRY_VERIFY_WITH_TIMEOUT(!m_document->isModified(), 5000);
     QString error;
     const auto saved = MuDocument::open(m_path, &error);
     QVERIFY2(saved, qPrintable(error));
-    QCOMPARE(saved->annotations(0).size(), 5);
+    // The marks, drawings and notes, and two text boxes.
+    QCOMPARE(saved->annotations(0).size(), 7);
 
     // NOTEIT_TEST_SNAPSHOT=out.png saves what this looks like.
     if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT"); !path.isEmpty()) {

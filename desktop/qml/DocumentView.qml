@@ -18,8 +18,8 @@ import NoteIt
 // elsewhere does nothing; finished, a selection shows the markup bar above it.
 //
 // Annotation tools: highlight, underline and strikethrough mark the text selected by a
-// drag when it ends; the pen draws, the area tool drags out a box, and the note tool
-// places a note and opens it for typing.
+// drag when it ends; the pen draws, the area tool drags out a box, the note tool places
+// a note and opens it for typing, and the text tool places a text box to type in.
 //
 // Annotations: the select tool picks one with a click (see "Selected annotation").
 ListView {
@@ -44,7 +44,8 @@ ListView {
     readonly property bool markupTool: tool === "highlight" || tool === "underline" || tool === "strikeOut"
     /// Tools that draw on the page rather than select text.
     readonly property bool drawTool: tool === "ink" || tool === "area" || tool === "note"
-    readonly property bool annotating: markupTool || drawTool
+    readonly property bool textTool: tool === "text"
+    readonly property bool annotating: markupTool || drawTool || textTool
     /// True while a drag is selecting text.
     property bool selectingText: false
 
@@ -56,6 +57,7 @@ ListView {
     onToolChanged: {
         finishLine()
         closeNote()
+        endTextEdit(false)
         if (tool !== "select")
             selectedAnnotation = null
     }
@@ -87,7 +89,7 @@ ListView {
     /// (x, y): with that tool a click on one selects it instead of drawing, as markup
     /// tools do. (A drag still draws, over it if need be.)
     function ownAnnotationAt(annotations, x, y) {
-        const kind = tool === "ink" ? "ink" : tool === "area" ? "area" : tool === "note" ? "note" : ""
+        const kind = tool === "ink" || tool === "area" || tool === "note" || tool === "text" ? tool : ""
         return kind ? annotationAt(annotations.filter(a => a.kind === kind), x, y) : null
     }
     function isLine(a) { return !!a && a.kind === "ink" && !!a.linePoints && a.linePoints.length >= 2 }
@@ -323,7 +325,8 @@ ListView {
         // handles at the ends of a mark to change the text it covers.
         Shape {
             anchors.fill: parent
-            visible: pageView.shown !== null
+            // While typing, the editor has its own.
+            visible: pageView.shown !== null && view.textEdit === null
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeColor: Theme.accent
@@ -342,7 +345,7 @@ ListView {
             }
         }
         Repeater {
-            model: pageView.selected && pageView.selected.kind === "area" ? view.resizeHandles : []
+            model: pageView.selected && view.textEdit === null ? view.handlesOf(pageView.selected) : []
             Rectangle {
                 required property var modelData
                 readonly property var a: pageView.selected
@@ -485,6 +488,26 @@ ListView {
                           : Math.max(1, pointer.drawStyle.width * view.zoom)
         }
 
+        // The box being dragged out with the text tool: its width.
+        Shape {
+            anchors.fill: parent
+            visible: pointer.textRect.width > 0
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: Theme.secondaryText
+                strokeWidth: 1
+                fillColor: "transparent"
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [4, 3]
+                PathRectangle {
+                    x: pointer.textRect.x * view.zoom
+                    y: pointer.textRect.y * view.zoom
+                    width: pointer.textRect.width * view.zoom
+                    height: pointer.textRect.height * view.zoom
+                }
+            }
+        }
+
         MouseArea {
             id: pointer
             objectName: "pagePointer"
@@ -495,6 +518,7 @@ ListView {
             cursorShape: dragCursor >= 0 ? dragCursor
                        : hoverCursor >= 0 ? hoverCursor
                        : view.drawTool ? Qt.CrossCursor
+                       : view.textTool ? Qt.IBeamCursor
                        : (overLink >= 0 || overAnnotation) && !selecting ? Qt.PointingHandCursor
                        : selecting || (overText && (!view.handTool || view.handSelectsText)) ? Qt.IBeamCursor
                        : view.handTool ? (view.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
@@ -535,6 +559,11 @@ ListView {
             property var linePress: null
             /// The last press on a Line's point, to notice a double click: { id, index, time }.
             property var lastPointPress: null
+            /// With the text tool, where a press off any text box was (page points), until
+            /// it's released: a click places a box growing with its text, a drag one as
+            /// wide as the drag (`textRect`).
+            property var textPress: null
+            property rect textRect
             /// The line being drawn as it would be added now, as polylines to draw: the curve,
             /// then its arrowheads.
             readonly property var linePreview: {
@@ -693,7 +722,7 @@ ListView {
                 if ((view.tool === "select" || view.drawsLines) && isOverLineHandle(x, y))
                     return Qt.OpenHandCursor
                 const selected = pageView.selected
-                if (selected && (view.tool === "select" || view.tool === "area")) {
+                if (selected && (view.tool === "select" || view.tool === "area" || view.tool === "text")) {
                     const handle = view.resizeHandleAt(selected, x, y)
                     if (handle)
                         return handle.cursor
@@ -768,8 +797,13 @@ ListView {
                 } else if (d.mode === "resize") {
                     const r = view.resized(a, d.handle, d.target.x - d.start.x, d.target.y - d.start.y, pageView.points)
                     // The line is centred on the box inside the outline's outer edge.
-                    const w = a.lineWidth
-                    doc.setAreaRect(pageView.page, a.id, Qt.rect(r.x + w / 2, r.y + w / 2, r.width - w, r.height - w))
+                    if (a.kind === "text") {
+                        // A width: the text wraps to it, the height follows.
+                        doc.setTextBoxWidth(pageView.page, a.id, r.x, r.width)
+                    } else {
+                        const w = a.lineWidth
+                        doc.setAreaRect(pageView.page, a.id, Qt.rect(r.x + w / 2, r.y + w / 2, r.width - w, r.height - w))
+                    }
                 } else {
                     const p = clamped(d.target.x, d.target.y)
                     const lines = d.end === "start" ? doc.markupLines(pageView.page, p, d.anchor)
@@ -793,6 +827,9 @@ ListView {
                     view.editingAnnotation = false
                 } else if (d.item.kind === "note") {
                     view.editNote(pageView.page, d.item.id, false)
+                } else if (d.item.kind === "text" && view.textTool) {
+                    // With the text tool, a click on a text box types in it.
+                    view.beginTextEdit(pageView.page, d.item.id)
                 }
                 drag = null
                 dragCursor = -1
@@ -839,6 +876,12 @@ ListView {
                         inkPoints = inkPoints.concat([p])
                     return
                 }
+                if (textPress) {
+                    const p = clamped(x, y)
+                    textRect = Qt.rect(Math.min(p.x, textPress.x), Math.min(p.y, textPress.y),
+                                       Math.abs(p.x - textPress.x), Math.abs(p.y - textPress.y))
+                    return
+                }
                 if (drawingArea) {
                     const p = clamped(x, y)
                     areaRect = Qt.rect(Math.min(p.x, areaStart.x), Math.min(p.y, areaStart.y),
@@ -873,8 +916,10 @@ ListView {
 
                 view.linkHovered(-1, -1)
                 hoverCursor = -1
-                // A click on the page closes an open note (it saves itself).
+                // A click on the page closes an open note (it saves itself) and ends typing
+                // in a text box.
                 view.closeNote()
+                view.endTextEdit(false)
 
                 // With the Line stroke: points of a line, and of the selected Line.
                 if (view.drawsLines) {
@@ -886,7 +931,7 @@ ListView {
 
                 // The selected annotation's grips and handles, with the tools that show them.
                 const selected = pageView.selected
-                if (selected && (view.tool === "select" || view.tool === "area")) {
+                if (selected && (view.tool === "select" || view.tool === "area" || view.tool === "text")) {
                     const handle = view.resizeHandleAt(selected, x, y)
                     if (handle) {
                         startDrag("resize", selected, x, y, { handle: handle })
@@ -939,6 +984,22 @@ ListView {
                     return
                 }
 
+                if (view.textTool) {
+                    // On a text box: selects it, and moves it with a drag or types in it
+                    // with a click (see finishDrag). Elsewhere: a new box (see finishTextPress).
+                    view.selection.clear()
+                    const box = view.ownAnnotationAt(pageView.annotations, x, y)
+                    if (box) {
+                        view.select(pageView.page, box.id)
+                        startDrag("move", box, x, y)
+                        return
+                    }
+                    view.selectedAnnotation = null
+                    textPress = clamped(x, y)
+                    textRect = Qt.rect(textPress.x, textPress.y, 0, 0)
+                    return
+                }
+
                 // Links are followed with the reading tools only, and win over annotations
                 // drawn on top of them.
                 pressedLink = mouse.modifiers === Qt.NoModifier && !view.annotating ? pageView.linkAt(x, y) : -1
@@ -959,6 +1020,11 @@ ListView {
                 }
                 if (hit && view.tool === "select" && mouse.modifiers === Qt.NoModifier) {
                     view.selection.clear()
+                    // A double click on a text box types in it.
+                    if (view.countClick(mapToItem(view, mouse.x, mouse.y)) >= 2 && hit.kind === "text") {
+                        view.beginTextEdit(pageView.page, hit.id)
+                        return
+                    }
                     view.select(pageView.page, hit.id)
                     // Notes, drawings and areas move with a drag; a note opens with a click.
                     if (view.isMovable(hit))
@@ -1001,6 +1067,10 @@ ListView {
                     releaseLine(mouse.x / view.zoom, mouse.y / view.zoom)
                     return
                 }
+                if (textPress) {
+                    finishTextPress(true)
+                    return
+                }
                 // A click (not a drag) with the Pen or Area tool on one of its own kind
                 // selects it instead of drawing.
                 const own = drawPress && drawPress.item
@@ -1031,6 +1101,7 @@ ListView {
             }
             onCanceled: {
                 drawPress = null
+                finishTextPress(false)
                 if (drag)
                     finishDrag()
                 finishDrawing(false)
@@ -1043,6 +1114,26 @@ ListView {
                 view.selectingText = false
                 pressedLink = -1
                 autoScroll.stop()
+            }
+
+            /// Ends a text tool press off any text box: with `place`, starts typing in a new
+            /// box there. Dragged out (12 points wide or more), it's as wide as the drag,
+            /// the text wrapping to it; a click places one growing with its text, its first
+            /// line's middle where it was clicked.
+            function finishTextPress(place) {
+                const start = textPress
+                // A copy: a rect property read is a reference to it, reset below.
+                const rect = Qt.rect(textRect.x, textRect.y, textRect.width, textRect.height)
+                textPress = null
+                textRect = Qt.rect(0, 0, 0, 0)
+                if (!place || !start)
+                    return
+                if (rect.width >= 12) {
+                    view.newTextBox(pageView.page, Qt.point(rect.x, rect.y), rect.width)
+                } else {
+                    const m = view.document.textMetrics(view.toolTextStyle())
+                    view.newTextBox(pageView.page, Qt.point(start.x - m.side, start.y - m.top - m.lineHeight / 2), 0)
+                }
             }
 
             /// Adds what the pen or the area tool drew to the page (or drops it).
@@ -1317,6 +1408,7 @@ ListView {
         target: view.document
         function onLayoutChanged() {
             view.closeNote()
+            view.dropTextEdit()
             view.selectedAnnotation = null
             view.selection.clear()
         }
@@ -1327,6 +1419,12 @@ ListView {
     }
 
     function deleteSelected() {
+        // The box being typed in: emptied, it goes.
+        if (textEdit) {
+            textEditor.clear()
+            endTextEdit(false)
+            return true
+        }
         const s = selectedAnnotation
         if (!s)
             return false
@@ -1335,8 +1433,8 @@ ListView {
     }
 
     function isMarkup(a) { return a.kind === "highlight" || a.kind === "underline" || a.kind === "strikeout" }
-    /// Notes, drawings and areas move; marks stay on their text.
-    function isMovable(a) { return a.kind === "note" || a.kind === "ink" || a.kind === "area" }
+    /// Notes, drawings, areas and text boxes move; marks stay on their text.
+    function isMovable(a) { return a.kind === "note" || a.kind === "ink" || a.kind === "area" || a.kind === "text" }
     function displayName(a) {
         switch (a.kind) {
         case "highlight": return qsTr("Highlight")
@@ -1345,6 +1443,7 @@ ListView {
         case "note": return qsTr("Note")
         case "ink": return isLine(a) ? qsTr("Line") : qsTr("Drawing")
         case "area": return qsTr("Area")
+        case "text": return qsTr("Text Box")
         }
         return qsTr("Annotation")
     }
@@ -1414,19 +1513,23 @@ ListView {
         { x: -1, y: 1, cursor: Qt.SizeBDiagCursor }, { x: -1, y: 0, cursor: Qt.SizeHorCursor }
     ]
 
-    /// The grip of area `a` at page point (x, y), or null.
+    /// The grips annotation `a` has: an area's eight; a text box's left and right ones,
+    /// which set its width (its height follows its text).
+    function handlesOf(a) {
+        return a.kind === "area" ? resizeHandles : a.kind === "text" ? resizeHandles.filter(h => h.y === 0) : []
+    }
+
+    /// The grip of area or text box `a` at page point (x, y), or null.
     function resizeHandleAt(a, x, y) {
-        if (a.kind !== "area")
-            return null
         const reach = 7 / zoom
-        return resizeHandles.find(h => Math.hypot(a.x + a.width * (h.x + 1) / 2 - x,
+        return handlesOf(a).find(h => Math.hypot(a.x + a.width * (h.x + 1) / 2 - x,
                                                   a.y + a.height * (h.y + 1) / 2 - y) <= reach) || null
     }
 
     /// Area `a`'s outer rectangle with grip `h`'s sides moved by (dx, dy). Sides stop a
     /// little apart (they don't cross over) and stay on the page.
     function resized(a, h, dx, dy, page) {
-        const minimum = 4 + a.lineWidth * 2
+        const minimum = a.kind === "text" ? Math.max(a.textStyle.size * 1.5, 12) : 4 + a.lineWidth * 2
         let left = a.x, right = a.x + a.width, top = a.y, bottom = a.y + a.height
         if (h.x < 0) left = Math.min(Math.max(left + dx, 0), right - minimum)
         if (h.x > 0) right = Math.max(Math.min(right + dx, page.width), left + minimum)
@@ -1470,12 +1573,15 @@ ListView {
 
     /// Gives the selected annotation `color`; a mark or a note takes its alpha as opacity.
     function colourSelected(color) {
+        const opaque = Qt.rgba(color.r, color.g, color.b, 1)
+        // The text being typed: its colour.
+        if (textEdit)
+            return setTextEditStyle({ color: opaque.toString() })
         const s = selectedAnnotation
         const a = selectedItem
         if (!s || !a)
             return
-        const opaque = Qt.rgba(color.r, color.g, color.b, 1)
-        if (usesLineWidth(a) || Math.abs(a.opacity - color.a) < 0.001)
+        if (usesLineWidth(a) || a.kind === "text" || Math.abs(a.opacity - color.a) < 0.001)
             return document.setAnnotationColor(s.page, s.id, opaque)
         document.beginChanges(qsTr("Change Colour"))
         document.setAnnotationColor(s.page, s.id, opaque)
@@ -1490,22 +1596,27 @@ ListView {
             change(s)
     }
 
-    /// The selected annotation's bar: colour (with opacity, for marks and notes), a line's
-    /// style or an area's outline and fill, note, delete.
+    /// The selected annotation's bar: its quick actions, colour (with opacity, for marks and
+    /// notes), note and delete. A line's or an area's other settings are in the format bar.
     Island {
         id: annotationBar
         objectName: "annotationBar"
         parent: view
         z: 10
-        readonly property var item: view.selectedAnnotation ? view.selectedItem : null
+        /// The selected annotation, or the text box being typed in.
+        readonly property var item: view.textEdit ? textEditor.item
+                                    : view.selectedAnnotation ? view.selectedItem : null
+        readonly property int page: view.textEdit ? view.textEdit.page
+                                    : view.selectedAnnotation ? view.selectedAnnotation.page : -1
         readonly property point at: item
-            ? (view.viewPoint(view.selectedAnnotation.page, item.x, item.y) || Qt.point(-1000, -1000))
+            ? (view.viewPoint(page, item.x, item.y) || Qt.point(-1000, -1000))
             : Qt.point(-1000, -1000)
         readonly property bool hasNote: item !== null && item.contents.trim() !== ""
+        readonly property var colours: Theme.colorsFor(item ? item.kind : "")
         /// Marks and notes: their opacity is part of their colour.
-        readonly property bool colourHasOpacity: item !== null && !view.usesLineWidth(item)
+        readonly property bool colourHasOpacity: item !== null && !view.usesLineWidth(item) && item.kind !== "text"
         readonly property bool presetColour: item !== null && (!colourHasOpacity || item.opacity >= 0.999)
-            && Theme.markupColors.some(c => view.sameColor(item.color, c.color))
+            && colours.some(c => view.sameColor(item.color, c.color))
         visible: item !== null && view.openNote === null && !view.editingAnnotation && at.x > -1000
         // Centred above it, always: it scrolls with the page, under the toolbar and out of
         // the window, rather than jumping below.
@@ -1513,11 +1624,11 @@ ListView {
         y: item ? at.y - 4 - height - 8 : 0
 
         Repeater {
-            model: Theme.markupColors
+            model: annotationBar.colours
             AbstractButton {
                 required property var modelData
                 objectName: "annotationColor-" + modelData.name
-                readonly property bool current: annotationBar.presetColour
+                readonly property bool current: annotationBar.item !== null && annotationBar.presetColour
                                                 && view.sameColor(annotationBar.item.color, modelData.color)
                 width: 24
                 height: 28
@@ -1554,74 +1665,10 @@ ListView {
             onChosen: color => view.colourSelected(color)
         }
         Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
-        // A drawing's line: thickness, dashes and opacity.
-        PanelButton {
-            objectName: "annotationLineStyle"
-            panelName: "annotationLineStylePanel"
-            inlineIn: view
-            follows: annotationBar.x + annotationBar.y
-            visible: annotationBar.item !== null && annotationBar.item.kind === "ink"
-            iconName: "line-weight"
-            tip: qsTr("Line style")
-            content: LineStyleControls {
-                lineWidth: annotationBar.item ? annotationBar.item.lineWidth : 1
-                dash: annotationBar.item ? annotationBar.item.dash : "solid"
-                annotationOpacity: annotationBar.item ? annotationBar.item.opacity : 1
-                // An open Line can have arrows; a drawing or a closed Line can't.
-                arrows: view.isLine(annotationBar.item) && !annotationBar.item.lineClosed
-                        ? (annotationBar.item.arrows || "none") : ""
-                onWidthChosen: width => view.styleSelected(s => view.document.setAnnotationLineWidth(s.page, s.id, width))
-                onDashChosen: dash => view.styleSelected(s => view.document.setAnnotationDash(s.page, s.id, dash))
-                onOpacityChosen: opacity => view.styleSelected(s => view.document.setAnnotationOpacity(s.page, s.id, opacity))
-                onArrowsChosen: arrows => view.styleSelected(s => view.document.setLineArrows(s.page, s.id, arrows))
-            }
-        }
-        // An area's outline and fill: its icon shows which it has.
-        PanelButton {
-            id: annotationAreaStyle
-            objectName: "annotationAreaStyle"
-            panelName: "annotationAreaPanel"
-            inlineIn: view
-            follows: annotationBar.x + annotationBar.y
-            readonly property var item: annotationBar.item
-            visible: item !== null && item.kind === "area"
-            iconName: !item || !item.filled ? "square-dashed" : item.lineWidth > 0 ? "square-dashed-filled" : "square-filled"
-            tip: qsTr("Outline and fill")
-            content: AreaParts {
-                objectName: "annotationAreaParts"
-                readonly property var item: annotationAreaStyle.item
-                readonly property var tool: AppSettings.toolStylesJson, AppSettings.toolStyle("area")
-                outlined: !item || item.lineWidth > 0
-                filled: item ? item.filled : false
-                // Without an outline: the Area tool's, for when it's turned back on.
-                lineWidth: item && item.lineWidth > 0 ? item.lineWidth : tool.width
-                dash: item && item.lineWidth > 0 ? item.dash : (tool.dash || "solid")
-                annotationOpacity: item ? item.opacity : 1
-                // Not filled yet: the Area tool's fill opacity.
-                fillOpacity: item && item.filled ? item.fillOpacity : tool.fillOpacity
-                onOutlineChosen: outlined => view.styleSelected(s => {
-                    if (!outlined)
-                        return view.document.setAnnotationLineWidth(s.page, s.id, 0)
-                    view.document.beginChanges(qsTr("Add Outline"))
-                    view.document.setAnnotationLineWidth(s.page, s.id, tool.width)
-                    view.document.setAnnotationDash(s.page, s.id, tool.dash || "solid")
-                    view.document.endChanges()
-                })
-                onFillChosen: filled => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, filled, tool.fillOpacity,
-                                                                                            tool.fillColor || ""))
-                fillColor: item && item.fillColor ? String(item.fillColor) : ""
-                outlineColor: item ? item.color : "black"
-                onFillColorChosen: fill => view.styleSelected(s => view.document.setAreaFillColor(s.page, s.id, fill))
-                onWidthChosen: width => view.styleSelected(s => view.document.setAnnotationLineWidth(s.page, s.id, width))
-                onDashChosen: dash => view.styleSelected(s => view.document.setAnnotationDash(s.page, s.id, dash))
-                onOpacityChosen: opacity => view.styleSelected(s => view.document.setAnnotationOpacity(s.page, s.id, opacity))
-                onFillOpacityChosen: opacity => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, true, opacity))
-            }
-        }
         ChromeButton {
             objectName: "annotationNote"
-            // A sticky note is its note: it opens with a click.
-            visible: annotationBar.item !== null && annotationBar.item.kind !== "note"
+            // A sticky note is its note: it opens with a click; a text box's text is its own.
+            visible: annotationBar.item !== null && annotationBar.item.kind !== "note" && annotationBar.item.kind !== "text"
             iconName: "sticky-note"
             tip: annotationBar.hasNote ? qsTr("Edit Note") : qsTr("Add Note")
             onClicked: {
@@ -1631,10 +1678,237 @@ ListView {
             }
         }
         ChromeButton {
+            objectName: "annotationEditText"
+            visible: annotationBar.item !== null && annotationBar.item.kind === "text" && view.textEdit === null
+            iconName: "text-cursor"
+            tip: qsTr("Edit Text")
+            onClicked: {
+                const s = view.selectedAnnotation
+                if (s)
+                    view.beginTextEdit(s.page, s.id)
+            }
+        }
+        ChromeButton {
             objectName: "annotationDelete"
             iconName: "trash-2"
             tip: annotationBar.item ? qsTr("Delete %1").arg(view.displayName(annotationBar.item)) : ""
             onClicked: view.deleteSelected()
+        }
+    }
+
+    // ---- Text boxes -----------------------------------------------------------------
+    // The text tool places a box: a click one that grows with its text, a drag one with
+    // a width, its text wrapping. Typing happens in an editor over the box, laid out as the
+    // box is drawn (see TextLayout.h), at the page's zoom; meanwhile the box itself, if it
+    // is in the document already, is left out of the page's drawing. A new box is added
+    // once typing ends with text in it; an existing one changes in one step then, or goes
+    // if it was emptied. As in the Apple app (EditorState's text editing).
+
+    /// The text box being typed in: { page, id (0: new), x, y (its top-left corner, page
+    /// points), width (0: it grows with its text), style (see PdfDocument.textStyleMap),
+    /// text (as it was), styled (its style changed) }, or null.
+    property var textEdit: null
+    /// The box being typed in as an annotation (see PdfDocument.annotations), for the bars.
+    readonly property var textEditItem: textEditor.item
+
+    /// Puts the cursor back in the box being typed in (after a change in the format bar).
+    function focusTextEdit() {
+        if (textEdit)
+            textEditor.focusInput()
+    }
+
+    /// The text tool's style, as a text box's.
+    function toolTextStyle() {
+        const t = AppSettings.toolStyle("text")
+        return { family: t.family, size: t.size, bold: !!t.bold, italic: !!t.italic, color: t.color,
+                 align: t.align, background: t.background ? t.background : null, fontFamily: t.fontFamily || "" }
+    }
+
+    /// Starts typing in a new box in the text tool's style, its top-left corner at
+    /// `topLeft` (kept on the page), `width` wide or growing with its text (0).
+    function newTextBox(page, topLeft, width) {
+        endTextEdit(false)
+        closeNote()
+        const style = toolTextStyle()
+        const size = document.textBoxSize("", style, width)
+        const pageSize = document.pageSize(page, document.layoutRevision)
+        selectedAnnotation = null
+        textEdit = { page: page, id: 0, width: width, style: style, text: "", styled: false,
+                     x: Math.max(0, Math.min(topLeft.x, pageSize.width - size.width)),
+                     y: Math.max(0, Math.min(topLeft.y, pageSize.height - size.height)) }
+        textEditor.start("")
+    }
+
+    /// Starts typing in text box `id`.
+    function beginTextEdit(page, id) {
+        endTextEdit(false)
+        closeNote()
+        const a = document.annotations(page).find(a => a.id === id)
+        if (!a || a.kind !== "text")
+            return
+        select(page, id)
+        textEdit = { page: page, id: id, x: a.x, y: a.y, width: a.growsWithText ? 0 : a.width,
+                     style: a.textStyle, text: a.contents, styled: false }
+        document.setHiddenFromDrawing(page, id)
+        textEditor.start(a.contents)
+    }
+
+    /// Changes the style of the box being typed in (applied when typing ends).
+    function setTextEditStyle(changes) {
+        if (textEdit)
+            textEdit = Object.assign({}, textEdit, { style: Object.assign({}, textEdit.style, changes), styled: true })
+    }
+
+    /// Stops typing: a new box is added with its text, an existing one changed; either
+    /// goes if it's left empty. `keepSelected`: the box stays selected, for its bar.
+    function endTextEdit(keepSelected) {
+        const t = textEdit
+        if (!t)
+            return
+        const text = textEditor.text()
+        textEdit = null
+        textEditor.stop()
+        const empty = text.trim() === ""
+        if (t.id === 0) {
+            if (!empty) {
+                const id = document.addTextBox(t.page, Qt.point(t.x, t.y), t.width, t.style, text)
+                if (keepSelected)
+                    select(t.page, id)
+            }
+        } else {
+            document.setHiddenFromDrawing(-1, 0)
+            if (empty) {
+                document.removeAnnotation(t.page, t.id)
+            } else if (t.styled || text !== t.text) {
+                document.beginChanges("Edit Text")
+                if (t.styled)
+                    document.setTextBoxStyle(t.page, t.id, t.style)
+                if (text !== t.text)
+                    document.setTextBoxText(t.page, t.id, text)
+                document.endChanges()
+            }
+            if (!keepSelected && selectedAnnotation && selectedAnnotation.id === t.id)
+                selectedAnnotation = null
+        }
+        forceActiveFocus()
+    }
+
+    /// Stops typing and drops what was typed (the pages changed under it).
+    function dropTextEdit() {
+        if (!textEdit)
+            return
+        textEdit = null
+        textEditor.stop()
+        document.setHiddenFromDrawing(-1, 0)
+    }
+
+    Item {
+        id: textEditor
+        objectName: "textEditor"
+        parent: view
+        z: 8
+        readonly property var edit: view.textEdit
+        readonly property var metrics: edit ? view.document.textMetrics(edit.style)
+                                            : { lineHeight: 15, baseline: 11, side: 2, top: 3, family: "" }
+        /// The box, page points: as the text would make it now.
+        readonly property size boxSize: edit ? view.document.textBoxSize(input.text, edit.style, edit.width) : Qt.size(0, 0)
+        readonly property point at: edit ? (view.viewPoint(edit.page, edit.x, edit.y) || Qt.point(-10000, -10000))
+                                         : Qt.point(-10000, -10000)
+        /// The box as an annotation, for its bar and the format bar.
+        readonly property var item: edit ? { kind: "text", id: edit.id, x: edit.x, y: edit.y, width: boxSize.width,
+                                             height: boxSize.height, color: edit.style.color, opacity: 1,
+                                             contents: input.text, lineWidth: 0, textStyle: edit.style,
+                                             growsWithText: edit.width === 0 }
+                                         : null
+        readonly property real zoom: view.zoom
+        readonly property string appearance: AppSettings.pageAppearance
+
+        visible: edit !== null
+        x: at.x
+        y: at.y
+        width: boxSize.width * zoom
+        height: boxSize.height * zoom
+
+        function start(text) {
+            input.text = text
+            lines.apply()
+            input.cursorPosition = input.length
+            input.forceActiveFocus()
+        }
+        function stop() {
+            input.text = ""
+            lines.apply()
+        }
+        function clear() { input.text = "" }
+        function focusInput() { input.forceActiveFocus() }
+        function text() { return input.text }
+
+        Rectangle {
+            anchors.fill: parent
+            color: textEditor.edit && textEditor.edit.style.background
+                   ? view.document.shownColor(textEditor.edit.style.background, textEditor.appearance) : "transparent"
+        }
+        Shape {
+            anchors.fill: parent
+            anchors.margins: -4
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: Theme.accent
+                strokeWidth: 1.5
+                fillColor: "transparent"
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [4 / 1.5, 3 / 1.5]
+                PathRectangle {
+                    width: textEditor.width + 8
+                    height: textEditor.height + 8
+                    radius: 3
+                }
+            }
+        }
+        // Around the text, inside the box: a click puts the cursor in the text.
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.IBeamCursor
+            onPressed: input.forceActiveFocus()
+        }
+        TextEdit {
+            id: input
+            objectName: "textEditorInput"
+            readonly property var style: textEditor.edit ? textEditor.edit.style : null
+            // The first baseline where the box draws it.
+            x: textEditor.metrics.side * textEditor.zoom
+            y: (textEditor.metrics.top + textEditor.metrics.baseline) * textEditor.zoom - lines.baseline
+            width: Math.max(1, textEditor.width - 2 * textEditor.metrics.side * textEditor.zoom)
+            textFormat: TextEdit.PlainText
+            wrapMode: textEditor.edit && textEditor.edit.width > 0 ? TextEdit.Wrap : TextEdit.NoWrap
+            horizontalAlignment: !style || style.align === "left" ? TextEdit.AlignLeft
+                                 : style.align === "center" ? TextEdit.AlignHCenter : TextEdit.AlignRight
+            font.family: textEditor.metrics.family
+            // An installed font's own style ("Demi Bold"), where it has one.
+            font.styleName: textEditor.metrics.styleName || ""
+            font.pixelSize: Math.max(1, (style ? style.size : 14) * textEditor.zoom)
+            font.bold: !!style && style.bold
+            font.italic: !!style && style.italic
+            // Drawn without kerning, as the box is.
+            font.kerning: false
+            color: style ? view.document.shownColor(style.color, textEditor.appearance) : "black"
+            selectByMouse: true
+            selectionColor: Theme.textSelection
+            selectedTextColor: color
+            Keys.onEscapePressed: view.endTextEdit(true)
+            Keys.onPressed: event => {
+                // Ctrl+Return (⌘Return) stops typing; Return starts a new line.
+                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                        && (event.modifiers & Qt.ControlModifier)) {
+                    view.endTextEdit(true)
+                    event.accepted = true
+                }
+            }
+        }
+        FixedLineHeight {
+            id: lines
+            document: input.textDocument
+            lineHeight: textEditor.metrics.lineHeight * textEditor.zoom
         }
     }
 
@@ -1665,12 +1939,12 @@ ListView {
     }
 
     /// The post-its of a page's annotations that carry a note (sticky notes are already
-    /// one): { id, x, y (centre, page points), color, contents }. Post-its that would
-    /// overlap on one side stack downwards.
+    /// one, and a text box's text is its own): { id, x, y (centre, page points), color,
+    /// contents }. Post-its that would overlap on one side stack downwards.
     function noteMarkers(page, annotations) {
         const markers = []
         for (const a of annotations) {
-            if (a.kind !== "note" && a.contents.trim() !== "") {
+            if (a.kind !== "note" && a.kind !== "text" && a.contents.trim() !== "") {
                 const centre = markerCentre(page, a)
                 markers.push({ id: a.id, x: centre.x, y: centre.y, color: a.color, contents: a.contents })
             }
@@ -1924,7 +2198,9 @@ ListView {
     }
 
     Keys.onEscapePressed: event => {
-        if (linePointer)
+        if (textEdit)
+            endTextEdit(true)
+        else if (linePointer)
             finishLine()
         else if (openNote)
             closeNote()

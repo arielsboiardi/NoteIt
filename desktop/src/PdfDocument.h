@@ -183,6 +183,26 @@ public:
     Q_INVOKABLE QVariantList splineSamples(const QVariantList &points, bool closed) const;
     Q_INVOKABLE QVariantList splineMidpoints(const QVariantList &points, bool closed) const;
 
+    /// Text boxes. A style is a map: family ("sans", "serif", "mono"), size, bold, italic,
+    /// color, align ("left", "center", "right"), background (a colour, or none) and
+    /// fontName (a font from another app, kept while the style stands for it).
+    /// `width` 0: the box grows with its text.
+    Q_INVOKABLE int addTextBox(int page, QPointF topLeft, qreal width, const QVariantMap &style, const QString &text);
+    Q_INVOKABLE bool setTextBoxText(int page, int id, const QString &text);
+    Q_INVOKABLE bool setTextBoxStyle(int page, int id, const QVariantMap &style);
+    Q_INVOKABLE bool setTextBoxWidth(int page, int id, qreal left, qreal width);
+    /// The size a text box needs for `text` (`width` 0: growing with it), in points.
+    Q_INVOKABLE QSizeF textBoxSize(const QString &text, const QVariantMap &style, qreal width) const;
+    /// A line's height and its baseline's distance from its top, in points; and where
+    /// text sits in a box ({ side, top }); and `family`, the Qt font family it is drawn in.
+    Q_INVOKABLE QVariantMap textMetrics(const QVariantMap &style) const;
+    /// The installed font families text boxes can be in.
+    Q_INVOKABLE QStringList fontFamilies() const;
+    /// `color` as pages show it with `appearance` (see PageAppearance), for things drawn
+    /// over a page: the text being typed in a text box.
+    Q_INVOKABLE QColor shownColor(const QColor &color, const QString &appearance) const;
+    /// Leaves a text box out of the page's drawing while it's typed in (id 0: none).
+    Q_INVOKABLE void setHiddenFromDrawing(int page, int id);
     Q_INVOKABLE bool setAnnotationColor(int page, int id, const QColor &color);
     Q_INVOKABLE bool setAnnotationLineWidth(int page, int id, qreal lineWidth);
     Q_INVOKABLE bool setAnnotationOpacity(int page, int id, qreal opacity);

@@ -81,6 +81,7 @@ QtObject {
         enabled: actions.document !== null && actions.document.canUndo && !actions.typing
         onTriggered: {
             actions.view.closeNote()
+            actions.view.endTextEdit(false)
             actions.document.undo()
         }
     }
@@ -91,6 +92,7 @@ QtObject {
         enabled: actions.document !== null && actions.document.canRedo && !actions.typing
         onTriggered: {
             actions.view.closeNote()
+            actions.view.endTextEdit(false)
             actions.document.redo()
         }
     }
@@ -288,6 +290,14 @@ QtObject {
             checked: actions.pane !== null && actions.pane.tool === "area"
             enabled: actions.hasDocument
             onTriggered: actions.pane.selectTool("area")
+        },
+        Action {
+            text: qsTr("Text")
+            shortcut: Shortcuts.tool(7)
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "text"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("text")
         }
     ]
 

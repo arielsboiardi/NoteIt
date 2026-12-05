@@ -13,6 +13,7 @@ Item {
     property real topInset: 52
 
     readonly property alias view: pages
+    readonly property alias pageOverview: overview
 
     Binding {
         target: pane.document

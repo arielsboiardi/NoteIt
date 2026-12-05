@@ -39,6 +39,8 @@ class MuDocument
 {
 public:
     static std::shared_ptr<MuDocument> open(const QString &path, QString *error);
+    /// A PDF in memory (pages taken from another document), with no file yet.
+    static std::shared_ptr<MuDocument> openData(const QByteArray &data, QString *error);
     ~MuDocument();
 
     MuDocument(const MuDocument &) = delete;
@@ -219,6 +221,32 @@ public:
     bool rotatePages(const QList<int> &indices, int degrees);
     /// Removes pages, one undo step. At least one page always stays.
     bool deletePages(const QList<int> &indices);
+    /// Moves pages, in their order, to sit before the page now at `destination`
+    /// (pageCount() for the end), one undo step. Returns their new indices; empty when
+    /// nothing moved.
+    QList<int> movePages(const QList<int> &indices, int destination);
+    /// Inserts an empty page at `index`, the size of the page there (or the last), one
+    /// undo step.
+    bool insertBlankPage(int index);
+    /// Where inserted pages come from: a PDF file, or a PDF in memory (pasted pages).
+    struct PageSource
+    {
+        QString path;
+        QByteArray data;       ///< used when `path` is empty
+        QList<int> pages;      ///< which pages (0-based), in this order; empty: all
+    };
+    /// Copies pages of other PDFs, in order, to `index` (pageCount() appends them: a merge),
+    /// with their annotations, one undo step, named "<verb> Page(s)". Returns how many; 0
+    /// with `error` set when a source can't be read or is password-protected (nothing
+    /// changes).
+    int insertPages(const QList<PageSource> &sources, int index, QString *error,
+                    const char *verb = "Insert");
+    /// These pages, with their annotations, as a PDF of their own (for copying them);
+    /// empty on failure.
+    QByteArray pagesAsPdf(const QList<int> &indices) const;
+    /// The page count of the PDF at `path`, without keeping it open: -1 when it can't be
+    /// read, -2 when it's password-protected.
+    static int countPages(const QString &path);
     /// Counts changes to the page count or sizes (rotating, deleting, undoing those).
     quint64 layoutRevision() const;
 
@@ -275,6 +303,8 @@ private:
     std::vector<QPointF> m_origins;
     /// Each page's /Rotate, to notice a page turned without changing its size.
     std::vector<int> m_rotations;
+    /// Each page's object number, to notice pages rearranged without changing any size.
+    std::vector<int> m_pageObjects;
     qreal m_maxPageWidth = 0;
     bool m_locked = false;
 

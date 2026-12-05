@@ -100,18 +100,41 @@ QtObject {
         enabled: actions.redo.enabled && !Shortcuts.mac
         onActivated: actions.redo.trigger()
     }
+    /// The page overview, while it's showing: Copy, Paste and Select All act on pages.
+    readonly property PageOverview shownOverview: hasDocument && pane.overviewVisible ? pane.pageOverview : null
+    /// Text fields keep their own Copy, Paste and Select All.
+    readonly property bool inTextField: window.activeFocusItem instanceof TextInput
+                                        || window.activeFocusItem instanceof TextEdit
     property Action copy: Action {
-        text: qsTr("Copy")
+        text: actions.shownOverview !== null && actions.shownOverview.selection.length > 0
+              ? (actions.shownOverview.selection.length > 1 ? qsTr("Copy Pages") : qsTr("Copy Page")) : qsTr("Copy")
         shortcut: StandardKey.Copy
-        enabled: actions.view !== null && actions.view.selection.hasSelection
-        onTriggered: actions.view.selection.copy()
+        enabled: !actions.inTextField && (actions.shownOverview !== null ? actions.shownOverview.selection.length > 0
+                 : actions.view !== null && actions.view.selection.hasSelection)
+        onTriggered: {
+            if (actions.shownOverview !== null)
+                actions.shownOverview.copyPages(actions.shownOverview.selection)
+            else
+                actions.view.selection.copy()
+        }
+    }
+    property Action paste: Action {
+        text: actions.shownOverview !== null ? qsTr("Paste Pages") : qsTr("Paste")
+        shortcut: StandardKey.Paste
+        enabled: !actions.inTextField && actions.shownOverview !== null && actions.shownOverview.canEdit
+        onTriggered: actions.shownOverview.paste(actions.shownOverview.insertionPoint)
     }
     property Action selectAll: Action {
         text: qsTr("Select All")
         shortcut: StandardKey.SelectAll
-        // Text fields keep their own Select All.
-        enabled: actions.view !== null && actions.window.activeFocusItem === actions.view
-        onTriggered: actions.view.selection.selectAll()
+        enabled: !actions.inTextField && (actions.shownOverview !== null
+                 || (actions.view !== null && actions.window.activeFocusItem === actions.view))
+        onTriggered: {
+            if (actions.shownOverview !== null)
+                actions.shownOverview.selectAll()
+            else
+                actions.view.selection.selectAll()
+        }
     }
     property Action find: Action {
         text: qsTr("Find in Document")

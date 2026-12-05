@@ -12,7 +12,15 @@ Built with SwiftUI and Apple's PDFKit. Annotations are saved as standard PDF ann
 - **Properties panel**: colour, pen thickness and comment of the selected annotation, or of the active tool
 - **Hand + text tool**: over text the pointer selects; anywhere else (margins, images) drag to move the page
 - Click to select an annotation, drag notes and drawings to move them, Delete to remove, Esc to deselect
-- **Page overview**: grid of all pages; select (⌘/⇧-click), rotate, delete; double-click to open
+- **Page overview** (⌥⌘G): a grid of all pages; double-click a page to open it there
+  - Select pages (⌘/⇧-click), then rotate, delete or drag them to a new place
+  - **Insert** a blank page, or the pages of another PDF: all of them, or ranges typed as
+    in a print dialog ("1–3, 7, 10-12"). From the Insert button (after the selection, or
+    at the end), a page's context menu (before or after it), or by dropping PDF files
+    between pages, which merges them into the document
+  - **Copy and paste** pages between documents, and to and from Preview on the Mac
+  - **New document** from the selected pages
+  - Pages keep their annotations, and each change is one undo step
 - Sidebar: thumbnails, outline, annotation list, search
 - Standard PDF annotations, autosave, undo/redo, password-protected PDFs
 
@@ -46,8 +54,8 @@ corrections are welcome.
 | Print, with or without annotations        |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Flattened copy (Save as PDF from Print)   |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Replies, author, review status            |           —           |    —    |       ✅        |     ✅      |  —   |       ✅        |          —          |
-| Rotate and delete pages                   |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
-| Insert or merge pages                     |           —           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
+| Rotate, delete and rearrange pages        |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
+| Insert or merge pages                     |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
 | Reloads when the file changes on disk     |           ✅           |    —    |       —        |     —      |  ✅   |       ✅        |          —          |
 | macOS, iPadOS, Windows and Linux          |           ✅           |   Mac   |  Mac, Windows  | Mac, iPad  | Mac  | Linux, Windows | Mac, Windows, Linux |
 

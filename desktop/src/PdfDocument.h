@@ -54,6 +54,8 @@ class PdfDocument : public QObject
     Q_PROPERTY(QString title READ title NOTIFY statusChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY sourceChanged)
     Q_PROPERTY(QString filePath READ filePath NOTIFY sourceChanged)
+    /// No file yet (pages taken from another document): Save asks where to put it.
+    Q_PROPERTY(bool untitled READ isUntitled NOTIFY sourceChanged)
     Q_PROPERTY(OutlineModel *outline READ outline CONSTANT)
     Q_PROPERTY(SearchModel *search READ search CONSTANT)
 
@@ -102,6 +104,10 @@ public:
     /// The file name without its extension.
     QString fileName() const;
     QString filePath() const { return m_source.toLocalFile(); }
+    bool isUntitled() const { return m_untitled; }
+    /// Shows `pdf` (from MuDocument::pagesAsPdf) as an untitled document called `name`,
+    /// unsaved until Save As gives it a file.
+    bool openUntitled(const QByteArray &pdf, const QString &name);
     OutlineModel *outline() { return &m_outline; }
     SearchModel *search() { return &m_search; }
 
@@ -229,6 +235,29 @@ public:
     Q_INVOKABLE bool rotatePages(const QVariantList &pages, int degrees);
     /// Removes pages, one undo step. The last page can't be removed.
     Q_INVOKABLE bool deletePages(const QVariantList &pages);
+    /// Moves pages, in their order, before the page now at `destination` (pageCount for
+    /// the end), one undo step. Returns their new indices (empty when nothing moved).
+    Q_INVOKABLE QVariantList movePages(const QVariantList &pages, int destination);
+    /// Inserts an empty page at `index`, the size of its neighbour, one undo step.
+    Q_INVOKABLE bool insertBlankPage(int index);
+    /// Copies the pages of the PDFs at `urls` to `index` (pageCount: a merge), one undo
+    /// step: all of them, or for a single file the `pages` given (0-based). Returns how many
+    /// were inserted; on failure 0, and the reason in lastError.
+    Q_INVOKABLE int insertPages(const QList<QUrl> &urls, int index, const QVariantList &pages = {});
+    /// Why the last insertPages() or pastePages() failed.
+    Q_INVOKABLE QString lastError() const { return m_lastError; }
+    /// The page count of the PDF at `url`: -1 when it can't be read, -2 when it's locked.
+    Q_INVOKABLE static int pageCountOfFile(const QUrl &url);
+    /// Pages typed as in a print dialog ("1–3, 7"; 1-based) as 0-based indices in that
+    /// order; empty when the text isn't a list of pages within 1…`pageCount`.
+    Q_INVOKABLE static QVariantList parsePageRange(const QString &text, int pageCount);
+    /// Puts these pages, with their annotations, on the clipboard as a PDF.
+    Q_INVOKABLE bool copyPages(const QVariantList &pages);
+    /// Whether the clipboard has a PDF (copied pages) to paste.
+    Q_INVOKABLE static bool canPastePages();
+    /// Inserts the PDF on the clipboard at `index`, one undo step. Returns how many pages;
+    /// on failure 0, and the reason in lastError.
+    Q_INVOKABLE int pastePages(int index);
 
     // ---- The file ----
 
@@ -287,7 +316,7 @@ private:
     void autosaveNow();
     bool canAutosave() const
     {
-        return m_autosaveEnabled && !m_protectsSignatures && !m_changedOnDisk && !m_differsFromDisk;
+        return m_autosaveEnabled && !m_untitled && !m_protectsSignatures && !m_changedOnDisk && !m_differsFromDisk;
     }
     void setChangedOnDisk(bool changed);
     void setDiffersFromDisk(bool differs);
@@ -297,6 +326,8 @@ private:
     QPair<QDateTime, qint64> fileStamp() const;
 
     QUrl m_source;
+    bool m_untitled = false;
+    QString m_untitledName;
     Status m_status = Null;
     QString m_error;
     int m_docId = 0;
@@ -322,4 +353,5 @@ private:
     bool m_autoReload = false;
     bool m_differsFromDisk = false;
     bool m_protectsSignatures = false;
+    QString m_lastError;
 };

@@ -38,6 +38,9 @@ public:
 
     /// Opens a file in a new tab, or selects its tab if it is already open.
     Q_INVOKABLE void open(const QUrl &url);
+    /// Opens copies of `pages` of `source` (with their annotations) as a new, untitled
+    /// document in its own tab. Returns false if the pages couldn't be copied.
+    Q_INVOKABLE bool openPages(PdfDocument *source, const QVariantList &pages);
     /// Closes a tab without asking (the window asks about unsaved changes first).
     Q_INVOKABLE void close(int index);
     Q_INVOKABLE PdfDocument *documentAt(int index) const
@@ -60,6 +63,8 @@ signals:
 private:
     int indexOf(const QString &path) const;
     void saveSession() const;
+    /// Adds an opened document as the last tab and shows it.
+    void addDocument(PdfDocument *document);
 
     QList<PdfDocument *> m_documents;
     int m_current = -1;

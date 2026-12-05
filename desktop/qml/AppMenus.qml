@@ -60,6 +60,7 @@ QtObject {
             MenuItem { action: appMenus.actions.redo }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.copy }
+            MenuItem { action: appMenus.actions.paste }
             MenuItem { action: appMenus.actions.selectAll }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.find }

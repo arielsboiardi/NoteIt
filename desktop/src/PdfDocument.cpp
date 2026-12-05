@@ -3,14 +3,18 @@
 
 #include "DocumentRegistry.h"
 #include "LinkPreviewer.h"
+#include "Platform.h"
 #include "Printing.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
 
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QLocale>
+#include <QMimeData>
 #include <QPrinter>
 #include <QRegularExpression>
 #include <QSettings>
@@ -56,6 +60,7 @@ void PdfDocument::setSource(const QUrl &source)
         return;
     close();
     m_source = source;
+    m_untitled = false;
     emit sourceChanged();
 
     if (source.isEmpty()) {
@@ -78,6 +83,26 @@ void PdfDocument::setSource(const QUrl &source)
     setProtectsSignatures(isSignedFile(source.toLocalFile()));
     watchFile();
     setStatus(m_doc->needsPassword() ? NeedsPassword : Ready);
+}
+
+bool PdfDocument::openUntitled(const QByteArray &pdf, const QString &name)
+{
+    close();
+    m_source.clear();
+    m_untitled = true;
+    m_untitledName = name;
+    emit sourceChanged();
+    QString error;
+    m_doc = MuDocument::openData(pdf, &error);
+    if (!m_doc) {
+        setStatus(Error, error.isEmpty() ? tr("The pages could not be read.") : error);
+        return false;
+    }
+    m_docId = DocumentRegistry::add(m_doc);
+    setProtectsSignatures(false);
+    setStatus(Ready);
+    emit historyChanged(); // modified: there's no file yet
+    return true;
 }
 
 void PdfDocument::setAutosave(bool autosave)
@@ -175,12 +200,12 @@ QString PdfDocument::title() const
     if (!m_doc)
         return {};
     const QString title = m_status == Ready ? m_doc->title() : QString();
-    return title.isEmpty() ? QFileInfo(m_source.toLocalFile()).completeBaseName() : title;
+    return title.isEmpty() ? fileName() : title;
 }
 
 QString PdfDocument::fileName() const
 {
-    return QFileInfo(m_source.toLocalFile()).completeBaseName();
+    return m_untitled ? m_untitledName : QFileInfo(m_source.toLocalFile()).completeBaseName();
 }
 
 QSizeF PdfDocument::pageSize(int index, int) const
@@ -1014,7 +1039,7 @@ QString PdfDocument::redoName() const
 
 bool PdfDocument::isModified() const
 {
-    return engine() && (m_doc->isModified() || m_differsFromDisk);
+    return engine() && (m_untitled || m_doc->isModified() || m_differsFromDisk);
 }
 
 bool PdfDocument::isEdited() const
@@ -1072,6 +1097,130 @@ bool PdfDocument::deletePages(const QVariantList &pages)
     return ok;
 }
 
+QVariantList PdfDocument::movePages(const QVariantList &pages, int destination)
+{
+    QVariantList result;
+    if (!engine() || m_openChanges != 0)
+        return result;
+    const QList<int> moved = m_doc->movePages(pageNumbers(pages), destination);
+    if (!moved.isEmpty()) {
+        pagesRearranged(true);
+        edited(-1);
+    }
+    for (int page : moved)
+        result.append(page);
+    return result;
+}
+
+bool PdfDocument::insertBlankPage(int index)
+{
+    const bool ok = engine() && m_openChanges == 0 && m_doc->insertBlankPage(index);
+    if (ok) {
+        pagesRearranged(true);
+        edited(-1);
+    }
+    return ok;
+}
+
+int PdfDocument::insertPages(const QList<QUrl> &urls, int index, const QVariantList &pages)
+{
+    m_lastError.clear();
+    if (!engine() || m_openChanges != 0)
+        return 0;
+    QList<MuDocument::PageSource> sources;
+    for (const QUrl &url : urls) {
+        MuDocument::PageSource source;
+        source.path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        if (urls.size() == 1)
+            source.pages = pageNumbers(pages);
+        sources.append(source);
+    }
+    const int count = m_doc->insertPages(sources, index, &m_lastError);
+    if (count > 0) {
+        pagesRearranged(true);
+        edited(-1);
+    }
+    return count;
+}
+
+int PdfDocument::pageCountOfFile(const QUrl &url)
+{
+    return MuDocument::countPages(url.isLocalFile() ? url.toLocalFile() : url.toString());
+}
+
+QVariantList PdfDocument::parsePageRange(const QString &text, int pageCount)
+{
+    QVariantList result;
+    const QStringList parts = text.split(QRegularExpression(QStringLiteral("[,;]")), Qt::SkipEmptyParts);
+    static const QRegularExpression range(QStringLiteral("^\\s*(\\d+)\\s*(?:[-–—]\\s*(\\d+)\\s*)?$"));
+    for (const QString &part : parts) {
+        if (part.trimmed().isEmpty())
+            continue;
+        const QRegularExpressionMatch match = range.match(part);
+        if (!match.hasMatch())
+            return {};
+        const int first = match.captured(1).toInt();
+        const int last = match.captured(2).isEmpty() ? first : match.captured(2).toInt();
+        if (first < 1 || last < 1 || first > pageCount || last > pageCount)
+            return {};
+        const int step = first <= last ? 1 : -1;
+        for (int page = first;; page += step) {
+            if (!result.contains(page - 1))
+                result.append(page - 1);
+            if (page == last)
+                break;
+        }
+    }
+    return result;
+}
+
+bool PdfDocument::copyPages(const QVariantList &pages)
+{
+    if (!engine())
+        return false;
+    const QByteArray pdf = m_doc->pagesAsPdf(pageNumbers(pages));
+    if (pdf.isEmpty() || !qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        return false;
+    Platform::usePdfClipboard();
+    auto *data = new QMimeData;
+    data->setData(QStringLiteral("application/pdf"), pdf);
+    QGuiApplication::clipboard()->setMimeData(data);
+    return true;
+}
+
+bool PdfDocument::canPastePages()
+{
+    if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        return false;
+    Platform::usePdfClipboard();
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    return data && data->hasFormat(QStringLiteral("application/pdf"));
+}
+
+int PdfDocument::pastePages(int index)
+{
+    m_lastError.clear();
+    if (!engine() || m_openChanges != 0)
+        return 0;
+    const bool gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance()) != nullptr;
+    if (gui)
+        Platform::usePdfClipboard();
+    const QMimeData *data = gui ? QGuiApplication::clipboard()->mimeData() : nullptr;
+    MuDocument::PageSource source;
+    if (data)
+        source.data = data->data(QStringLiteral("application/pdf"));
+    if (source.data.isEmpty()) {
+        m_lastError = tr("There are no pages on the clipboard. Copy pages here or in another app first.");
+        return 0;
+    }
+    const int count = m_doc->insertPages({source}, index, &m_lastError, "Paste");
+    if (count > 0) {
+        pagesRearranged(true);
+        edited(-1);
+    }
+    return count;
+}
+
 void PdfDocument::autosaveNow()
 {
     // Not in the middle of a drag: its end saves.
@@ -1085,6 +1234,9 @@ bool PdfDocument::save()
     m_autosave.stop();
     if (!engine() || !isModified())
         return true;
+    // No file yet: Save As gives it one.
+    if (m_untitled)
+        return false;
     QString error;
     if (!m_doc->save(m_source.toLocalFile(), &error)) {
         emit saveFailed(error.isEmpty() ? tr("The file could not be saved.") : error);
@@ -1106,7 +1258,7 @@ bool PdfDocument::saveAs(const QUrl &url)
     if (!engine() || !url.isLocalFile())
         return false;
     const QString path = url.toLocalFile();
-    if (QFileInfo(path) == QFileInfo(m_source.toLocalFile()))
+    if (!m_untitled && QFileInfo(path) == QFileInfo(m_source.toLocalFile()))
         return save();
     m_autosave.stop();
     QString error;
@@ -1118,6 +1270,7 @@ bool PdfDocument::saveAs(const QUrl &url)
     if (!m_watcher.files().isEmpty())
         m_watcher.removePaths(m_watcher.files());
     m_source = QUrl::fromLocalFile(path);
+    m_untitled = false;
     m_fileStamp = fileStamp();
     watchFile();
     setChangedOnDisk(false);

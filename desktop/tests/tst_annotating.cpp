@@ -7,7 +7,9 @@
 #include "IconProvider.h"
 #include "PageImageProvider.h"
 #include "PdfDocument.h"
+#include "Platform.h"
 #include "TextSelection.h"
+#include "Workspace.h"
 #include "engine/MuDocument.h"
 
 #include <QGuiApplication>
@@ -88,6 +90,7 @@ private slots:
     void savesToFile();
     void annotationsPanelLists();
     void overviewRotatesAndDeletes();
+    void overviewMovesAndInsertsPages();
     void readsFileChangedOnDisk();
     void asksWhenBothChanged();
     void preferencesChangeSaving();
@@ -997,6 +1000,136 @@ void AnnotatingTest::overviewRotatesAndDeletes()
     QCOMPARE(m_document->undoName(), QStringLiteral("Delete Pages"));
     QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
     QTRY_COMPARE(m_document->pageCount(), count);
+
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!overview->isVisible());
+}
+
+void AnnotatingTest::overviewMovesAndInsertsPages()
+{
+    const int count = m_document->pageCount();
+    const auto title = [this](int page) { return m_document->engine()->textLines(page).first().text; };
+    QVERIFY(title(0).startsWith(QStringLiteral("Page 1")));
+    m_pane->setProperty("overviewVisible", true);
+    QQuickItem *overview = findItem(m_window->contentItem(), QStringLiteral("overview"));
+    QTRY_VERIFY(overview && overview->isVisible());
+    QQuickItem *first = findItem(overview, QStringLiteral("overviewPage0"));
+    QQuickItem *third = findItem(overview, QStringLiteral("overviewPage2"));
+    QTRY_VERIFY(first && third && third->isVisible());
+
+    // Clicks select; Ctrl/⌘ adds; Shift extends.
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, third->mapToScene(QPointF(third->width() / 2, third->height() / 3)).toPoint());
+    QTRY_COMPARE(overview->property("selection").toList(), QVariantList{2});
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, Qt::ControlModifier, first->mapToScene(QPointF(first->width() / 2, first->height() / 3)).toPoint());
+    QTRY_COMPARE(overview->property("selection").toList(), (QVariantList{0, 2}));
+    QQuickItem *fifth = findItem(overview, QStringLiteral("overviewPage4"));
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, Qt::ShiftModifier, fifth->mapToScene(QPointF(fifth->width() / 2, fifth->height() / 3)).toPoint());
+    QTRY_COMPARE(overview->property("selection").toList(), (QVariantList{0, 1, 2, 3, 4}));
+
+    // The first page dragged onto the right half of the third: after it.
+    overview->setProperty("selection", QVariantList{});
+    waitBetweenClicks();
+    const QPoint from = first->mapToScene(QPointF(first->width() / 2, first->height() / 3)).toPoint();
+    const QPoint to = third->mapToScene(QPointF(third->width() * 0.75, third->height() / 3)).toPoint();
+    QTest::mousePress(m_window, Qt::LeftButton, {}, from);
+    for (int step = 1; step <= 10; ++step)
+        QTest::mouseMove(m_window, from + (to - from) * step / 10);
+    QTRY_COMPARE(overview->property("dropIndex").toInt(), 3);
+    // NOTEIT_TEST_SNAPSHOT_PAGES=out.png saves what the drag looks like.
+    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT_PAGES"); !path.isEmpty()) {
+        QTest::qWait(400);
+        m_window->grabWindow().save(path);
+    }
+    QTest::mouseRelease(m_window, Qt::LeftButton, {}, to);
+    QTRY_COMPARE(m_document->undoName(), QStringLiteral("Move Page"));
+    QVERIFY(title(0).startsWith(QStringLiteral("Page 2")));
+    QVERIFY(title(2).startsWith(QStringLiteral("Page 1")));
+    QCOMPARE(overview->property("selection").toList(), QVariantList{2});
+    QCOMPARE(overview->property("dropIndex").toInt(), -1);
+    QVERIFY(m_document->undo());
+    QVERIFY(title(0).startsWith(QStringLiteral("Page 1")));
+
+    // A blank page after the selection, from the header's Insert menu.
+    overview->setProperty("selection", QVariantList{1});
+    click(findItem(overview, QStringLiteral("insertPages")));
+    QQuickItem *blank = overview->findChild<QQuickItem *>(QStringLiteral("insertBlankPage"));
+    QVERIFY(blank);
+    QTRY_VERIFY(blank->isVisible());
+    click(blank);
+    QTRY_COMPARE(m_document->pageCount(), count + 1);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Insert Blank Page"));
+    QVERIFY(m_document->engine()->textLines(2).isEmpty());
+    QCOMPARE(overview->property("selection").toList(), QVariantList{2});
+    QVERIFY(m_document->undo());
+    QCOMPARE(m_document->pageCount(), count);
+
+    // Copy two pages and paste them after the last: ⌘/Ctrl+C, ⌘/Ctrl+V.
+    overview->setProperty("selection", QVariantList{0, 1});
+    QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+    QTest::keyClick(m_window, Qt::Key_V, Qt::ControlModifier);
+    QTRY_COMPARE(m_document->pageCount(), count + 2);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Paste Pages"));
+    QVERIFY(title(2).startsWith(QStringLiteral("Page 1")));
+    QCOMPARE(overview->property("selection").toList(), (QVariantList{2, 3}));
+    QVERIFY(m_document->undo());
+    // Select All picks every page.
+    QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+    QTRY_COMPARE(overview->property("selection").toList().size(), count);
+
+    // Some pages of a file: the dialog asks which.
+    const QUrl source = QUrl::fromLocalFile(QStringLiteral(NOTEIT_TEST_DATA "/text.pdf"));
+    QMetaObject::invokeMethod(overview, "chooseRange", Q_ARG(QVariant, QVariant(source)), Q_ARG(QVariant, 0));
+    QObject *dialog = overview->findChild<QObject *>(QStringLiteral("pageRangeDialog"));
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QQuickItem *field = findItem(dialog->property("contentItem").value<QQuickItem *>(), QStringLiteral("pageRange"));
+    QVERIFY(field);
+    QTRY_VERIFY(field->hasActiveFocus());
+    for (const char c : {'2', '-', '3', ',', ' ', '9'})
+        QTest::keyClick(m_window, c);
+    QCOMPARE(dialog->property("pages").toList(), (QVariantList{1, 2, 8}));
+    QTest::keyClick(m_window, Qt::Key_Return);
+    QTRY_COMPARE(m_document->pageCount(), count + 3);
+    QCOMPARE(m_document->undoName(), QStringLiteral("Insert Pages"));
+    QVERIFY(title(0).startsWith(QStringLiteral("Page 2")));
+    QVERIFY(title(2).startsWith(QStringLiteral("Page 9")));
+    QVERIFY(m_document->undo());
+
+    // A new document of two pages: an untitled tab, in its own Page Overview.
+    auto *workspace = m_window->findChild<Workspace *>();
+    QVERIFY(workspace);
+    const int tabs = workspace->rowCount();
+    overview->setProperty("selection", QVariantList{2, 4});
+    click(findItem(overview, QStringLiteral("newDocument")));
+    QTRY_COMPARE(workspace->rowCount(), tabs + 1);
+    PdfDocument *pages = workspace->currentDocument();
+    QVERIFY(pages->isUntitled());
+    QCOMPARE(pages->pageCount(), 2);
+    QTRY_VERIFY(m_window->property("currentPane").value<QObject *>()->property("overviewVisible").toBool());
+    if (Platform::nativeAlerts()) {
+        // The system's alert would block the test: closed without asking.
+        workspace->close(workspace->indexOfDocument(pages));
+    } else {
+        // Closing asks Save… / Don't Save / Cancel: Cancel keeps it, Don't Save closes it.
+        QObject *alert = m_window->findChild<QObject *>(QStringLiteral("alertDialog"));
+        QVERIFY(alert);
+        QMetaObject::invokeMethod(m_window, "closeTab", Q_ARG(QVariant, workspace->indexOfDocument(pages)));
+        QTRY_VERIFY(alert->property("opened").toBool());
+        QCOMPARE(alert->property("buttons").toStringList().first(), QStringLiteral("Save…"));
+        auto *content = alert->property("contentItem").value<QQuickItem *>();
+        click(findItem(content, QStringLiteral("alertButton2")));
+        QTRY_VERIFY(!alert->property("visible").toBool());
+        QCOMPARE(workspace->rowCount(), tabs + 1);
+        QMetaObject::invokeMethod(m_window, "closeTab", Q_ARG(QVariant, workspace->indexOfDocument(pages)));
+        QTRY_VERIFY(alert->property("opened").toBool());
+        click(findItem(content, QStringLiteral("alertButton1")));
+    }
+    QTRY_COMPARE(workspace->rowCount(), tabs);
+    workspace->setCurrentIndex(workspace->indexOfDocument(m_document));
+    QTRY_VERIFY(overview->isVisible());
 
     QTest::keyClick(m_window, Qt::Key_Escape);
     QTRY_VERIFY(!overview->isVisible());

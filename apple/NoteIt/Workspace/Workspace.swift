@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PDFKit
 import UniformTypeIdentifiers
 
 /// The main window's tabs: Home plus one tab per open PDF.
@@ -53,6 +54,7 @@ final class Workspace: ObservableObject {
         do {
             let document = try OpenDocument(url: url, scopedAccess: scopedAccess)
             document.onReloadRequest = { [weak self] in self?.reload($0) }
+            document.onMoved = { [weak self] in self?.documentMoved($0) }
             documents.append(document)
             select(document)
             recents.noteOpened(url)
@@ -63,23 +65,48 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// Opens `pdf` (pages taken from another document) in a new untitled tab, which asks
+    /// where to save it on ⌘S or when it's closed.
+    func openUntitled(_ pdf: PDFDocument) {
+        let names = Set(documents.filter(\.isUntitled).map(\.title))
+        var name = "Untitled"
+        var number = 2
+        while names.contains(name) {
+            name = "Untitled \(number)"
+            number += 1
+        }
+        let document = OpenDocument(untitled: pdf, name: name)
+        document.onMoved = { [weak self] in self?.documentMoved($0) }
+        documents.append(document)
+        select(document)
+        document.editor.showsPageOverview = true
+    }
+
+    /// Save As, or an untitled document saved: its new file is a recent one and a tab
+    /// that comes back next time.
+    private func documentMoved(_ document: OpenDocument) {
+        if let url = document.url { recents.noteOpened(url) }
+        persistSession()
+    }
+
     /// Reads a document's file again into a fresh tab in its place, on the same page.
     /// Changes not saved are dropped, with the undo history.
     func reload(_ old: OpenDocument) {
-        guard let index = documents.firstIndex(where: { $0.id == old.id }) else { return }
+        guard let index = documents.firstIndex(where: { $0.id == old.id }), let url = old.url else { return }
         let page = old.editor.currentPageIndex
         let wasSelected = selection == .document(old.id)
         let scopedAccess = old.handOverAccess()
         do {
-            let document = try OpenDocument(url: old.url, scopedAccess: scopedAccess)
+            let document = try OpenDocument(url: url, scopedAccess: scopedAccess)
             document.onReloadRequest = { [weak self] in self?.reload($0) }
+            document.onMoved = { [weak self] in self?.documentMoved($0) }
             // Its view is created when shown: go to the page once it is.
             DispatchQueue.main.async { document.editor.go(toPage: page) }
             documents[index] = document
             if wasSelected { selection = .document(document.id) }
         } catch {
             // Half written, perhaps: keep what's shown; the next change tries again.
-            NSLog("Couldn't read “%@” again: %@", old.url.lastPathComponent, error.localizedDescription)
+            NSLog("Couldn't read “%@” again: %@", url.lastPathComponent, error.localizedDescription)
         }
     }
 
@@ -105,7 +132,7 @@ final class Workspace: ObservableObject {
         panel.title = copy ? "Save a Copy" : "Save As"
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
-        panel.directoryURL = document.url.deletingLastPathComponent()
+        panel.directoryURL = document.url?.deletingLastPathComponent()
         panel.nameFieldStringValue = document.title + (copy ? " copy" : "") + ".pdf"
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self, weak document] response in
             guard response == .OK, let url = panel.url, let document, let self else { return }
@@ -114,9 +141,8 @@ final class Workspace: ObservableObject {
                     self.alertMessage = "The copy couldn't be saved. \(error)"
                 }
             } else {
+                // Notes it as recent and remembers the tab (documentMoved).
                 document.save(as: url)
-                self.recents.noteOpened(url)
-                self.persistSession()
             }
         }
         if let window = NSApp.keyWindow {
@@ -139,7 +165,7 @@ final class Workspace: ObservableObject {
 
     private func document(at url: URL) -> OpenDocument? {
         let path = url.standardizedFileURL.path
-        return documents.first { $0.url.standardizedFileURL.path == path }
+        return documents.first { $0.url?.standardizedFileURL.path == path }
     }
 
     // MARK: - Tabs
@@ -191,9 +217,10 @@ final class Workspace: ObservableObject {
 
     /// Remembers the open tabs so they come back at the next launch.
     func persistSession() {
-        let bookmarks = documents.compactMap { RecentStore.bookmark(for: $0.url) }
+        // Untitled tabs have no file to come back to.
+        let bookmarks = documents.compactMap { $0.url.flatMap { RecentStore.bookmark(for: $0) } }
         UserDefaults.standard.set(bookmarks, forKey: sessionKey)
-        UserDefaults.standard.set(activeDocument?.url.path, forKey: activeKey)
+        UserDefaults.standard.set(activeDocument?.url?.path, forKey: activeKey)
     }
 
     func restoreSession() {
@@ -208,7 +235,7 @@ final class Workspace: ObservableObject {
         }
         // Files that vanished since last time aren't worth an alert at launch.
         alertMessage = earlierAlert
-        if let activePath, let active = documents.first(where: { $0.url.path == activePath }) {
+        if let activePath, let active = documents.first(where: { $0.url?.path == activePath }) {
             selection = .document(active.id)
         } else {
             selection = .home

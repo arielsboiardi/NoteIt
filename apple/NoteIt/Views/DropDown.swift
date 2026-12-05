@@ -2,13 +2,14 @@ import SwiftUI
 
 extension View {
     /// Shows `content` under this view while `isPresented` is true. On the Mac it hangs from
-    /// the button like a menu (the menu background, no arrow) and closes on a click
+    /// the button like a menu (the menu background, no arrow), follows the button when it
+    /// moves (a selected annotation's bar, as the page scrolls) and closes on a click
     /// elsewhere or Escape; on iPad it's a popover.
     func dropDown<Content: View>(isPresented: Binding<Bool>,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
         let close = CloseDropDown { isPresented.wrappedValue = false }
         #if os(macOS)
-        return background(DropDownAnchor(isPresented: isPresented) {
+        return modifier(DropDownModifier(isPresented: isPresented) {
             content().environment(\.closeDropDown, close)
         })
         #else
@@ -16,6 +17,71 @@ extension View {
             content().environment(\.closeDropDown, close)
         }
         #endif
+    }
+}
+
+/// A drop-down drawn in the view itself instead of a window of its own: the selected
+/// annotation's bar sets this, so its menus scroll with the page and go under the
+/// toolbar and out of the window with it. The view showing them needs
+/// `inlineDropDowns()`.
+extension EnvironmentValues {
+    @Entry var dropDownInline = false
+}
+
+extension View {
+    /// Draws the inline drop-downs opened inside this view, centred under their buttons
+    /// (moved sideways to stay inside the view).
+    func inlineDropDowns() -> some View {
+        overlayPreferenceValue(InlineDropDownKey.self) { items in
+            GeometryReader { proxy in
+                ZStack(alignment: .topLeading) {
+                    // Holds the stack to the whole view, so the guides below place the
+                    // drop-downs in it (alone, a drop-down would become the stack).
+                    Color.clear.allowsHitTesting(false)
+                    ForEach(items) { item in
+                        let button = proxy[item.anchor]
+                        item.content
+                            .fixedSize()
+                            .menuSurface()
+                            .alignmentGuide(.leading) { d in
+                                -min(max(button.midX - d.width / 2, 8), proxy.size.width - d.width - 8)
+                            }
+                            .alignmentGuide(.top) { _ in -(button.maxY + DropDownStyle.gap) }
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
+        }
+    }
+
+    fileprivate func menuSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: DropDownStyle.radius, style: .continuous)
+        #if os(macOS)
+        return background(MaterialBlur(material: .menu))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+        #else
+        return background(.regularMaterial, in: shape)
+        #endif
+    }
+}
+
+enum DropDownStyle {
+    static let gap: CGFloat = 4
+    static let radius: CGFloat = 8
+}
+
+struct InlineDropDownItem: Identifiable {
+    let id: UUID
+    let anchor: Anchor<CGRect>
+    let content: AnyView
+}
+
+struct InlineDropDownKey: PreferenceKey {
+    static let defaultValue: [InlineDropDownItem] = []
+    static func reduce(value: inout [InlineDropDownItem], nextValue: () -> [InlineDropDownItem]) {
+        value.append(contentsOf: nextValue())
     }
 }
 
@@ -32,8 +98,89 @@ extension EnvironmentValues {
 #if os(macOS)
 import AppKit
 
+/// Keeps the button's place in the window, so the drop-down moves with it.
+private struct DropDownModifier<Panel: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let panel: () -> Panel
+    @State private var frame = CGRect.zero
+    @State private var id = UUID()
+    @State private var outside = ClickOutside()
+    @Environment(\.dropDownInline) private var inline
+
+    func body(content: Content) -> some View {
+        if inline {
+            content
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { outside.areas[0] = $0 }
+                .anchorPreference(key: InlineDropDownKey.self, value: .bounds) { anchor in
+                    guard isPresented else { return [] }
+                    let shown = panel()
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { outside.areas[1] = $0 }
+                    return [InlineDropDownItem(id: id, anchor: anchor, content: AnyView(shown))]
+                }
+                .onChange(of: isPresented, initial: true) { _, shows in
+                    if shows {
+                        outside.start { isPresented = false }
+                    } else {
+                        outside.stop()
+                    }
+                }
+                .onDisappear { outside.stop() }
+        } else {
+            content
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                .background(DropDownAnchor(isPresented: $isPresented, frame: frame, content: panel))
+        }
+    }
+}
+
+/// For an inline drop-down: closes it on a click outside it and its button (in this
+/// window, except in the colour panel), a click in another app, or Escape.
+private final class ClickOutside {
+    /// The button and the drop-down, in the window's SwiftUI coordinates.
+    var areas: [CGRect] = [.zero, .zero]
+    private var monitors: [Any] = []
+    private var observer: NSObjectProtocol?
+
+    func start(onClose: @escaping () -> Void) {
+        stop()
+        let window = NSApp.keyWindow
+        let close = { DispatchQueue.main.async(execute: onClose) }
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            guard let self, !(event.window is NSColorPanel) else { return event }
+            guard let window, event.window === window, let root = window.contentView else {
+                close()
+                return event
+            }
+            let point = CGPoint(x: event.locationInWindow.x, y: root.bounds.height - event.locationInWindow.y)
+            if !self.areas.contains(where: { $0.contains(point) }) { close() }
+            return event
+        } as Any)
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return event } // Escape
+            close()
+            return nil
+        } as Any)
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { _ in close() }) {
+            monitors.append(global)
+        }
+        observer = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                          object: nil, queue: .main) { _ in close() }
+    }
+
+    func stop() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+
+    deinit { stop() }
+}
+
 private struct DropDownAnchor<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
+    /// Not read: a change in it updates the view, which moves the drop-down.
+    let frame: CGRect
     let content: () -> Content
 
     func makeCoordinator() -> DropDownController { DropDownController() }
@@ -66,26 +213,37 @@ final class DropDownController {
     private var panel: DropDownPanel?
     private var hosting: NSHostingView<AnyView>?
     private weak var anchor: NSView?
+    private var contentSize = CGSize.zero
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
 
-    private static let gap: CGFloat = 4
-    private static let radius: CGFloat = 8
+    private static let gap = DropDownStyle.gap
+    private static let radius = DropDownStyle.radius
+    /// The least height left for it above the bottom of the screen; it scrolls below that.
+    private static let minHeight: CGFloat = 80
 
     func show(_ content: AnyView, under anchor: NSView) {
         self.anchor = anchor
-        let root = AnyView(content
-            .fixedSize()
-            .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] size in self?.place(size: size) })
+        // Scrolls when the screen cuts it off below.
+        let root = AnyView(ScrollView(.vertical) {
+            content
+                .fixedSize()
+                .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] size in
+                    self?.contentSize = size
+                    self?.place()
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize))
         if let hosting {
             hosting.rootView = root
+            place()
             return
         }
         guard let parent = anchor.window else { return }
 
+        contentSize = NSHostingView(rootView: content.fixedSize()).fittingSize
         let hosting = NSHostingView(rootView: root)
-        let size = hosting.fittingSize
-        let background = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        let background = NSVisualEffectView(frame: NSRect(origin: .zero, size: contentSize))
         background.material = .menu
         background.state = .active
         background.blendingMode = .behindWindow
@@ -106,7 +264,7 @@ final class DropDownController {
         self.panel = panel
         self.hosting = hosting
 
-        place(size: size)
+        place()
         parent.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
         watch(parent: parent)
@@ -124,15 +282,18 @@ final class DropDownController {
         hosting = nil
     }
 
-    /// Left-aligned under the anchor (above it when there's no room), inside the screen.
-    private func place(size: CGSize) {
+    /// Always centred under the anchor, even past the window's edge; shorter (and
+    /// scrolling) where the screen ends, so it never jumps to the other side.
+    private func place() {
         guard let panel, let anchor, let window = anchor.window else { return }
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? rect
-        var origin = NSPoint(x: rect.minX, y: rect.minY - Self.gap - size.height)
-        if origin.y < screen.minY { origin.y = rect.maxY + Self.gap }
-        origin.x = min(max(origin.x, screen.minX + 4), screen.maxX - size.width - 4)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        let top = rect.minY - Self.gap
+        let room = max(top - screen.minY - 4, Self.minHeight)
+        let size = CGSize(width: contentSize.width, height: min(contentSize.height, room))
+        let x = min(max(rect.midX - size.width / 2, screen.minX + 4), screen.maxX - size.width - 4)
+        let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
     private func watch(parent: NSWindow) {

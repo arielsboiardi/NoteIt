@@ -94,23 +94,26 @@ struct DocumentView: View {
                     }
                 }
                 .padding(.top, windowTopInset)
-                TopBar(editor: editor)
-                    .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
-                    .padding(.trailing, Theme.islandMargin)
-                    .padding(.top, windowTopInset)
                 #endif
             }
             #if os(macOS)
             .overlay(alignment: .leading) {
                 if showsSidebarColumn { floatingSidebar }
             }
-            // Link previews, bars and the note card go above the floating sidebar
-            // (and the toolbar), so one near the page's left edge isn't hidden under it. The
-            // PDF view fills this same area, so they stay lined up with the page.
+            // Link previews, bars and the note card go above the floating sidebar, so one
+            // near the page's left edge isn't hidden under it, but under the toolbar, which
+            // they scroll beneath with the page. The PDF view fills this same area, so they
+            // stay lined up with the page.
             .overlay {
                 if !editor.showsPageOverview {
                     CanvasOverlay(overlay: editor.overlay, editor: editor, parts: .popups)
                 }
+            }
+            .overlay(alignment: .top) {
+                TopBar(editor: editor)
+                    .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
+                    .padding(.trailing, Theme.islandMargin)
+                    .padding(.top, windowTopInset)
             }
             #endif
         }

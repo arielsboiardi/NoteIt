@@ -138,7 +138,9 @@ struct CanvasOverlay: View {
         if let frame = overlay.annotationFrame, let annotation = editor.selectedAnnotation,
            overlay.noteCardAnchor == nil {
             AnnotationBar(editor: editor, annotation: annotation)
+                .environment(\.dropDownInline, true)
                 .fixedSize()
+                .inlineDropDowns()
                 .position(barPosition(for: frame, in: size))
                 .transition(.opacity)
         }
@@ -181,12 +183,13 @@ struct CanvasOverlay: View {
         return CGPoint(x: x, y: max(y, card.height / 2 + margin))
     }
 
-    /// Above the selection, or below it if there's no room; kept inside the view.
+    /// Above the selection, across from its middle (kept inside the view sideways).
     private func barPosition(for frame: CGRect, in size: CGSize) -> CGPoint {
         let halfWidth: CGFloat = 150, gap: CGFloat = 24
         let x = min(max(frame.midX, halfWidth), max(size.width - halfWidth, halfWidth))
-        let y = frame.minY - gap > 20 ? frame.minY - gap : frame.maxY + gap
-        return CGPoint(x: x, y: min(max(y, 20), size.height - 20))
+        // Always above, moving with the page (under the toolbar, out of the window)
+        // rather than jumping below or sticking to the edge.
+        return CGPoint(x: x, y: frame.minY - gap)
     }
 }
 

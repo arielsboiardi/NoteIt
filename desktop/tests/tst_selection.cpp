@@ -25,6 +25,7 @@ Q_IMPORT_QML_PLUGIN(NoteItPlugin)
 namespace {
 
 const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
+const QString kColumns = QStringLiteral(NOTEIT_TEST_DATA "/columns.pdf");
 
 // In text.pdf, line L of every page has its baseline (187 + 17 (L - 1)) points from the
 // top and starts 72 points from the left, in 13 pt Times.
@@ -45,6 +46,7 @@ private slots:
     void hasTextAtFindsLinesOnly();
     void selectsTextBetweenPoints();
     void snapsToWords();
+    void dragBesideColumnStaysPut();
     void unlocksWithPassword();
 
     // Interface
@@ -117,6 +119,28 @@ void SelectionTest::selectsTextBetweenPoints()
     QCOMPARE(rects.size(), 2);
     QVERIFY(rects[0].top() < rects[1].top());
     QVERIFY(qAbs(rects[0].left() - kLeft) < 2);
+}
+
+// Dragging up the left margin of a two-column page: MuPDF alone picked a far-off
+// character between lines and near a line's bottom, so the selection flicked between
+// the right lines and most of the page.
+void SelectionTest::dragBesideColumnStaysPut()
+{
+    QString error;
+    const auto doc = MuDocument::open(kColumns, &error);
+    QVERIFY2(doc, qPrintable(error));
+
+    const QPointF anchor = doc->nearestTextPoint(0, QPointF(100, 200));
+    int previous = -1;
+    for (qreal y = 200; y >= 80; y -= 0.5) {
+        const QPointF focus = doc->nearestTextPoint(0, QPointF(10, y));
+        const QString text = doc->selectionText(0, anchor, focus);
+        QVERIFY2(!text.contains(QStringLiteral("Right line")), qPrintable(QStringLiteral("y %1: %2").arg(y).arg(text)));
+        // Upwards, it only grows, a line at a time.
+        QVERIFY2(text.size() >= previous, qPrintable(QStringLiteral("y %1").arg(y)));
+        previous = int(text.size());
+    }
+    QVERIFY(previous > 0);
 }
 
 void SelectionTest::snapsToWords()

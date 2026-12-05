@@ -67,6 +67,11 @@ public:
 
     /// Whether there is text at `point` (within `tolerance` points).
     bool hasTextAt(int index, QPointF point, qreal tolerance = 2) const;
+    /// `point` moved onto the middle of the nearest line of text, or unchanged when the
+    /// page has none. MuPDF can find a far-off character for a point between lines,
+    /// beside a column or near a line's bottom, which made a dragged selection flick to
+    /// most of the page.
+    QPointF nearestTextPoint(int index, QPointF point) const;
     /// The text between `a` and `b` in reading order, as one rectangle per run of
     /// characters on a line.
     QList<QRectF> selectionRects(int index, QPointF a, QPointF b) const;

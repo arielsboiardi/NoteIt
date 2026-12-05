@@ -32,6 +32,23 @@ done
 mutool create -o text.pdf "$work"/p*.txt
 mutool clean -E aes-256 -U secret -O owner text.pdf locked.pdf
 
+# columns.pdf  1 page of two columns of 10 pt Times, 40 lines each, 12 pt apart: the
+#              left from x = 60, the right from x = 320, first baselines 92 pt from
+#              the top. Each line is "Left line L ..." or "Right line L ...".
+{
+    echo "%%MediaBox 0 0 612 792"
+    echo "%%Font F2 Times-Roman"
+    for side in Left Right; do
+        if [ "$side" = Left ]; then x=60; else x=320; fi
+        echo "BT /F2 10 Tf $x 700 Td 12 TL"
+        for l in $(seq 1 40); do
+            echo "($side line $l: wrinkles in thin films and the lazy dog) '"
+        done
+        echo "ET"
+    done
+} > "$work/columns.txt"
+mutool create -o columns.pdf "$work/columns.txt"
+
 # outline.pdf  3 blank pages with a table of contents: "Chapter 1" (page 1) containing
 #              "Section 1.1" (page 2, 292 pt from the top), then "Chapter 2" (page 3).
 #

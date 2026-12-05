@@ -428,6 +428,45 @@ bool MuDocument::hasTextAt(int index, QPointF point, qreal tolerance) const
     return false;
 }
 
+QPointF MuDocument::nearestTextPoint(int index, QPointF point) const
+{
+    QMutexLocker lock(&m_textMutex);
+    fz_context *ctx = MuContext::forThisThread();
+    auto *text = static_cast<fz_stext_page *>(textPage(ctx, index));
+    if (!text)
+        return point;
+
+    const QPointF o = origin(index);
+    const fz_point p = toFz(point, o);
+    const fz_rect *nearest = nullptr;
+    float best = 0;
+    for (fz_stext_block *block = text->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT)
+            continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+            const fz_rect &r = line->bbox;
+            if (fz_is_empty_rect(r))
+                continue;
+            const float dx = p.x < r.x0 ? r.x0 - p.x : p.x > r.x1 ? p.x - r.x1 : 0;
+            const float dy = p.y < r.y0 ? r.y0 - p.y : p.y > r.y1 ? p.y - r.y1 : 0;
+            // Across counts more than along: the line beside the pointer, not one further
+            // down that happens to reach under it.
+            const float distance = dx * dx + 9 * dy * dy;
+            if (!nearest || distance < best) {
+                nearest = &r;
+                best = distance;
+            }
+        }
+    }
+    if (!nearest)
+        return point;
+    // Halfway up the line: even inside a line's box, MuPDF can pick a character far
+    // away for a point near its bottom or top.
+    const fz_point inside = fz_make_point(std::clamp(p.x, nearest->x0, nearest->x1),
+                                          (nearest->y0 + nearest->y1) / 2);
+    return fromFz(inside, o);
+}
+
 QList<QRectF> MuDocument::selectionRects(int index, QPointF a, QPointF b) const
 {
     QMutexLocker lock(&m_textMutex);

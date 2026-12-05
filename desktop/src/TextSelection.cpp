@@ -58,6 +58,8 @@ bool TextSelection::hasTextAt(int page, qreal x, qreal y) const
 
 TextSelection::End TextSelection::makeEnd(int page, QPointF point) const
 {
+    if (const auto engine = m_document ? m_document->engine() : nullptr)
+        point = engine->nearestTextPoint(page, point);
     End end{page, point, point};
     if (m_granularity != Characters) {
         if (const auto engine = m_document ? m_document->engine() : nullptr) {

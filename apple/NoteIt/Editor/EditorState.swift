@@ -886,13 +886,168 @@ final class EditorState: ObservableObject {
         pagesDidChange()
     }
 
-    private func insertPages(_ items: [(Int, PDFPage)]) {
+    private func insertPages(_ items: [(Int, PDFPage)], actionName: String? = nil) {
         for (index, page) in items.sorted(by: { $0.0 < $1.0 }) { document.insert(page, at: index) }
+        let name = actionName ?? (items.count == 1 ? "Delete Page" : "Delete Pages")
         undoManager?.registerUndo(withTarget: self) { target in
-            target.deletePages(items.map(\.0))
+            target.removePages(items.map(\.1), actionName: name)
         }
-        undoManager?.setActionName(items.count == 1 ? "Delete Page" : "Delete Pages")
+        undoManager?.setActionName(name)
         pagesDidChange()
+    }
+
+    /// Takes these pages out again (undoing an insert), wherever they are now.
+    private func removePages(_ pages: [PDFPage], actionName: String) {
+        let removed = pages.compactMap { page -> (Int, PDFPage)? in
+            let index = document.index(for: page)
+            return index < document.pageCount ? (index, page) : nil
+        }
+        .sorted { $0.0 < $1.0 }
+        guard !removed.isEmpty, removed.count < document.pageCount else { return }
+        for (index, _) in removed.reversed() { document.removePage(at: index) }
+        if let annotation = selectedAnnotation, let page = annotation.page, pages.contains(page) {
+            selectedAnnotation = nil
+        }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.insertPages(removed, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        pagesDidChange()
+    }
+
+    /// Moves pages, in their order, to sit before the page now at `destination`
+    /// (`pageCount` for the end). Returns the pages' new indices.
+    @discardableResult
+    func movePages(_ indices: [Int], to destination: Int) -> [Int] {
+        let moving = Set(indices.filter { (0..<document.pageCount).contains($0) })
+        guard !moving.isEmpty else { return [] }
+        let order = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        let moved = moving.sorted().map { order[$0] }
+        var rest = order.enumerated().filter { !moving.contains($0.offset) }.map(\.element)
+        let at = (0..<min(destination, order.count)).filter { !moving.contains($0) }.count
+        rest.insert(contentsOf: moved, at: at)
+        guard rest.map(ObjectIdentifier.init) != order.map(ObjectIdentifier.init) else {
+            return Array(at..<at + moved.count)
+        }
+        setPageOrder(rest, actionName: moved.count == 1 ? "Move Page" : "Move Pages")
+        return Array(at..<at + moved.count)
+    }
+
+    /// Puts the document's pages in this order (the same pages, rearranged), one undo step.
+    private func setPageOrder(_ pages: [PDFPage], actionName: String) {
+        let before = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        guard pages.count == before.count else { return }
+        for (index, page) in pages.enumerated() where document.page(at: index) !== page {
+            document.exchangePage(at: index, withPageAt: document.index(for: page))
+        }
+        undoManager?.registerUndo(withTarget: self) { target in
+            target.setPageOrder(before, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        pagesDidChange()
+    }
+
+    /// Inserts a blank page the size of the page at `index` (or the one before it, at the
+    /// end), one undo step. Returns its index.
+    @discardableResult
+    func insertBlankPage(at index: Int) -> Int? {
+        let at = max(0, min(index, document.pageCount))
+        let model = document.page(at: min(at, document.pageCount - 1))
+        guard let page = Self.blankPage(like: model) else { return nil }
+        insertPages([(at, page)], actionName: "Insert Blank Page")
+        return at
+    }
+
+    /// Copies pages of the PDFs at `urls`, in order, into the document at `index`
+    /// (`pageCount` appends them: a merge), one undo step. Their annotations come along.
+    /// `pages` (0-based) picks some pages of a single file; nil takes them all. Returns the
+    /// inserted indices; throws for a file that isn't a readable, unlocked PDF.
+    @discardableResult
+    func insertPages(fromFiles urls: [URL], pages: [Int]? = nil, at index: Int) throws -> Range<Int> {
+        var sources: [PDFDocument] = []
+        for url in urls { sources.append(try Self.openSource(url)) }
+        return insertPages(from: sources, pages: urls.count == 1 ? pages : nil, at: index,
+                           actionName: "Insert")
+    }
+
+    /// Pastes a PDF's pages (copied pages, from here or another app) at `index`.
+    @discardableResult
+    func insertPages(fromData data: Data, at index: Int) throws -> Range<Int> {
+        guard let source = PDFDocument(data: data) else { throw PageInsertError.notPDF }
+        guard !source.isLocked else { throw PageInsertError.lockedData }
+        return insertPages(from: [source], pages: nil, at: index, actionName: "Paste")
+    }
+
+    /// Copies `pages` (nil: all) of an opened source PDF to `index`, one undo step.
+    @discardableResult
+    func insertPages(from source: PDFDocument, pages: [Int]?, at index: Int) -> Range<Int> {
+        insertPages(from: [source], pages: pages, at: index, actionName: "Insert")
+    }
+
+    private func insertPages(from sources: [PDFDocument], pages: [Int]?, at index: Int,
+                             actionName verb: String) -> Range<Int> {
+        var copies: [PDFPage] = []
+        for source in sources {
+            for i in pages ?? Array(0..<source.pageCount) {
+                if let page = source.page(at: i)?.copy() as? PDFPage { copies.append(page) }
+            }
+        }
+        let at = max(0, min(index, document.pageCount))
+        guard !copies.isEmpty else { return at..<at }
+        let items = copies.enumerated().map { (at + $0.offset, $0.element) }
+        insertPages(items, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages")
+        return at..<at + copies.count
+    }
+
+    /// A PDF file to take pages from, opened (and checked) without changing anything.
+    static func openSource(_ url: URL) throws -> PDFDocument {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let source = PDFDocument(url: url) else { throw PageInsertError.unreadable(url) }
+        guard !source.isLocked else { throw PageInsertError.locked(url) }
+        return source
+    }
+
+    /// These pages (with their annotations) as a PDF of their own: for copying them.
+    func pdfData(ofPages indices: [Int]) -> Data? {
+        let copy = PDFDocument()
+        for index in Array(Set(indices)).sorted() {
+            guard let page = document.page(at: index)?.copy() as? PDFPage else { continue }
+            copy.insert(page, at: copy.pageCount)
+        }
+        return copy.pageCount > 0 ? copy.dataRepresentation() : nil
+    }
+
+    /// These pages, with their annotations, as a new document of their own.
+    func newDocument(fromPages indices: [Int]) -> PDFDocument? {
+        pdfData(ofPages: indices).flatMap { PDFDocument(data: $0) }
+    }
+
+    enum PageInsertError: LocalizedError {
+        case unreadable(URL), locked(URL), notPDF, lockedData
+        var errorDescription: String? {
+            switch self {
+            case .unreadable(let url): "“\(url.lastPathComponent)” couldn’t be read as a PDF."
+            case .locked(let url): "“\(url.lastPathComponent)” is password-protected. Open it and save an unlocked copy to insert its pages."
+            case .notPDF: "What’s on the clipboard isn’t a PDF."
+            case .lockedData: "The PDF on the clipboard is password-protected."
+            }
+        }
+    }
+
+    /// An empty page with `model`'s size and rotation (US Letter without one).
+    private static func blankPage(like model: PDFPage?) -> PDFPage? {
+        var box = model?.bounds(for: .cropBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+        box.origin = .zero
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+        context.closePDF()
+        guard let page = PDFDocument(data: data as Data)?.page(at: 0) else { return nil }
+        page.rotation = model?.rotation ?? 0
+        return page
     }
 
     private func pagesDidChange() {

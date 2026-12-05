@@ -10,10 +10,16 @@ import UniformTypeIdentifiers
 /// never written without asking: saving one breaks its signatures. When another app
 /// changes the file, it's read again on its own only with "Reload files changed by other
 /// apps" on and nothing unsaved here; otherwise a bar asks.
+///
+/// An untitled document (pages taken from another one) has no file until it's saved:
+/// ⌘S and closing ask where to put it, and nothing is saved on its own until then.
 final class OpenDocument: ObservableObject, Identifiable {
     let id = UUID()
-    /// The file; Save As moves the document to another one.
-    @Published private(set) var url: URL
+    /// The file; Save As moves the document to another one. nil while untitled.
+    @Published private(set) var url: URL?
+    /// An untitled document's name ("Untitled", "Untitled 2").
+    private let untitledName: String
+    var isUntitled: Bool { url == nil }
     let editor: EditorState
     let undoManager = UndoManager()
 
@@ -33,7 +39,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// The file changed on disk and wasn't read again: the bar offers to.
     @Published private(set) var changedOnDisk = false
 
-    var title: String { url.deletingPathExtension().lastPathComponent }
+    var title: String { url?.deletingPathExtension().lastPathComponent ?? untitledName }
 
     /// Whether we started security-scoped access (files reopened from bookmarks).
     private var scopedAccess: Bool
@@ -44,17 +50,22 @@ final class OpenDocument: ObservableObject, Identifiable {
     private var stamp: FileStamp?
     /// Asks the workspace to read the file again (it replaces this document).
     var onReloadRequest: ((OpenDocument) -> Void)?
+    /// The document now belongs to another file (Save As, or an untitled one saved).
+    var onMoved: ((OpenDocument) -> Void)?
 
     /// Whether changes may be written without asking.
     private var mayAutosave: Bool {
-        ReadingSettings.autosave && !protectsSignatures && !changedOnDisk && !differsFromDisk
+        url != nil && ReadingSettings.autosave && !protectsSignatures && !changedOnDisk && !differsFromDisk
             && !fileChangedSinceRead
     }
 
     /// Whether the file on disk isn't the one last read, saved or kept here, checked now
     /// rather than waiting for the watcher: nothing is written over a version another app
     /// has just saved without asking.
-    var fileChangedSinceRead: Bool { FileStamp(url) != stamp }
+    var fileChangedSinceRead: Bool {
+        guard let url else { return false }
+        return FileStamp(url) != stamp
+    }
 
     /// Leaves security-scoped access to a replacement (reading the file again), which
     /// takes over closing it.
@@ -70,6 +81,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         let data = try Data(contentsOf: url)
         guard let pdf = PDFDocument(data: data) else { throw CocoaError(.fileReadCorruptFile) }
         self.url = url
+        untitledName = ""
         self.scopedAccess = scopedAccess
         protectsSignatures = SignedPDF.isSigned(data)
         editor = EditorState(document: pdf)
@@ -77,6 +89,18 @@ final class OpenDocument: ObservableObject, Identifiable {
         stamp = FileStamp(url)
         editor.onChange = { [weak self] in self?.didEdit() }
         watcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
+    }
+
+    /// A new document with no file yet, showing `pdf`. It counts as unsaved.
+    init(untitled pdf: PDFDocument, name: String) {
+        url = nil
+        untitledName = name
+        scopedAccess = false
+        protectsSignatures = false
+        editor = EditorState(document: pdf)
+        editor.undoManager = undoManager
+        isEdited = true
+        editor.onChange = { [weak self] in self?.didEdit() }
     }
 
     private func didEdit() {
@@ -98,7 +122,7 @@ final class OpenDocument: ObservableObject, Identifiable {
 
     /// Someone wrote the file. Our own saves leave the stamp unchanged.
     private func fileChanged() {
-        guard let current = FileStamp(url), current != stamp, !changedOnDisk else { return }
+        guard let url, let current = FileStamp(url), current != stamp, !changedOnDisk else { return }
         if ReadingSettings.autoReload && !hasUnsavedChanges {
             onReloadRequest?(self)
         } else {
@@ -116,6 +140,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// edited or not, so it counts as unsaved until Save writes it over theirs (autosave
     /// doesn't: that's always asked for).
     func keepChanges() {
+        guard let url else { return }
         stamp = FileStamp(url)
         changedOnDisk = false
         differsFromDisk = true
@@ -124,6 +149,10 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// ⌘S: writes changes to the file now, if there are any. In a signed file, asks first.
     func save() {
         guard hasUnsavedChanges else { return }
+        if isUntitled {
+            _ = saveUntitled()
+            return
+        }
         if protectsSignatures {
             let alert = signatureAlert(
                 message: "Save changes to “\(title)”?",
@@ -137,6 +166,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// asks Save / Don't Save / Cancel. Returns false if the user cancelled.
     func saveBeforeClosing() -> Bool {
         guard hasUnsavedChanges else { return true }
+        if isUntitled { return askToSaveUntitled() }
         if mayAutosave {
             writeChanges()
             return !hasUnsavedChanges
@@ -182,6 +212,42 @@ final class OpenDocument: ObservableObject, Identifiable {
         }
     }
 
+    /// Closing an untitled document: Save… / Don't Save / Cancel.
+    private func askToSaveUntitled() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Do you want to save “\(title)”?"
+        alert.informativeText = "It hasn't been saved to a file yet. If you don't save it, it will be lost."
+        let buttons = ["Save…", "Don't Save", "Cancel"]
+        buttons.forEach { alert.addButton(withTitle: $0) }
+        alert.buttons[1].keyEquivalent = "d"
+        alert.buttons[1].keyEquivalentModifierMask = .command
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return saveUntitled()
+        case .alertSecondButtonReturn: return true
+        default: return false
+        }
+    }
+
+    /// Asks where to save an untitled document, and saves it there. Returns false if the
+    /// user cancelled or saving failed.
+    private func saveUntitled() -> Bool {
+        let panel = NSSavePanel()
+        panel.title = "Save"
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = title + ".pdf"
+        guard panel.runModal() == .OK, let newURL = panel.url else { return false }
+        save(as: newURL)
+        if let saveError {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "“\(title)” couldn't be saved."
+            alert.informativeText = saveError
+            alert.runModal()
+        }
+        return !hasUnsavedChanges
+    }
+
     /// Asks where to put a copy of the version shown here, which leaves the file as the
     /// other app saved it. Returns false if the user cancelled or the copy failed.
     private func saveCopyBeforeClosing() -> Bool {
@@ -189,7 +255,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         panel.title = "Save a Copy"
         panel.allowedContentTypes = [.pdf]
         panel.canCreateDirectories = true
-        panel.directoryURL = url.deletingLastPathComponent()
+        panel.directoryURL = url?.deletingLastPathComponent()
         panel.nameFieldStringValue = title + " copy.pdf"
         guard panel.runModal() == .OK, let copyURL = panel.url else { return false }
         if let error = saveCopy(to: copyURL) {
@@ -217,7 +283,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     private func writeChanges(force: Bool = false) {
         pendingSave?.cancel()
         pendingSave = nil
-        guard hasUnsavedChanges || force else { return }
+        guard hasUnsavedChanges || force, let url else { return }
         guard let data = editor.document.dataRepresentation() else {
             saveError = "The document couldn't be converted to PDF data."
             return
@@ -255,7 +321,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// File ▸ Save As…: writes the document to `newURL`, which it then belongs to (later
     /// saves go there; the old file is left as it was).
     func save(as newURL: URL) {
-        guard newURL.standardizedFileURL != url.standardizedFileURL else { return writeChanges(force: true) }
+        if let url, newURL.standardizedFileURL == url.standardizedFileURL { return writeChanges(force: true) }
         guard let data = editor.document.dataRepresentation() else {
             saveError = "The document couldn't be converted to PDF data."
             return
@@ -268,7 +334,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         }
         pendingSave?.cancel()
         // The save panel gave access to the new file; the old one isn't needed any more.
-        if scopedAccess { url.stopAccessingSecurityScopedResource() }
+        if scopedAccess { url?.stopAccessingSecurityScopedResource() }
         scopedAccess = false
         url = newURL
         stamp = FileStamp(newURL)
@@ -278,6 +344,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         differsFromDisk = false
         saveError = nil
         protectsSignatures = false
+        onMoved?(self)
     }
 
     /// File ▸ Save a Copy…: writes the document to `copyURL`. It stays with its own
@@ -298,7 +365,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     func close() {
         pendingSave?.cancel()
         watcher = nil
-        if scopedAccess { url.stopAccessingSecurityScopedResource() }
+        if scopedAccess { url?.stopAccessingSecurityScopedResource() }
     }
 }
 #endif

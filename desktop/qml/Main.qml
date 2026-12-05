@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
+import QtCore
 import NoteIt
 
 ApplicationWindow {
@@ -81,6 +82,8 @@ ApplicationWindow {
 
     DropArea {
         anchors.fill: parent
+        // The page overview takes files dropped on it: their pages go into the document.
+        enabled: !(window.currentPane && window.currentPane.overviewVisible)
         onDropped: drop => {
             if (!drop.hasUrls)
                 return
@@ -137,7 +140,7 @@ ApplicationWindow {
     /// written over it without asking, even with autosave.
     function needsAsking(doc) {
         return doc !== null && doc.modified
-            && (!doc.autosave || doc.protectsSignatures || doc.changedOnDisk
+            && (doc.untitled || !doc.autosave || doc.protectsSignatures || doc.changedOnDisk
                 || doc.differsFromDisk || doc.fileChangedSinceRead())
     }
 
@@ -152,6 +155,8 @@ ApplicationWindow {
     /// Asks Save / Don't Save / Cancel about `doc`; `proceed` runs unless cancelled
     /// (or the save failed).
     function askToSave(doc, proceed, cancelled) {
+        if (doc.untitled)
+            return askToSaveUntitled(doc, proceed, cancelled)
         const theirs = doc.changedOnDisk || doc.differsFromDisk || doc.fileChangedSinceRead()
         const informative = doc.protectsSignatures
             ? qsTr("This document is digitally signed. Saving changes makes its signatures invalid.")
@@ -187,10 +192,38 @@ ApplicationWindow {
         })
     }
 
-    /// File ▸ Save. A signed file asks first.
+    /// Closing an untitled document: Save… / Don't Save / Cancel.
+    function askToSaveUntitled(doc, proceed, cancelled) {
+        const buttons = [qsTr("Save…"), qsTr("Don't Save"), qsTr("Cancel")]
+        alert({
+            message: qsTr("Do you want to save “%1”?").arg(doc.fileName),
+            informative: qsTr("It hasn't been saved to a file yet. If you don't save it, it will be lost."),
+            buttons: buttons,
+            cancelIndex: 2,
+            commandDIndex: 1
+        }, index => {
+            if (index === 0)
+                saveDocumentAs(doc, false, saved => saved ? proceed() : cancelled())
+            else if (index === 1)
+                proceed()
+            else
+                cancelled()
+        })
+    }
+
+    /// Opens copies of `pages` of `doc` as a new, untitled document, in Page Overview.
+    function newDocumentFromPages(doc, pages) {
+        if (!workspace.openPages(doc, pages))
+            return
+        Qt.callLater(() => { if (window.currentPane) window.currentPane.overviewVisible = true })
+    }
+
+    /// File ▸ Save. A signed file asks first; an untitled one asks where to save it.
     function saveDocument(doc) {
         if (!doc || !doc.modified)
             return
+        if (doc.untitled)
+            return saveDocumentAs(doc, false)
         if (!doc.protectsSignatures)
             return doc.save()
         alert({
@@ -211,7 +244,9 @@ ApplicationWindow {
         saveDialog.copy = copy
         saveDialog.finished = finished || null
         const path = doc.filePath
-        const folder = path.substring(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")))
+        const folder = doc.untitled ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation).toString()
+                                      .replace(/^file:\/\//, "")
+                                    : path.substring(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")))
         saveDialog.currentFolder = Platform.fileUrl(folder)
         saveDialog.selectedFile = Platform.fileUrl(folder + "/" + doc.fileName + (copy ? qsTr(" copy") : "") + ".pdf")
         saveDialog.open()

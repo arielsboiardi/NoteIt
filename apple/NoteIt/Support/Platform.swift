@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import PDFKit
 
 #if os(macOS)
@@ -24,6 +25,15 @@ func copyToPasteboard(_ string: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(string, forType: .string)
 }
+
+/// Puts a PDF (copied pages) on the pasteboard, as Preview does.
+func copyPDFToPasteboard(_ data: Data) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setData(data, forType: .pdf)
+}
+
+/// The PDF on the pasteboard, if there is one.
+func pdfFromPasteboard() -> Data? { NSPasteboard.general.data(forType: .pdf) }
 #else
 import UIKit
 typealias PlatformColor = UIColor
@@ -42,6 +52,14 @@ extension NSValue {
 func copyToPasteboard(_ string: String) {
     UIPasteboard.general.string = string
 }
+
+/// Puts a PDF (copied pages) on the pasteboard.
+func copyPDFToPasteboard(_ data: Data) {
+    UIPasteboard.general.setData(data, forPasteboardType: UTType.pdf.identifier)
+}
+
+/// The PDF on the pasteboard, if there is one.
+func pdfFromPasteboard() -> Data? { UIPasteboard.general.data(forPasteboardType: UTType.pdf.identifier) }
 #endif
 
 extension PlatformColor {

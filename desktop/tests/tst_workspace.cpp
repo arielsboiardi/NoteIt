@@ -45,6 +45,7 @@ private slots:
     void cyclesThroughTabs();
     void reportsMissingFiles();
     void restoresSession();
+    void opensPagesAsUntitledDocument();
     void recentsFilterAndLimit();
     void outlineTree();
     void searchFindsAllPages();
@@ -167,6 +168,50 @@ void WorkspaceTest::restoresSession()
     QCOMPARE(restored.rowCount(), 2);
     QCOMPARE(restored.currentIndex(), 0);
     QCOMPARE(restored.currentDocument()->fileName(), QStringLiteral("text"));
+}
+
+void WorkspaceTest::opensPagesAsUntitledDocument()
+{
+    Workspace workspace;
+    workspace.open(fixtureUrl("text.pdf"));
+    PdfDocument *source = workspace.currentDocument();
+    const int count = source->pageCount();
+
+    QVERIFY(workspace.openPages(source, {4, 1}));
+    QCOMPARE(workspace.rowCount(), 2);
+    QCOMPARE(workspace.currentIndex(), 1);
+    PdfDocument *pages = workspace.currentDocument();
+    QVERIFY(pages->isUntitled());
+    QCOMPARE(pages->fileName(), QStringLiteral("Untitled"));
+    QCOMPARE(workspace.data(workspace.index(1), Workspace::TitleRole).toString(), QStringLiteral("Untitled"));
+    QCOMPARE(pages->pageCount(), 2);
+    // In document order.
+    QVERIFY(pages->engine()->textLines(0).first().text.startsWith(QStringLiteral("Page 2")));
+    QVERIFY(pages->engine()->textLines(1).first().text.startsWith(QStringLiteral("Page 5")));
+    QCOMPARE(source->pageCount(), count);
+    // Unsaved until it has a file; Save alone can't give it one, and autosave doesn't.
+    QVERIFY(pages->isModified());
+    QVERIFY(!pages->save());
+    QVERIFY(pages->isModified());
+    // A second one gets a name of its own.
+    QVERIFY(workspace.openPages(source, {0}));
+    QCOMPARE(workspace.currentDocument()->fileName(), QStringLiteral("Untitled 2"));
+    workspace.close(2);
+    // Not in the session: there's no file to reopen.
+    workspace.setCurrentIndex(1);
+    QCOMPARE(QSettings().value(QStringLiteral("openTabs")).toStringList(), QStringList{fixture("text.pdf")});
+
+    // Save As gives it a file: a tab like any other.
+    const QString path = m_settingsDir.filePath(QStringLiteral("Some pages.pdf"));
+    QVERIFY(pages->saveAs(QUrl::fromLocalFile(path)));
+    QVERIFY(!pages->isUntitled());
+    QVERIFY(!pages->isModified());
+    QCOMPARE(pages->fileName(), QStringLiteral("Some pages"));
+    QCOMPARE(QSettings().value(QStringLiteral("openTabs")).toStringList().size(), 2);
+    QString error;
+    auto saved = MuDocument::open(path, &error);
+    QVERIFY(saved);
+    QCOMPARE(saved->pageCount(), 2);
 }
 
 void WorkspaceTest::recentsFilterAndLimit()

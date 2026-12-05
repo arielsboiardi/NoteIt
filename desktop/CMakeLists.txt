@@ -124,6 +124,7 @@ qt_add_qml_module(noteit_core
         qml/WindowButtons.qml
         qml/UnlockView.qml
         qml/AlertDialog.qml
+        qml/PageRangeDialog.qml
         qml/ToggleSwitch.qml
         qml/PreferencesWindow.qml
     SOURCES

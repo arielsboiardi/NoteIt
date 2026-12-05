@@ -3,6 +3,7 @@
 
 #ifdef Q_OS_MACOS
 #include "MacAlert.h"
+#include <QUtiMimeConverter>
 #endif
 
 #include <QDesktopServices>
@@ -14,6 +15,30 @@
 #include <QUrl>
 
 namespace {
+#ifdef Q_OS_MACOS
+/// application/pdf ⇄ com.adobe.pdf, so copied pages paste into other apps and back.
+class PdfMimeConverter : public QUtiMimeConverter
+{
+public:
+    QString mimeForUti(const QString &uti) const override
+    {
+        return uti == QLatin1String("com.adobe.pdf") ? QStringLiteral("application/pdf") : QString();
+    }
+    QString utiForMime(const QString &mime) const override
+    {
+        return mime == QLatin1String("application/pdf") ? QStringLiteral("com.adobe.pdf") : QString();
+    }
+    QVariant convertToMime(const QString &, const QList<QByteArray> &data, const QString &) const override
+    {
+        return data.isEmpty() ? QVariant() : QVariant(data.first());
+    }
+    QList<QByteArray> convertFromMime(const QString &, const QVariant &data, const QString &) const override
+    {
+        return {data.toByteArray()};
+    }
+};
+#endif
+
 // NOTEIT_PLATFORM=windows (or "other") or =linux makes a build behave as on that system
 // (shortcuts, the ≡ menu, the title bar and its window buttons), to try and test those
 // paths on another one.
@@ -111,4 +136,13 @@ QString Platform::shortcutText(const QVariant &sequence)
         return {};
     const QList<QKeySequence> bindings = QKeySequence::keyBindings(QKeySequence::StandardKey(key));
     return bindings.isEmpty() ? QString() : bindings.first().toString(format);
+}
+
+void Platform::usePdfClipboard()
+{
+#ifdef Q_OS_MACOS
+    // Registers itself; kept for the life of the app.
+    static auto *converter = new PdfMimeConverter;
+    Q_UNUSED(converter);
+#endif
 }

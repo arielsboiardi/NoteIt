@@ -12,9 +12,9 @@
 #include <mupdf/pdf.h>
 
 #include <QFile>
-#include <QGuiApplication>
 #include <QImage>
 #include <QPrinter>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -239,6 +239,11 @@ private slots:
     void documentNamesDeletions();
     void documentRotatesPages();
     void documentDeletesPages();
+    void documentMovesPages();
+    void documentInsertsBlankPages();
+    void documentInsertsPagesFromFiles();
+    void documentCopiesAndPastesPages();
+    void parsesPageRanges();
     void documentListsAnnotations();
     void documentReloadsChangedFile();
     void documentWaitsWhenBothChanged();
@@ -252,6 +257,8 @@ private slots:
 private:
     std::shared_ptr<MuDocument> openCopy();
     std::shared_ptr<MuDocument> reopen();
+    /// Each page's number in text.pdf, from its title ("Page N"); 0 for a page without one.
+    static QList<int> titles(MuDocument &doc);
 
     QTemporaryDir m_dir;
     QString m_path;
@@ -279,6 +286,18 @@ std::shared_ptr<MuDocument> AnnotationsTest::openCopy()
 std::shared_ptr<MuDocument> AnnotationsTest::reopen()
 {
     return openCopy();
+}
+
+QList<int> AnnotationsTest::titles(MuDocument &doc)
+{
+    static const QRegularExpression title(QStringLiteral("^Page (\\d+)"));
+    QList<int> result;
+    for (int page = 0; page < doc.pageCount(); ++page) {
+        const auto lines = doc.textLines(page);
+        const auto match = lines.isEmpty() ? QRegularExpressionMatch() : title.match(lines.first().text);
+        result.append(match.hasMatch() ? match.captured(1).toInt() : 0);
+    }
+    return result;
 }
 
 void AnnotationsTest::createsEachKind()
@@ -1679,6 +1698,205 @@ void AnnotationsTest::documentDeletesPages()
     QVERIFY(doc.redo());
     QVERIFY(doc.save());
     QCOMPARE(reopen()->pageCount(), count - 2);
+}
+
+void AnnotationsTest::documentMovesPages()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    MuDocument &engine = *doc.engine();
+    const QList<int> original = titles(engine);
+    QCOMPARE(original.mid(0, 5), QList<int>({1, 2, 3, 4, 5}));
+    // Pages of one size rearranged still change the layout: text is found by page number.
+    QSignalSpy layout(&doc, &PdfDocument::layoutChanged);
+
+    // The first page before the fourth.
+    QCOMPARE(doc.movePages({0}, 3), QVariantList{2});
+    QCOMPARE(titles(engine).mid(0, 5), QList<int>({2, 3, 1, 4, 5}));
+    QCOMPARE(doc.undoName(), QStringLiteral("Move Page"));
+    QCOMPARE(layout.size(), 1);
+    QVERIFY(doc.undo());
+    QCOMPARE(titles(engine), original);
+    QCOMPARE(layout.size(), 2);
+    QVERIFY(doc.redo());
+    QCOMPARE(titles(engine).mid(0, 5), QList<int>({2, 3, 1, 4, 5}));
+    QVERIFY(doc.undo());
+
+    // Several, in their order, to the front and to the end.
+    QCOMPARE(doc.movePages({3, 1}, 0), (QVariantList{0, 1}));
+    QCOMPARE(titles(engine).mid(0, 5), QList<int>({2, 4, 1, 3, 5}));
+    QCOMPARE(doc.undoName(), QStringLiteral("Move Pages"));
+    QVERIFY(doc.undo());
+    const int count = doc.pageCount();
+    QCOMPARE(doc.movePages({0, 2}, count), (QVariantList{count - 2, count - 1}));
+    QCOMPARE(titles(engine).mid(count - 3), QList<int>({count, 1, 3}));
+    QCOMPARE(doc.pageCount(), count);
+
+    // Where they already are: no change, no undo step.
+    QVERIFY(doc.movePages({count - 2, count - 1}, count).isEmpty());
+    QVERIFY(doc.movePages({4}, 5).isEmpty());
+
+    // Annotations stay on their page.
+    QVERIFY(engine.addNote(0, QPointF(100, 100), kYellow, QStringLiteral("On page 2")) > 0);
+    QCOMPARE(doc.movePages({0}, 4), QVariantList{3});
+    QCOMPARE(engine.annotations(3).size(), 1);
+    QVERIFY(engine.annotations(0).isEmpty());
+
+    QVERIFY(doc.save());
+    auto saved = reopen();
+    QCOMPARE(titles(*saved).mid(0, 4), QList<int>({4, 5, 6, 2}));
+    QCOMPARE(saved->annotations(3).size(), 1);
+}
+
+void AnnotationsTest::documentInsertsBlankPages()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const int count = doc.pageCount();
+    // Page 5 is landscape: a blank page before it has its size.
+    const QSizeF landscape = doc.pageSize(4);
+    QVERIFY(doc.insertBlankPage(4));
+    QCOMPARE(doc.pageCount(), count + 1);
+    QCOMPARE(doc.pageSize(4), landscape);
+    QVERIFY(doc.engine()->textLines(4).isEmpty());
+    QCOMPARE(titles(*doc.engine()).mid(3, 3), QList<int>({4, 0, 5}));
+    QCOMPARE(doc.undoName(), QStringLiteral("Insert Blank Page"));
+
+    // At the end: the last page's size.
+    QVERIFY(doc.insertBlankPage(count + 1));
+    QCOMPARE(doc.pageCount(), count + 2);
+    QCOMPARE(doc.pageSize(count + 1), doc.pageSize(count));
+
+    QVERIFY(doc.undo());
+    QVERIFY(doc.undo());
+    QCOMPARE(doc.pageCount(), count);
+    QVERIFY(doc.redo());
+    QVERIFY(doc.save());
+    auto saved = reopen();
+    QCOMPARE(saved->pageCount(), count + 1);
+    QCOMPARE(saved->pageSize(4), landscape);
+}
+
+void AnnotationsTest::documentInsertsPagesFromFiles()
+{
+    // Another PDF, with an annotation on its first page.
+    const QString other = m_dir.filePath(QStringLiteral("other.pdf"));
+    QFile::remove(other);
+    QVERIFY(QFile::copy(kText, other));
+    QFile::setPermissions(other, QFile::ReadOwner | QFile::WriteOwner);
+    {
+        QString error;
+        auto source = MuDocument::open(other, &error);
+        QVERIFY(source);
+        QVERIFY(source->deletePages({2, 3, 4, 5, 6, 7, 8, 9, 10, 11}));
+        QVERIFY(source->addNote(0, QPointF(100, 100), kYellow, QStringLiteral("Comes along")) > 0);
+        QVERIFY(source->save(other, &error));
+    }
+
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const int count = doc.pageCount();
+    const QUrl url = QUrl::fromLocalFile(other);
+
+    // Twice, after the first page.
+    QCOMPARE(doc.insertPages({url, url}, 1), 4);
+    QCOMPARE(doc.pageCount(), count + 4);
+    QCOMPARE(titles(*doc.engine()).mid(0, 6), QList<int>({1, 1, 2, 1, 2, 2}));
+    QCOMPARE(doc.undoName(), QStringLiteral("Insert Pages"));
+    QCOMPARE(doc.engine()->annotations(1).size(), 1);
+    QCOMPARE(doc.engine()->annotations(1).first().contents, QStringLiteral("Comes along"));
+    QCOMPARE(doc.engine()->annotations(3).size(), 1);
+    QVERIFY(doc.undo());
+    QCOMPARE(doc.pageCount(), count);
+
+    // Some pages of a file, in the order given.
+    QCOMPARE(doc.insertPages({url}, 0, QVariantList{1, 0}), 2);
+    QCOMPARE(titles(*doc.engine()).mid(0, 3), QList<int>({2, 1, 1}));
+    QCOMPARE(doc.engine()->annotations(1).size(), 1);
+    QCOMPARE(doc.insertPages({url}, 0, QVariantList{5}), 0);
+    QVERIFY(doc.lastError().contains(QStringLiteral("no page 6")));
+    QVERIFY(doc.undo());
+    QCOMPARE(PdfDocument::pageCountOfFile(url), 2);
+    QCOMPARE(PdfDocument::pageCountOfFile(QUrl::fromLocalFile(QStringLiteral(NOTEIT_TEST_DATA "/locked.pdf"))), -2);
+    QCOMPARE(PdfDocument::pageCountOfFile(QUrl::fromLocalFile(m_dir.filePath(QStringLiteral("none.pdf")))), -1);
+
+    // A merge: at the end.
+    QCOMPARE(doc.insertPages({url}, count), 2);
+    QCOMPARE(titles(*doc.engine()).mid(count - 1), QList<int>({count, 1, 2}));
+
+    // A file that isn't a PDF, or is locked: nothing changes.
+    const QString notPdf = m_dir.filePath(QStringLiteral("not.pdf"));
+    {
+        QFile file(notPdf);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("not a PDF");
+    }
+    QCOMPARE(doc.insertPages({url, QUrl::fromLocalFile(notPdf)}, 0), 0);
+    QVERIFY(doc.lastError().contains(QStringLiteral("not.pdf")));
+    QCOMPARE(doc.insertPages({QUrl::fromLocalFile(QStringLiteral(NOTEIT_TEST_DATA "/locked.pdf"))}, 0), 0);
+    QVERIFY(doc.lastError().contains(QStringLiteral("password")));
+    QCOMPARE(doc.pageCount(), count + 2);
+
+    QVERIFY(doc.save());
+    auto saved = reopen();
+    QCOMPARE(saved->pageCount(), count + 2);
+    QCOMPARE(saved->annotations(count).size(), 1);
+}
+
+void AnnotationsTest::documentCopiesAndPastesPages()
+{
+    // The clipboard itself is tested in tst_annotating (this test has no GUI): here, the
+    // PDF that copying makes, and pasting one.
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const int count = doc->pageCount();
+    QVERIFY(doc->addNote(3, QPointF(100, 100), kYellow, QStringLiteral("On page 4")) > 0);
+
+    // Pages 2 and 4, in document order whatever the order given.
+    const QByteArray pdf = doc->pagesAsPdf({3, 1});
+    QVERIFY(pdf.startsWith("%PDF"));
+    MuDocument::PageSource copied;
+    copied.data = pdf;
+    QString error;
+    QCOMPARE(doc->insertPages({copied}, 0, &error, "Paste"), 2);
+    QCOMPARE(doc->undoName(), QStringLiteral("Paste Pages"));
+    QCOMPARE(titles(*doc).mid(0, 4), QList<int>({2, 4, 1, 2}));
+    QCOMPARE(doc->annotations(1).size(), 1);
+    QCOMPARE(doc->annotations(1).first().contents, QStringLiteral("On page 4"));
+    // The original keeps its note (copying only reads it).
+    QCOMPARE(doc->annotations(5).size(), 1);
+    QCOMPARE(doc->annotations(5).first().contents, QStringLiteral("On page 4"));
+
+    // Into another document.
+    const QString other = m_dir.filePath(QStringLiteral("paste-target.pdf"));
+    QFile::remove(other);
+    QVERIFY(QFile::copy(kText, other));
+    QFile::setPermissions(other, QFile::ReadOwner | QFile::WriteOwner);
+    auto target = MuDocument::open(other, &error);
+    QVERIFY(target);
+    QCOMPARE(target->insertPages({copied}, count, &error, "Paste"), 2);
+    QCOMPARE(titles(*target).mid(count), QList<int>({2, 4}));
+
+    // Not a PDF: nothing changes.
+    MuDocument::PageSource junk;
+    junk.data = "not a PDF";
+    QCOMPARE(doc->insertPages({junk}, 0, &error, "Paste"), 0);
+    QVERIFY(error.contains(QStringLiteral("copied pages")));
+    QCOMPARE(doc->pageCount(), count + 2);
+
+    QVERIFY(doc->save(m_path, &error));
+    auto saved = reopen();
+    QCOMPARE(saved->pageCount(), count + 2);
+    QCOMPARE(saved->annotations(1).size(), 1);
+}
+
+void AnnotationsTest::parsesPageRanges()
+{
+    QCOMPARE(PdfDocument::parsePageRange(QStringLiteral("1–3, 7"), 7), (QVariantList{0, 1, 2, 6}));
+    QCOMPARE(PdfDocument::parsePageRange(QStringLiteral(" 3-1 "), 5), (QVariantList{2, 1, 0}));
+    QCOMPARE(PdfDocument::parsePageRange(QStringLiteral("2, 2, 1-2"), 5), (QVariantList{1, 0}));
+    for (const char *bad : {"0", "6", "2-", "a", "1-2-3", ""})
+        QVERIFY2(PdfDocument::parsePageRange(QString::fromLatin1(bad), 5).isEmpty(), bad);
 }
 
 void AnnotationsTest::documentListsAnnotations()

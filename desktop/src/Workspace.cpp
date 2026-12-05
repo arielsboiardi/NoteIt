@@ -2,6 +2,7 @@
 #include "Workspace.h"
 
 #include "PdfDocument.h"
+#include "engine/MuDocument.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -41,9 +42,9 @@ QVariant Workspace::data(const QModelIndex &index, int role) const
     case DocumentRole:
         return QVariant::fromValue(document);
     case TitleRole:
-        return QFileInfo(document->source().toLocalFile()).completeBaseName();
+        return document->fileName();
     case PathRole:
-        return document->source().toLocalFile();
+        return document->filePath();
     default:
         return {};
     }
@@ -72,7 +73,7 @@ PdfDocument *Workspace::currentDocument() const
 int Workspace::indexOf(const QString &path) const
 {
     for (int i = 0; i < m_documents.size(); ++i) {
-        if (canonical(m_documents[i]->source().toLocalFile()) == path)
+        if (!m_documents[i]->isUntitled() && canonical(m_documents[i]->source().toLocalFile()) == path)
             return i;
     }
     return -1;
@@ -105,13 +106,50 @@ void Workspace::open(const QUrl &url)
         return;
     }
 
+    m_recents.add(path);
+    addDocument(document);
+}
+
+bool Workspace::openPages(PdfDocument *source, const QVariantList &pages)
+{
+    if (!source || !source->engine())
+        return false;
+    QList<int> numbers;
+    for (const QVariant &page : pages)
+        numbers.append(page.toInt());
+    const QByteArray pdf = source->engine()->pagesAsPdf(numbers);
+    if (pdf.isEmpty())
+        return false;
+
+    // "Untitled", or "Untitled 2" and on beside other untitled tabs.
+    QStringList taken;
+    for (PdfDocument *document : std::as_const(m_documents)) {
+        if (document->isUntitled())
+            taken.append(document->fileName());
+    }
+    QString name = tr("Untitled");
+    for (int number = 2; taken.contains(name); ++number)
+        name = tr("Untitled %1").arg(number);
+
+    auto *document = new PdfDocument(this);
+    if (!document->openUntitled(pdf, name)) {
+        delete document;
+        return false;
+    }
+    addDocument(document);
+    return true;
+}
+
+void Workspace::addDocument(PdfDocument *document)
+{
     // Save As moves a document to another file: its tab, the recents and the session follow.
     connect(document, &PdfDocument::sourceChanged, this, [this, document] {
         const int row = int(m_documents.indexOf(document));
         if (row < 0)
             return;
         emit dataChanged(index(row), index(row), {TitleRole, PathRole});
-        m_recents.add(document->source().toLocalFile());
+        if (!document->isUntitled())
+            m_recents.add(document->source().toLocalFile());
         saveSession();
     });
 
@@ -120,7 +158,6 @@ void Workspace::open(const QUrl &url)
     m_documents.append(document);
     endInsertRows();
     emit countChanged();
-    m_recents.add(path);
     setCurrentIndex(row);
     saveSession();
 }
@@ -178,10 +215,14 @@ void Workspace::saveSession() const
 {
     if (m_restoring)
         return;
+    // Untitled tabs have no file to come back to.
     QStringList paths;
-    for (PdfDocument *document : m_documents)
-        paths.append(document->source().toLocalFile());
+    for (PdfDocument *document : m_documents) {
+        if (!document->isUntitled())
+            paths.append(document->source().toLocalFile());
+    }
+    const PdfDocument *current = currentDocument();
     QSettings settings;
     settings.setValue(kOpenTabs, paths);
-    settings.setValue(kActiveTab, m_current >= 0 ? paths.at(m_current) : QString());
+    settings.setValue(kActiveTab, current && !current->isUntitled() ? current->source().toLocalFile() : QString());
 }

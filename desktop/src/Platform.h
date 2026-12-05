@@ -31,6 +31,9 @@ public:
     static QString fileManagerName();
     static QString windowButtons();
     static bool nativeAlerts();
+    /// Lets "application/pdf" on the clipboard reach other apps as a PDF (macOS: as
+    /// com.adobe.pdf, what Preview and the Apple app copy pages as). Call before using it.
+    static void usePdfClipboard();
 
     /// Shows the system's alert and returns the index of the button clicked (0: the first,
     /// the default). `commandDIndex` gets ⌘D (Don't Save). -1 without nativeAlerts.

@@ -22,6 +22,11 @@ final class PDFFileDocument: ReferenceFileDocument {
         self.pdf = pdf
     }
 
+    /// A new document showing `pdf` (pages taken from another one).
+    init(pdf: PDFDocument) {
+        self.pdf = pdf
+    }
+
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents,
               let pdf = PDFDocument(data: data) else {

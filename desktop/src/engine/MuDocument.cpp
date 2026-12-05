@@ -9,6 +9,7 @@ extern "C" {
 }
 
 #include <QFile>
+#include <QFileInfo>
 #include <QMutexLocker>
 #include <QSaveFile>
 
@@ -72,6 +73,81 @@ pdf_document *pdfDocument(fz_context *ctx, fz_document *doc)
     return pdf;
 }
 
+/// Copies the annotations of `from` (a page of the graft map's source) to `to`, its copy:
+/// pdf_graft_mapped_page leaves them out. Each is copied key by key, leaving out what
+/// points elsewhere in the source (its page, popup, the annotation it replies to), which
+/// grafting would otherwise copy whole. Form fields (they belong to the source's form),
+/// popups (readers make their own) and links to the source's own pages (which aren't all
+/// coming along) stay behind. The source is only read.
+void graftAnnotations(fz_context *ctx, pdf_graft_map *map, pdf_document *dst, pdf_obj *from, pdf_obj *to)
+{
+    pdf_obj *annots = pdf_dict_get(ctx, from, PDF_NAME(Annots));
+    const int count = pdf_array_len(ctx, annots);
+    if (count == 0)
+        return;
+    pdf_obj *copies = pdf_dict_put_array(ctx, to, PDF_NAME(Annots), count);
+    for (int i = 0; i < count; ++i) {
+        pdf_obj *annot = pdf_array_get(ctx, annots, i);
+        pdf_obj *subtype = pdf_dict_get(ctx, annot, PDF_NAME(Subtype));
+        if (pdf_name_eq(ctx, subtype, PDF_NAME(Widget)) || pdf_name_eq(ctx, subtype, PDF_NAME(Popup)))
+            continue;
+        if (pdf_name_eq(ctx, subtype, PDF_NAME(Link))) {
+            pdf_obj *action = pdf_dict_get(ctx, annot, PDF_NAME(A));
+            if (pdf_dict_get(ctx, annot, PDF_NAME(Dest))
+                || pdf_name_eq(ctx, pdf_dict_get(ctx, action, PDF_NAME(S)), PDF_NAME(GoTo)))
+                continue;
+        }
+        pdf_obj *dict = pdf_new_dict(ctx, dst, pdf_dict_len(ctx, annot));
+        pdf_obj *copy = nullptr;
+        fz_try(ctx)
+        {
+            for (int k = 0; k < pdf_dict_len(ctx, annot); ++k) {
+                pdf_obj *key = pdf_dict_get_key(ctx, annot, k);
+                if (pdf_name_eq(ctx, key, PDF_NAME(P)) || pdf_name_eq(ctx, key, PDF_NAME(Popup))
+                    || pdf_name_eq(ctx, key, PDF_NAME(IRT)) || pdf_name_eq(ctx, key, PDF_NAME(Parent)))
+                    continue;
+                pdf_obj *value = pdf_graft_mapped_object(ctx, map, pdf_dict_get_val(ctx, annot, k));
+                pdf_dict_put_drop(ctx, dict, key, value);
+            }
+            pdf_dict_put(ctx, dict, PDF_NAME(P), to);
+            copy = pdf_add_object(ctx, dst, dict);
+            pdf_array_push(ctx, copies, copy);
+        }
+        fz_always(ctx)
+        {
+            pdf_drop_obj(ctx, copy);
+            pdf_drop_obj(ctx, dict);
+        }
+        fz_catch(ctx)
+            fz_rethrow(ctx);
+    }
+}
+
+/// Opens a PDF to take pages from: from a file or from memory. Throws on failure.
+pdf_document *openSource(fz_context *ctx, const MuDocument::PageSource &source)
+{
+    if (!source.path.isEmpty())
+        return pdf_open_document(ctx, source.path.toUtf8().constData());
+    fz_buffer *buffer = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(source.data.constData()),
+                                                       size_t(source.data.size()));
+    fz_stream *stream = nullptr;
+    pdf_document *pdf = nullptr;
+    fz_var(stream);
+    fz_try(ctx)
+    {
+        stream = fz_open_buffer(ctx, buffer);
+        pdf = pdf_open_document_with_stream(ctx, stream);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_stream(ctx, stream);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+    return pdf;
+}
+
 } // namespace
 
 fz_context *MuContext::forThisThread()
@@ -128,6 +204,47 @@ std::shared_ptr<MuDocument> MuDocument::open(const QString &path, QString *error
     result->m_doc = doc;
     result->m_locked = needsPassword != 0;
     if (!result->m_locked && !result->loadLayout(error))
+        return {};
+    return result;
+}
+
+std::shared_ptr<MuDocument> MuDocument::openData(const QByteArray &data, QString *error)
+{
+    fz_context *ctx = MuContext::forThisThread();
+    if (!ctx) {
+        *error = QStringLiteral("Could not start the PDF engine.");
+        return {};
+    }
+    fz_document *doc = nullptr;
+    fz_buffer *buffer = nullptr;
+    fz_stream *stream = nullptr;
+    fz_var(doc);
+    fz_var(buffer);
+    fz_var(stream);
+    fz_try(ctx)
+    {
+        buffer = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(data.constData()),
+                                                size_t(data.size()));
+        stream = fz_open_buffer(ctx, buffer);
+        doc = fz_open_document_with_stream(ctx, "application/pdf", stream);
+        if (pdf_document *pdf = pdf_specifics(ctx, doc))
+            pdf_enable_journal(ctx, pdf);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_stream(ctx, stream);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_document(ctx, doc);
+        *error = caught(ctx);
+        return {};
+    }
+
+    std::shared_ptr<MuDocument> result(new MuDocument);
+    result->m_doc = doc;
+    if (!result->loadLayout(error))
         return {};
     return result;
 }
@@ -191,14 +308,17 @@ bool MuDocument::readLayout(fz_context *ctx, QString *error)
     std::vector<QSizeF> sizes(std::size_t(std::max(count, 0)));
     std::vector<QPointF> origins(sizes.size());
     std::vector<int> rotations(sizes.size());
+    std::vector<int> objects(sizes.size());
     for (int i = 0; i < count; ++i) {
         fz_page *page = nullptr;
         fz_rect bounds = fz_empty_rect;
         int rotation = 0;
+        int object = 0;
         fz_var(page);
         fz_try(ctx)
         {
             if (pdf) {
+                object = pdf_to_num(ctx, pdf_lookup_page_obj(ctx, pdf, i));
                 rotation = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, pdf_lookup_page_obj(ctx, pdf, i), PDF_NAME(Rotate)));
                 // What fz_bound_page gives, without loading the page (its annotations
                 // and links): quick enough to do again after every undo.
@@ -221,10 +341,12 @@ bool MuDocument::readLayout(fz_context *ctx, QString *error)
         sizes[std::size_t(i)] = QSizeF(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
         origins[std::size_t(i)] = QPointF(bounds.x0, bounds.y0);
         rotations[std::size_t(i)] = rotation;
+        objects[std::size_t(i)] = object;
     }
 
-    // A square page turned keeps its size, but not where its text is.
-    if (sizes != m_sizes || origins != m_origins || rotations != m_rotations) {
+    // A square page turned keeps its size, but not where its text is; pages of one size
+    // rearranged keep every size.
+    if (sizes != m_sizes || origins != m_origins || rotations != m_rotations || objects != m_pageObjects) {
         ++m_layoutRevision;
         // Links are kept by page number, which may now be another page.
         m_links.clear();
@@ -232,6 +354,7 @@ bool MuDocument::readLayout(fz_context *ctx, QString *error)
     m_sizes = std::move(sizes);
     m_origins = std::move(origins);
     m_rotations = std::move(rotations);
+    m_pageObjects = std::move(objects);
     m_maxPageWidth = 0;
     for (const QSizeF &size : m_sizes)
         m_maxPageWidth = std::max(m_maxPageWidth, size.width());
@@ -2792,6 +2915,279 @@ bool MuDocument::deletePages(const QList<int> &indices)
             pdf_delete_page(ctx, pdf, index);
         return true;
     });
+}
+
+QList<int> MuDocument::movePages(const QList<int> &indices, int destination)
+{
+    const int count = pageCount();
+    std::vector<int> pages;
+    for (int index : indices) {
+        if (index >= 0 && index < count && std::find(pages.begin(), pages.end(), index) == pages.end())
+            pages.push_back(index);
+    }
+    std::sort(pages.begin(), pages.end());
+    destination = std::clamp(destination, 0, count);
+    // Where the first lands once the moving pages are out: past the pages before
+    // `destination` that stay.
+    const int at = destination - int(std::count_if(pages.begin(), pages.end(), [&](int p) { return p < destination; }));
+    QList<int> moved;
+    for (std::size_t k = 0; k < pages.size(); ++k)
+        moved.append(at + int(k));
+    // Already there, in that order: nothing to do.
+    bool unchanged = true;
+    for (std::size_t k = 0; k < pages.size(); ++k)
+        unchanged = unchanged && pages[k] == moved[qsizetype(k)];
+    if (pages.empty() || unchanged)
+        return {};
+
+    std::vector<pdf_obj *> objects(pages.size(), nullptr);
+    const char *name = pages.size() == 1 ? "Move Page" : "Move Pages";
+    const bool ok = editDocument(name, [&](fz_context *ctx, pdf_document *pdf) {
+        // The same page objects, taken out and put back: their annotations, and links
+        // and outline entries to them, come along.
+        int failed = 0;
+        fz_var(failed);
+        fz_try(ctx)
+        {
+            for (std::size_t k = 0; k < pages.size(); ++k)
+                objects[k] = pdf_keep_obj(ctx, pdf_lookup_page_obj(ctx, pdf, pages[k]));
+            for (std::size_t k = pages.size(); k-- > 0;)
+                pdf_delete_page(ctx, pdf, pages[k]);
+            for (std::size_t k = 0; k < pages.size(); ++k)
+                pdf_insert_page(ctx, pdf, at + int(k), objects[k]);
+        }
+        fz_always(ctx)
+        {
+            for (pdf_obj *object : objects)
+                pdf_drop_obj(ctx, object);
+        }
+        fz_catch(ctx)
+            failed = 1;
+        if (failed)
+            fz_rethrow(ctx);
+        return true;
+    });
+    return ok ? moved : QList<int>{};
+}
+
+bool MuDocument::insertBlankPage(int index)
+{
+    const int count = pageCount();
+    if (count == 0)
+        return false;
+    index = std::clamp(index, 0, count);
+    return editDocument("Insert Blank Page", [&](fz_context *ctx, pdf_document *pdf) {
+        pdf_obj *resources = nullptr;
+        fz_buffer *contents = nullptr;
+        pdf_obj *page = nullptr;
+        int failed = 0;
+        fz_var(resources);
+        fz_var(contents);
+        fz_var(page);
+        fz_var(failed);
+        fz_try(ctx)
+        {
+            // The visible box of the page it goes before (or the last), from the origin.
+            pdf_obj *model = pdf_lookup_page_obj(ctx, pdf, std::min(index, count - 1));
+            pdf_obj *box = pdf_dict_get_inheritable(ctx, model, PDF_NAME(CropBox));
+            if (!pdf_is_array(ctx, box))
+                box = pdf_dict_get_inheritable(ctx, model, PDF_NAME(MediaBox));
+            fz_rect rect = pdf_to_rect(ctx, box);
+            if (fz_is_empty_rect(rect))
+                rect = fz_make_rect(0, 0, 612, 792);
+            rect = fz_make_rect(0, 0, rect.x1 - rect.x0, rect.y1 - rect.y0);
+            const int rotation = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, model, PDF_NAME(Rotate)));
+            resources = pdf_new_dict(ctx, pdf, 1);
+            contents = fz_new_buffer(ctx, 1);
+            page = pdf_add_page(ctx, pdf, rect, rotation, resources, contents);
+            pdf_insert_page(ctx, pdf, index, page);
+        }
+        fz_always(ctx)
+        {
+            pdf_drop_obj(ctx, page);
+            fz_drop_buffer(ctx, contents);
+            pdf_drop_obj(ctx, resources);
+        }
+        fz_catch(ctx)
+            failed = 1;
+        if (failed)
+            fz_rethrow(ctx);
+        return true;
+    });
+}
+
+int MuDocument::insertPages(const QList<PageSource> &sourceList, int index, QString *error, const char *verb)
+{
+    fz_context *ctx = MuContext::forThisThread();
+    if (!ctx || !canAnnotate()) {
+        *error = QStringLiteral("Pages can only be added to a PDF.");
+        return 0;
+    }
+
+    // Open every source first: one that can't be used changes nothing.
+    std::vector<pdf_document *> sources;
+    std::vector<std::vector<int>> pageLists;
+    int total = 0;
+    for (const PageSource &entry : sourceList) {
+        const QString name = entry.path.isEmpty() ? QStringLiteral("The copied pages")
+                                                  : QStringLiteral("“%1”").arg(QFileInfo(entry.path).fileName());
+        pdf_document *source = nullptr;
+        int count = 0;
+        int locked = 0;
+        fz_var(source);
+        fz_try(ctx)
+        {
+            source = openSource(ctx, entry);
+            locked = pdf_needs_password(ctx, source);
+            if (!locked)
+                count = pdf_count_pages(ctx, source);
+        }
+        fz_catch(ctx)
+        {
+            qWarning("Could not open %s: %s", qPrintable(name), qPrintable(caught(ctx)));
+            *error = QStringLiteral("%1 couldn’t be read as a PDF.").arg(name);
+        }
+        if (source)
+            sources.push_back(source);
+        if (locked)
+            *error = QStringLiteral("%1 is password-protected. Open it and save an unlocked copy to insert its pages.").arg(name);
+        if (!source || locked)
+            break;
+        std::vector<int> pages;
+        for (int page : entry.pages) {
+            if (page < 0 || page >= count) {
+                *error = QStringLiteral("%1 has no page %2.").arg(name).arg(page + 1);
+                break;
+            }
+            pages.push_back(page);
+        }
+        if (!error->isEmpty())
+            break;
+        if (entry.pages.isEmpty()) {
+            for (int page = 0; page < count; ++page)
+                pages.push_back(page);
+        }
+        total += int(pages.size());
+        pageLists.push_back(std::move(pages));
+    }
+
+    bool ok = error->isEmpty() && pageLists.size() == std::size_t(sourceList.size()) && total > 0;
+    if (ok) {
+        const QByteArray name = QByteArray(verb) + (total == 1 ? " Page" : " Pages");
+        ok = editDocument(name.constData(), [&](fz_context *ctx, pdf_document *pdf) {
+            int at = std::clamp(index, 0, pdf_count_pages(ctx, pdf));
+            for (std::size_t s = 0; s < sources.size(); ++s) {
+                pdf_document *source = sources[s];
+                const std::vector<int> &pages = pageLists[s];
+                // A graft map per source, so objects its pages share (fonts, images) are
+                // copied once.
+                pdf_graft_map *map = pdf_new_graft_map(ctx, pdf);
+                int failed = 0;
+                fz_var(failed);
+                fz_try(ctx)
+                {
+                    for (int page : pages) {
+                        pdf_graft_mapped_page(ctx, map, at, source, page);
+                        graftAnnotations(ctx, map, pdf, pdf_lookup_page_obj(ctx, source, page),
+                                         pdf_lookup_page_obj(ctx, pdf, at));
+                        ++at;
+                    }
+                }
+                fz_always(ctx)
+                    pdf_drop_graft_map(ctx, map);
+                fz_catch(ctx)
+                    failed = 1;
+                if (failed)
+                    fz_rethrow(ctx);
+            }
+            return true;
+        });
+        if (!ok && error->isEmpty())
+            *error = QStringLiteral("The pages couldn’t be inserted.");
+    }
+    for (pdf_document *source : sources)
+        pdf_drop_document(ctx, source);
+    return ok ? total : 0;
+}
+
+QByteArray MuDocument::pagesAsPdf(const QList<int> &indices) const
+{
+    QMutexLocker lock(&m_mutex);
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *source = pdfDocument(ctx, m_doc);
+    std::vector<int> pages;
+    for (int index : indices) {
+        if (index >= 0 && index < int(m_sizes.size()) && std::find(pages.begin(), pages.end(), index) == pages.end())
+            pages.push_back(index);
+    }
+    std::sort(pages.begin(), pages.end());
+    if (!source || m_locked || pages.empty())
+        return {};
+
+    QByteArray result;
+    pdf_document *copy = nullptr;
+    pdf_graft_map *map = nullptr;
+    fz_buffer *buffer = nullptr;
+    fz_output *out = nullptr;
+    fz_var(copy);
+    fz_var(map);
+    fz_var(buffer);
+    fz_var(out);
+    fz_try(ctx)
+    {
+        copy = pdf_create_document(ctx);
+        map = pdf_new_graft_map(ctx, copy);
+        for (std::size_t k = 0; k < pages.size(); ++k) {
+            pdf_graft_mapped_page(ctx, map, -1, source, pages[k]);
+            graftAnnotations(ctx, map, copy, pdf_lookup_page_obj(ctx, source, pages[k]),
+                             pdf_lookup_page_obj(ctx, copy, int(k)));
+        }
+        buffer = fz_new_buffer(ctx, 64 * 1024);
+        out = fz_new_output_with_buffer(ctx, buffer);
+        pdf_write_options options = pdf_default_write_options;
+        options.do_compress = 1;
+        options.do_garbage = 1;
+        pdf_write_document(ctx, copy, out, &options);
+        fz_close_output(ctx, out);
+        unsigned char *bytes = nullptr;
+        const size_t size = fz_buffer_storage(ctx, buffer, &bytes);
+        result = QByteArray(reinterpret_cast<const char *>(bytes), qsizetype(size));
+    }
+    fz_always(ctx)
+    {
+        fz_drop_output(ctx, out);
+        fz_drop_buffer(ctx, buffer);
+        pdf_drop_graft_map(ctx, map);
+        pdf_drop_document(ctx, copy);
+    }
+    fz_catch(ctx)
+    {
+        qWarning("Could not copy the pages: %s", qPrintable(caught(ctx)));
+        result.clear();
+    }
+    return result;
+}
+
+int MuDocument::countPages(const QString &path)
+{
+    fz_context *ctx = MuContext::forThisThread();
+    if (!ctx)
+        return -1;
+    const QByteArray utf8Path = path.toUtf8();
+    pdf_document *pdf = nullptr;
+    int count = -1;
+    fz_var(pdf);
+    fz_var(count);
+    fz_try(ctx)
+    {
+        pdf = pdf_open_document(ctx, utf8Path.constData());
+        count = pdf_needs_password(ctx, pdf) ? -2 : pdf_count_pages(ctx, pdf);
+    }
+    fz_always(ctx)
+        pdf_drop_document(ctx, pdf);
+    fz_catch(ctx)
+        count = -1;
+    return count;
 }
 
 bool MuDocument::setAnnotationHidden(int index, int id, bool hidden)

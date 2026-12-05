@@ -130,13 +130,17 @@ private struct DocumentTab: View {
         .help(document.saveError.map { "Couldn't save: \($0)" } ?? helpText)
         .contextMenu {
             Button("Close Tab", action: close)
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([document.url]) }
+            Button("Show in Finder") {
+                if let url = document.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            .disabled(document.isUntitled)
         }
     }
 
     private var helpText: String {
-        guard document.protectsSignatures else { return document.url.path }
-        return document.url.path + "\nDigitally signed: changes are saved only when you choose Save (⌘S)."
+        guard let url = document.url else { return "Not saved yet: Save (⌘S) asks where to put it." }
+        guard document.protectsSignatures else { return url.path }
+        return url.path + "\nDigitally signed: changes are saved only when you choose Save (⌘S)."
     }
 
     /// × on hover; a dot while there are unsaved changes; a warning if saving failed.

@@ -221,6 +221,7 @@ Item {
                         color: {
                             const c = Qt.color(colourButton.style.color)
                             return colourButton.styleTool === "ink" || colourButton.styleTool === "area"
+                                   || colourButton.styleTool === "text"
                                 ? c : Qt.rgba(c.r, c.g, c.b, colourButton.style.opacity)
                         }
                         border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.2)

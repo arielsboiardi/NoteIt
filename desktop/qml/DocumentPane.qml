@@ -41,7 +41,8 @@ Item {
         { id: "strikeOut", title: qsTr("Strikethrough"), icon: "strikethrough" },
         { id: "ink", title: qsTr("Pen"), icon: "pencil" },
         { id: "note", title: qsTr("Note"), icon: "sticky-note" },
-        { id: "area", title: qsTr("Area"), icon: "square-dashed" }
+        { id: "area", title: qsTr("Area"), icon: "square-dashed" },
+        { id: "text", title: qsTr("Text"), icon: "type" }
     ]
 
     function isAnnotateTool(id) { return annotateTools.some(t => t.id === id) }

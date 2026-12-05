@@ -240,6 +240,7 @@ Item {
             case "ink": return "pencil"
             case "line": return "spline"
             case "area": return "square-dashed"
+            case "text": return "type"
             default: return "square"
             }
         }
@@ -315,7 +316,9 @@ Item {
         readonly property bool selected: view.selectedAnnotation !== null
                                          && view.selectedAnnotation.page === page
                                          && view.selectedAnnotation.id === item.id
-        readonly property bool isNote: item.kind === "note"
+        /// A sticky note's or a text box's text is the annotation itself, not a comment on it.
+        readonly property bool isNote: item.kind === "note" || item.kind === "text"
+        readonly property bool isTextBox: item.kind === "text"
         readonly property string contents: (item.contents || "").trim()
 
         height: rowColumn.implicitHeight + 14
@@ -440,7 +443,7 @@ Item {
                 topPadding: 2
                 bottomPadding: 2
                 wrapMode: TextEdit.Wrap
-                placeholderText: annotationRow.isNote ? qsTr("Note") : qsTr("Add a comment…")
+                placeholderText: annotationRow.isTextBox ? qsTr("Text") : annotationRow.isNote ? qsTr("Note") : qsTr("Add a comment…")
                 placeholderTextColor: Theme.tertiaryText
                 font.pixelSize: 12
                 font.italic: !annotationRow.isNote
@@ -449,8 +452,16 @@ Item {
 
                 function commit() {
                     const text = commentField.text.trim() === "" ? "" : commentField.text
-                    if (text !== (annotationRow.item.contents || ""))
-                        annotationRow.panel.document.setAnnotationContents(annotationRow.page, annotationRow.item.id, text)
+                    if (text === (annotationRow.item.contents || ""))
+                        return
+                    const doc = annotationRow.panel.document
+                    if (!annotationRow.isTextBox)
+                        doc.setAnnotationContents(annotationRow.page, annotationRow.item.id, text)
+                    // A text box's text is the box itself: laid out again, or, emptied, gone.
+                    else if (text === "")
+                        doc.removeAnnotation(annotationRow.page, annotationRow.item.id)
+                    else
+                        doc.setTextBoxText(annotationRow.page, annotationRow.item.id, text)
                 }
                 onVisibleChanged: if (visible) text = annotationRow.item.contents || ""
                 Component.onCompleted: text = annotationRow.item.contents || ""
@@ -458,6 +469,7 @@ Item {
                     if (activeFocus) {
                         // Not edited in two places: the card on the page closes.
                         annotationRow.view.closeNote()
+                        annotationRow.view.endTextEdit(true)
                         text = annotationRow.item.contents || ""
                     } else {
                         commit()

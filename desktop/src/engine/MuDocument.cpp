@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MuDocument.h"
 #include "Spline.h"
+#include "TextLayout.h"
 
 extern "C" {
 #include <mupdf/fitz.h>
@@ -287,17 +288,38 @@ fz_display_list *MuDocument::keepDisplayList(fz_context *ctx, int index, QString
 
     fz_page *page = nullptr;
     fz_display_list *list = nullptr;
+    fz_device *device = nullptr;
+    // The text box being typed in is left out: the editor shows its text.
+    const int hidden = m_hiddenFromDrawing.first == index ? m_hiddenFromDrawing.second : 0;
     fz_var(page);
     fz_var(list);
+    fz_var(device);
     fz_try(ctx)
     {
         page = fz_load_page(ctx, m_doc, index);
-        list = fz_new_display_list_from_page(ctx, page);
+        pdf_page *pdfPage = hidden ? pdf_page_from_fz_page(ctx, page) : nullptr;
+        if (!pdfPage) {
+            list = fz_new_display_list_from_page(ctx, page);
+        } else {
+            list = fz_new_display_list(ctx, fz_bound_page(ctx, page));
+            device = fz_new_list_device(ctx, list);
+            fz_run_page_contents(ctx, page, device, fz_identity, nullptr);
+            for (pdf_annot *a = pdf_first_annot(ctx, pdfPage); a; a = pdf_next_annot(ctx, a)) {
+                if (pdf_to_num(ctx, pdf_annot_obj(ctx, a)) != hidden)
+                    pdf_run_annot(ctx, a, device, fz_identity, nullptr);
+            }
+            fz_run_page_widgets(ctx, page, device, fz_identity, nullptr);
+            fz_close_device(ctx, device);
+        }
     }
     fz_always(ctx)
+    {
+        fz_drop_device(ctx, device);
         fz_drop_page(ctx, page);
+    }
     fz_catch(ctx)
     {
+        fz_drop_display_list(ctx, list);
         *error = caught(ctx);
         return nullptr;
     }
@@ -886,6 +908,7 @@ MuDocument::AnnotationKind kindOf(enum pdf_annot_type type)
     case PDF_ANNOT_LINE: // a straight Line: drawn and edited like the Pen's curves
         return MuDocument::AnnotationKind::Ink;
     case PDF_ANNOT_SQUARE: return MuDocument::AnnotationKind::Area;
+    case PDF_ANNOT_FREE_TEXT: return MuDocument::AnnotationKind::TextBox;
     default: return MuDocument::AnnotationKind::Other;
     }
 }
@@ -1620,6 +1643,232 @@ void writeLine(fz_context *ctx, pdf_annot *annot, LineShape &shape)
     }
 }
 
+// ---- Text boxes: typewriter text, as the Apple app writes it ----------------------
+//
+// A FreeText annotation (TextBox.swift in the Apple app): its font, size and colour in
+// /DA ("/Helvetica-Bold 14 Tf 0 g"), its alignment in /Q, its background in /C (none:
+// no background), no border, its text in /Contents, and /NoteItGrowsWithText true when
+// it grows with its text rather than wrapping to its width. Its size always fits its
+// text, laid out as PDFKit lays it out (see TextLayout.h).
+//
+// MuPDF's own drawing of FreeText has no bold or italic and lays out text its own way,
+// so a text box that changes is drawn here (TextLayout::content) instead; one that
+// doesn't, such as one from the Apple app, keeps the drawing it came with.
+
+constexpr char kGrowsWithText[] = "NoteItGrowsWithText";
+
+/// What a text box's dictionary says, read with C calls only (see readTextBox()).
+struct TextBoxFields
+{
+    char font[128] = {};
+    float size = 0;
+    int colorCount = 0;
+    float color[4] = {};
+    int quadding = 0;
+    int backgroundCount = 0;
+    float background[4] = {};
+    bool grows = false;
+};
+
+/// Reads a text box's fields. MuPDF errors propagate (call inside fz_try).
+void readTextBoxFields(fz_context *ctx, pdf_annot *annot, TextBoxFields *fields)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (pdf_annot_has_default_appearance(ctx, annot) && pdf_dict_get(ctx, obj, PDF_NAME(DA)))
+        pdf_annot_default_appearance_unmapped(ctx, annot, fields->font, int(sizeof fields->font), &fields->size,
+                                              &fields->colorCount, fields->color);
+    fields->quadding = pdf_annot_quadding(ctx, annot);
+    pdf_annot_color(ctx, annot, &fields->backgroundCount, fields->background);
+    pdf_obj *grows = pdf_dict_gets(ctx, obj, kGrowsWithText);
+    fields->grows = pdf_to_bool(ctx, grows) || pdf_to_int(ctx, grows) != 0;
+}
+
+MuDocument::TextStyle textStyleFrom(const TextBoxFields &fields)
+{
+    MuDocument::TextStyle style;
+    TextLayout::readFontName(fields.font, &style);
+    style.size = fields.size > 0 ? fields.size : 12;
+    style.color = fields.colorCount > 0 ? colorFrom(fields.colorCount, fields.color) : QColor(Qt::black);
+    style.align = fields.quadding == 1 ? MuDocument::TextAlign::Center
+                : fields.quadding == 2 ? MuDocument::TextAlign::Right : MuDocument::TextAlign::Left;
+    if (fields.backgroundCount > 0)
+        style.background = colorFrom(fields.backgroundCount, fields.background);
+    return style;
+}
+
+/// Writes a text box's style into its dictionary: font, size and colour (/DA), alignment
+/// and background. `font` is the name for /DA (TextLayout::fileFontName).
+void putTextStyle(fz_context *ctx, pdf_annot *annot, const char *font, float size, const float color[3],
+                  int quadding, const float *background)
+{
+    pdf_set_annot_default_appearance(ctx, annot, font, size, 3, color);
+    pdf_set_annot_quadding(ctx, annot, quadding);
+    if (background)
+        pdf_set_annot_color(ctx, annot, 3, background);
+    else
+        pdf_dict_del(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(C));
+    // No border (the Apple app's text boxes have none).
+    pdf_set_annot_border_width(ctx, annot, 0);
+    pdf_annot_request_resynthesis(ctx, annot);
+}
+
+void putGrowsWithText(fz_context *ctx, pdf_annot *annot, bool grows)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    if (grows)
+        pdf_dict_puts_drop(ctx, obj, kGrowsWithText, PDF_TRUE);
+    else
+        pdf_dict_dels(ctx, obj, kGrowsWithText);
+}
+
+int quaddingOf(MuDocument::TextAlign align)
+{
+    return align == MuDocument::TextAlign::Center ? 1 : align == MuDocument::TextAlign::Right ? 2 : 0;
+}
+
+/// Draws a text box (see above). MuPDF errors propagate, once the C++ objects here are gone.
+void drawTextBox(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
+{
+    bool failed = false;
+    {
+        TextBoxFields fields;
+        const char *contents = nullptr;
+        fz_rect rect = fz_empty_rect;
+        fz_var(contents);
+        fz_try(ctx)
+        {
+            readTextBoxFields(ctx, annot, &fields);
+            contents = pdf_annot_contents(ctx, annot);
+            rect = pdf_dict_get_rect(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(Rect));
+        }
+        fz_catch(ctx)
+            failed = true;
+        const MuDocument::TextStyle style = textStyleFrom(fields);
+        const float width = rect.x1 - rect.x0, height = rect.y1 - rect.y0;
+        TextLayout::Drawing drawing;
+        if (!failed)
+            TextLayout::lay(ctx, QString::fromUtf8(contents ? contents : ""), style, fields.grows ? 0 : width, &drawing);
+        // Drawn in the box as it is.
+        drawing.width = width;
+        drawing.height = height;
+        const std::string stream = TextLayout::content(drawing, style);
+        const char *standard = TextLayout::fontName(style);
+        const int cjk = drawing.cjk;
+        const bool serif = style.family == MuDocument::TextFamily::Serif;
+        const int embeddedCount = int(drawing.fonts.size());
+        fz_font **embedded = drawing.fonts.data();
+        // Each embedded font's glyphs (with glyph 0, which a font must keep), to embed only
+        // those; and the cut-down fonts, made below.
+        std::vector<std::vector<int>> used(static_cast<std::size_t>(embeddedCount));
+        std::vector<int *> usedGlyphs;
+        std::vector<int> usedCounts;
+        std::vector<std::string> toUnicodeStore;
+        for (std::size_t i = 0; i < used.size(); ++i) {
+            std::vector<int> &glyphs = used[i];
+            glyphs.push_back(0);
+            if (i < drawing.glyphs.size())
+                for (const auto &[glyph, c] : drawing.glyphs[i])
+                    if (glyph != 0)
+                        glyphs.push_back(glyph);
+            toUnicodeStore.push_back(TextLayout::toUnicode(drawing, i));
+            usedGlyphs.push_back(glyphs.data());
+            usedCounts.push_back(int(glyphs.size()));
+        }
+        std::vector<fz_font *> subsetStore(std::size_t(embeddedCount), nullptr);
+        fz_font **subsets = subsetStore.data();
+        int **glyphLists = usedGlyphs.data();
+        const std::string *toUnicodes = toUnicodeStore.data();
+        const int *glyphCounts = usedCounts.data();
+
+        fz_buffer *buffer = nullptr;
+        pdf_obj *res = nullptr, *form = nullptr;
+        fz_font *cjkFont = nullptr;
+        fz_var(buffer);
+        fz_var(res);
+        fz_var(form);
+        fz_var(cjkFont);
+        if (!failed) {
+            fz_try(ctx)
+            {
+                buffer = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(stream.data()),
+                                                        stream.size());
+                res = pdf_new_dict(ctx, pdf, 1);
+                pdf_obj *fonts = pdf_dict_put_dict(ctx, res, PDF_NAME(Font), 4);
+                // The standard font, by name: every reader has it.
+                pdf_obj *font = pdf_dict_put_dict(ctx, fonts, PDF_NAME(F), 4);
+                pdf_dict_put(ctx, font, PDF_NAME(Type), PDF_NAME(Font));
+                pdf_dict_put(ctx, font, PDF_NAME(Subtype), PDF_NAME(Type1));
+                pdf_dict_put_name(ctx, font, PDF_NAME(BaseFont), standard);
+                pdf_dict_put(ctx, font, PDF_NAME(Encoding), PDF_NAME(WinAnsiEncoding));
+                if (cjk >= 0) {
+                    cjkFont = fz_new_cjk_font(ctx, cjk);
+                    pdf_dict_puts_drop(ctx, fonts, "CJK", pdf_add_cjk_font(ctx, pdf, cjkFont, cjk, 0, serif));
+                }
+                for (int i = 0; i < embeddedCount; ++i) {
+                    char name[16];
+                    fz_snprintf(name, sizeof name, "E%d", i);
+                    // A TrueType font cut down to the glyphs drawn (same glyph numbers): an
+                    // installed font can be large. Others whole.
+                    fz_font *font = embedded[i];
+                    fz_buffer *data = font->buffer;
+                    unsigned char *bytes = nullptr;
+                    const size_t length = data ? fz_buffer_storage(ctx, data, &bytes) : 0;
+                    const bool trueType = length > 4
+                        && ((bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0)
+                            || memcmp(bytes, "true", 4) == 0);
+                    if (trueType) {
+                        fz_buffer *cut = nullptr;
+                        fz_var(cut);
+                        fz_try(ctx)
+                        {
+                            cut = fz_subset_ttf_for_gids(ctx, data, glyphLists[i], glyphCounts[i], 0, 1);
+                            subsets[i] = fz_new_font_from_buffer(ctx, font->name, cut, 0, 0);
+                        }
+                        fz_always(ctx)
+                            fz_drop_buffer(ctx, cut);
+                        fz_catch(ctx)
+                            subsets[i] = nullptr;
+                        if (subsets[i])
+                            font = subsets[i];
+                    }
+                    pdf_obj *added = pdf_add_cid_font(ctx, pdf, font);
+                    pdf_dict_puts_drop(ctx, fonts, name, added);
+                    // What text the glyphs are (for copying it), where MuPDF couldn't say:
+                    // a cut-down font has no character map of its own.
+                    if (!pdf_dict_get(ctx, added, PDF_NAME(ToUnicode))) {
+                        fz_buffer *cmap = fz_new_buffer_from_copied_data(
+                            ctx, reinterpret_cast<const unsigned char *>(toUnicodes[i].data()), toUnicodes[i].size());
+                        fz_try(ctx)
+                            pdf_dict_put_drop(ctx, added, PDF_NAME(ToUnicode), pdf_add_stream(ctx, pdf, cmap, nullptr, 0));
+                        fz_always(ctx)
+                            fz_drop_buffer(ctx, cmap);
+                        fz_catch(ctx)
+                            fz_rethrow(ctx);
+                    }
+                }
+                form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, width, height), fz_identity, res, buffer);
+                pdf_obj *ap = pdf_dict_put_dict(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(AP), 1);
+                pdf_dict_put(ctx, ap, PDF_NAME(N), form);
+                pdf_set_annot_resynthesised(ctx, annot);
+            }
+            fz_always(ctx)
+            {
+                pdf_drop_obj(ctx, form);
+                pdf_drop_obj(ctx, res);
+                fz_drop_buffer(ctx, buffer);
+                fz_drop_font(ctx, cjkFont);
+                for (int i = 0; i < embeddedCount; ++i)
+                    fz_drop_font(ctx, subsets[i]);
+            }
+            fz_catch(ctx)
+                failed = true;
+        }
+        TextLayout::release(ctx, &drawing);
+    }
+    if (failed)
+        fz_throw(ctx, FZ_ERROR_GENERIC, "could not draw a text box");
+}
+
 } // namespace
 
 std::optional<MuDocument::Annotation> MuDocument::annotation(int index, int id) const
@@ -1681,6 +1930,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         bool straight = false;
         fz_point lineStart = {}, lineEnd = {};
         bool startArrow = false, endArrow = false;
+        TextBoxFields textFields;
         fz_rect pdfRect = fz_empty_rect;
         fz_matrix ctm = fz_identity;
         int id = 0;
@@ -1730,6 +1980,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                     startArrow = start != PDF_ANNOT_LE_NONE;
                     endArrow = end != PDF_ANNOT_LE_NONE;
                 }
+                if (type == PDF_ANNOT_FREE_TEXT)
+                    readTextBoxFields(ctx, annot, &textFields);
             }
         }
         fz_catch(ctx)
@@ -1824,6 +2076,13 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 item.startArrow = startArrow;
                 item.endArrow = endArrow;
             }
+            if (item.kind == AnnotationKind::TextBox) {
+                // Its colour is its text's; /C is its background.
+                item.text = textStyleFrom(textFields);
+                item.color = item.text.color;
+                item.width = 0;
+                item.growsWithText = textFields.grows;
+            }
             result.append(item);
         }
 
@@ -1903,6 +2162,11 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
         // `edit` makes MuPDF calls only: no C++ objects that a MuPDF error would skip.
         ok = edit(ctx, page);
         if (ok) {
+            // Text boxes that changed are drawn here, not by MuPDF.
+            for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+                if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT && pdf_annot_needs_resynthesis(ctx, a))
+                    drawTextBox(ctx, pdf, a);
+            }
             pdf_update_page(ctx, page);
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
                 if (isArea(ctx, a)) {
@@ -2101,6 +2365,141 @@ int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, co
     return id;
 }
 
+QSizeF MuDocument::textBoxSize(const QString &text, const TextStyle &style, qreal width)
+{
+    fz_context *ctx = MuContext::forThisThread();
+    TextLayout::Drawing drawing;
+    TextLayout::lay(ctx, text, style, width, &drawing);
+    TextLayout::release(ctx, &drawing);
+    return QSizeF(drawing.width, drawing.height);
+}
+
+qreal MuDocument::textLineHeight(const TextStyle &style) { return TextLayout::lineHeight(style); }
+qreal MuDocument::textBaseline(const TextStyle &style) { return TextLayout::ascent(style); }
+
+void MuDocument::setFontFinder(std::function<QByteArray(const QString &postScriptName)> finder)
+{
+    TextLayout::setFontFinder(std::move(finder));
+}
+
+QList<QByteArray> MuDocument::standardFontFiles()
+{
+    QList<QByteArray> files;
+    fz_context *ctx = MuContext::forThisThread();
+    if (!ctx)
+        return files;
+    for (const char *name : {"Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+                             "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
+                             "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"}) {
+        int size = 0;
+        // Copied: Qt mixes up fonts registered from memory it doesn't own.
+        const unsigned char *data = fz_lookup_base14_font(ctx, name, &size);
+        if (data && size > 0)
+            files.append(QByteArray(reinterpret_cast<const char *>(data), size));
+    }
+    return files;
+}
+
+int MuDocument::addTextBox(int index, QPointF topLeft, qreal width, const TextStyle &style, const QString &text)
+{
+    const QSizeF size = textBoxSize(text, style, width);
+    const fz_rect rect = fzRect(QRectF(topLeft, size), origin(index));
+    const QByteArray font = TextLayout::fileFontName(style);
+    const QByteArray utf8 = text.toUtf8();
+    const Rgb colour = rgbOf(style.color.isValid() ? style.color : QColor(Qt::black));
+    const Rgb background = rgbOf(style.background);
+    const bool hasBackground = style.background.isValid();
+    const int quadding = quaddingOf(style.align);
+    const float fontSize = float(style.size);
+
+    int id = 0;
+    editPage(index, "Add Text Box", [&](fz_context *ctx, pdf_page *page) {
+        pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_FREE_TEXT);
+        pdf_set_annot_rect(ctx, annot, rect);
+        putTextStyle(ctx, annot, font.constData(), fontSize, colour.c, quadding, hasBackground ? background.c : nullptr);
+        putGrowsWithText(ctx, annot, width <= 0);
+        pdf_set_annot_contents(ctx, annot, utf8.constData());
+        pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
+        id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
+        pdf_drop_annot(ctx, annot);
+        return true;
+    });
+    return id;
+}
+
+namespace {
+
+/// A text box's rectangle fitted to `text` in `style`, its top-left corner kept.
+QRectF fittedTextBox(const MuDocument::Annotation &box, const QString &text, const MuDocument::TextStyle &style,
+                     bool grows)
+{
+    const QSizeF size = MuDocument::textBoxSize(text, style, grows ? 0 : box.rect.width());
+    return QRectF(box.rect.topLeft(), size);
+}
+
+} // namespace
+
+bool MuDocument::setTextBoxText(int index, int id, const QString &text, const char *name)
+{
+    const std::optional<Annotation> box = annotation(index, id);
+    if (!box || box->kind != AnnotationKind::TextBox)
+        return false;
+    const fz_rect rect = fzRect(fittedTextBox(*box, text, box->text, box->growsWithText), origin(index));
+    const QByteArray utf8 = text.toUtf8();
+    return editAnnotation(index, id, name, [&](fz_context *ctx, pdf_annot *annot) {
+        pdf_set_annot_contents(ctx, annot, utf8.constData());
+        pdf_set_annot_rect(ctx, annot, rect);
+        pdf_annot_request_resynthesis(ctx, annot);
+    });
+}
+
+bool MuDocument::setTextBoxStyle(int index, int id, const TextStyle &style)
+{
+    const std::optional<Annotation> box = annotation(index, id);
+    if (!box || box->kind != AnnotationKind::TextBox)
+        return false;
+    const fz_rect rect = fzRect(fittedTextBox(*box, box->contents, style, box->growsWithText), origin(index));
+    const QByteArray font = TextLayout::fileFontName(style);
+    const Rgb colour = rgbOf(style.color.isValid() ? style.color : QColor(Qt::black));
+    const Rgb background = rgbOf(style.background);
+    const bool hasBackground = style.background.isValid();
+    const int quadding = quaddingOf(style.align);
+    const float fontSize = float(style.size);
+    return editAnnotation(index, id, "Change Text Style", [&](fz_context *ctx, pdf_annot *annot) {
+        putTextStyle(ctx, annot, font.constData(), fontSize, colour.c, quadding, hasBackground ? background.c : nullptr);
+        pdf_set_annot_rect(ctx, annot, rect);
+    });
+}
+
+bool MuDocument::setTextBoxWidth(int index, int id, qreal left, qreal width)
+{
+    const std::optional<Annotation> box = annotation(index, id);
+    if (!box || box->kind != AnnotationKind::TextBox || width <= 0)
+        return false;
+    Annotation resized = *box;
+    resized.rect = QRectF(left, box->rect.top(), width, box->rect.height());
+    const fz_rect rect = fzRect(fittedTextBox(resized, box->contents, box->text, false), origin(index));
+    return editAnnotation(index, id, "Resize", [&](fz_context *ctx, pdf_annot *annot) {
+        putGrowsWithText(ctx, annot, false);
+        pdf_set_annot_rect(ctx, annot, rect);
+        pdf_annot_request_resynthesis(ctx, annot);
+    });
+}
+
+void MuDocument::setHiddenFromDrawing(int index, int id)
+{
+    QMutexLocker textLock(&m_textMutex);
+    QMutexLocker lock(&m_mutex);
+    if (m_hiddenFromDrawing == std::make_pair(index, id))
+        return;
+    const int before = m_hiddenFromDrawing.first;
+    m_hiddenFromDrawing = {index, id};
+    if (before >= 0)
+        pageChanged(before);
+    if (index >= 0 && index != before)
+        pageChanged(index);
+}
+
 bool MuDocument::setLinePoints(int index, int id, const QList<QPointF> &points, bool closed, const char *name)
 {
     const std::optional<Annotation> line = annotation(index, id);
@@ -2127,6 +2526,15 @@ bool MuDocument::setAnnotationColor(int index, int id, const QColor &color)
 {
     const Rgb rgb = rgbOf(color);
     return editAnnotation(index, id, "Change Colour", [&](fz_context *ctx, pdf_annot *annot) {
+        // A text box's colour is its text's (/C is its background).
+        if (pdf_annot_type(ctx, annot) == PDF_ANNOT_FREE_TEXT) {
+            char font[128] = {};
+            float size = 12, old[4];
+            int n = 0;
+            pdf_annot_default_appearance_unmapped(ctx, annot, font, int(sizeof font), &size, &n, old);
+            pdf_set_annot_default_appearance(ctx, annot, font[0] ? font : "Helvetica", size, 3, rgb.c);
+            return;
+        }
         // A fill in the old colour takes the new one too; a fill of its own keeps it.
         const bool fillFollows = isArea(ctx, annot) && isFilled(ctx, annot) && fillFollowsOutline(ctx, annot);
         pdf_set_annot_color(ctx, annot, 3, rgb.c);

@@ -11,9 +11,10 @@ Popup {
     property string tool
     property string title
     readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(tool)
-    readonly property bool allowsOpacity: tool !== "ink" && tool !== "area"
+    readonly property bool allowsOpacity: tool !== "ink" && tool !== "area" && tool !== "text"
+    readonly property var presets: Theme.colorsFor(tool)
     readonly property bool isPreset: (!allowsOpacity || style.opacity >= 0.999)
-        && Theme.markupColors.some(c => String(c.color).toLowerCase() === String(style.color).toLowerCase())
+        && presets.some(c => String(c.color).toLowerCase() === String(style.color).toLowerCase())
 
     padding: 14
     background: Rectangle {
@@ -35,7 +36,7 @@ Popup {
         Row {
             spacing: 10
             Repeater {
-                model: Theme.markupColors
+                model: popup.presets
                 AbstractButton {
                     required property var modelData
                     width: 24

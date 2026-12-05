@@ -63,6 +63,15 @@ mutool create -o columns.pdf "$work/columns.txt"
 #              opacity (in the drawing, and in NoteIt's keys): a red area filled from
 #              (100,128) to (300,168) with its outline at 60% and its fill at 50%, and a
 #              highlight at 40% from (100,240) to (300,260).
+# apple-textboxes.pdf is not made here either: PDFKit saved it, with the Apple app's
+#              text box layout (TextBoxLayout) and no author, as six FreeText
+#              annotations, their top-left corners at x = 100 and, from the top,
+#              100: "Hello, world", Helvetica 14, growing;
+#              160: "The quick brown fox…", Times-Bold 18, 200 wide, centred, red on yellow;
+#              300: "Line one\nLine two", Courier-Oblique 12, growing, right-aligned, blue;
+#              380: "日本語のテキスト", Helvetica 14, growing;
+#              440: "Avenir", AvenirNext-Bold 16, growing;
+#              500: "Ελληνικά café", Helvetica-BoldOblique 14, growing.
 cat > "$work/outline.pdf" <<'PDF'
 %PDF-1.7
 1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >> endobj

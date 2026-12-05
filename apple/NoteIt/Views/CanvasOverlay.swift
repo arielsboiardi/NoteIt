@@ -353,6 +353,8 @@ private struct AnnotationBar: View {
             } else if annotation.supportsWidth {
                 LineStyleButton(
                     width: annotation.lineWidth, dash: annotation.lineDash, opacity: Double(annotation.opacity),
+                    // An open Line can have arrows; a drawing or a closed Line can't.
+                    arrows: annotation.isSpline && !annotation.splineIsClosed ? annotation.lineArrows : nil,
                     onWidth: { width in
                         editor.edit(annotation, actionName: "Change Thickness") { $0.changeLineWidth(width) }
                     },
@@ -361,6 +363,12 @@ private struct AnnotationBar: View {
                     },
                     onOpacity: { opacity in
                         editor.edit(annotation, actionName: "Change Opacity") { $0.setOpacity(opacity) }
+                    },
+                    onArrows: { arrows in
+                        guard let points = annotation.splinePoints else { return }
+                        editor.edit(annotation, actionName: "Change Arrows") {
+                            AnnotationFactory.setSpline(points, arrows: arrows, of: $0)
+                        }
                     })
             }
             #endif

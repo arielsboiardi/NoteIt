@@ -2,15 +2,20 @@ import PDFKit
 import SwiftUI
 
 /// A line's thickness (presets or any value), dashes and opacity: for a drawing, a Line or
-/// an area's outline, in the toolbar and in a selected annotation's bar. Shows the values
-/// given and reports choices (a slider when it's let go, so a drag is one change).
+/// an area's outline, in the toolbar and in a selected annotation's bar; and an open Line's
+/// arrows. Shows the values given and reports choices (a slider when it's let go, so a
+/// drag is one change).
 struct LineStyleControls: View {
     var width: CGFloat
     var dash: LineDash
     var opacity: Double
+    /// Nil: no arrows to choose (a drawing, an area, a closed Line). Only a solid line has
+    /// them: the row shows while the style is Solid.
+    var arrows: LineArrows? = nil
     var onWidth: (CGFloat) -> Void
     var onDash: (LineDash) -> Void
     var onOpacity: (Double) -> Void
+    var onArrows: (LineArrows) -> Void = { _ in }
 
     static let widthPresets: [CGFloat] = [1, 2, 4, 8]
     static let widthRange: ClosedRange<CGFloat> = 0.25...50
@@ -48,9 +53,43 @@ struct LineStyleControls: View {
                 }
             }
 
+            if let arrows, dash == .solid {
+                SectionLabel("Arrows")
+                HStack(spacing: 4) {
+                    ForEach(LineArrows.allCases) { choice in
+                        Button { onArrows(choice) } label: { ArrowsIcon(arrows: choice).frame(width: 34, height: 20) }
+                            .buttonStyle(.chrome(active: arrows == choice))
+                            .help(choice.title)
+                    }
+                }
+            }
+
             SectionLabel("Opacity")
             PercentSlider(value: opacity, onCommit: onOpacity)
         }
+    }
+}
+
+/// A short line with the arrowheads `arrows` puts on it.
+struct ArrowsIcon: View {
+    let arrows: LineArrows
+
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 4, y: 10))
+            path.addLine(to: CGPoint(x: 30, y: 10))
+            if arrows.atStart {
+                path.move(to: CGPoint(x: 9, y: 6))
+                path.addLine(to: CGPoint(x: 4, y: 10))
+                path.addLine(to: CGPoint(x: 9, y: 14))
+            }
+            if arrows.atEnd {
+                path.move(to: CGPoint(x: 25, y: 6))
+                path.addLine(to: CGPoint(x: 30, y: 10))
+                path.addLine(to: CGPoint(x: 25, y: 14))
+            }
+        }
+        .stroke(Color.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
     }
 }
 
@@ -59,9 +98,11 @@ struct LineStyleButton: View {
     var width: CGFloat
     var dash: LineDash
     var opacity: Double
+    var arrows: LineArrows? = nil
     var onWidth: (CGFloat) -> Void
     var onDash: (LineDash) -> Void
     var onOpacity: (Double) -> Void
+    var onArrows: (LineArrows) -> Void = { _ in }
     @State private var shows = false
 
     var body: some View {
@@ -69,8 +110,8 @@ struct LineStyleButton: View {
             .buttonStyle(.chrome(active: shows))
             .help("Line style")
             .dropDown(isPresented: $shows) {
-                LineStyleControls(width: width, dash: dash, opacity: opacity,
-                                  onWidth: onWidth, onDash: onDash, onOpacity: onOpacity)
+                LineStyleControls(width: width, dash: dash, opacity: opacity, arrows: arrows,
+                                  onWidth: onWidth, onDash: onDash, onOpacity: onOpacity, onArrows: onArrows)
                     .padding(14)
             }
     }

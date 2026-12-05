@@ -162,10 +162,16 @@ public:
                             bool filled = false, qreal fillOpacity = 0.5, const QString &dash = {},
                             const QColor &fillColor = {});
     /// A Line: a smooth curve through `points` (two or more), closed into a loop or not.
+    /// `arrows`: "none", "end", "start" or "both" (an open Line only).
     Q_INVOKABLE int addLine(int page, const QVariantList &points, bool closed, const QColor &color, qreal lineWidth,
-                            qreal opacity = 1, const QString &dash = {});
+                            qreal opacity = 1, const QString &dash = {}, const QString &arrows = {});
     /// Redraws a Line through new points. `name` names the undo step ("Move Point"…).
     Q_INVOKABLE bool setLinePoints(int page, int id, const QVariantList &points, bool closed, const QString &name);
+    /// An open Line's arrowheads: "none", "end", "start" or "both".
+    Q_INVOKABLE bool setLineArrows(int page, int id, const QString &arrows);
+    /// What a Line through `points` draws, as polylines: the curve, then its arrowheads.
+    Q_INVOKABLE QVariantList lineStrokes(const QVariantList &points, bool closed, const QString &arrows,
+                                         qreal lineWidth) const;
     /// The curve through `points` as a polyline to draw, and the middle of each of its
     /// spans (where a point can be pulled out to bend it): see Spline.h.
     Q_INVOKABLE QVariantList splineSamples(const QVariantList &points, bool closed) const;

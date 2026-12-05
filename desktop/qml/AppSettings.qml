@@ -80,7 +80,7 @@ QtObject {
         highlight: { color: "#ffd11a", width: 1, opacity: 1 },
         underline: { color: "#3385fa", width: 1, opacity: 1 },
         strikeOut: { color: "#eb3833", width: 1, opacity: 1 },
-        ink: { color: "#3385fa", width: 2, opacity: 1, dash: "solid" },
+        ink: { color: "#3385fa", width: 2, opacity: 1, dash: "solid", arrows: "none" },
         note: { color: "#ffd11a", width: 1, opacity: 1 },
         area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5,
                 fillColor: "" }

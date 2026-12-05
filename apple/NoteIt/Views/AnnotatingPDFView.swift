@@ -184,7 +184,7 @@ final class AnnotatingPDFView: PDFView {
     func ownAnnotation(at viewPoint: CGPoint) -> PDFAnnotation? {
         guard let annotation = userAnnotation(at: viewPoint) else { return nil }
         switch tool {
-        case .ink: return annotation.subtypeName == "Ink" ? annotation : nil
+        case .ink: return annotation.subtypeName == "Ink" || annotation.isSpline ? annotation : nil
         case .area: return annotation.isArea ? annotation : nil
         default: return nil
         }
@@ -437,7 +437,7 @@ final class AnnotatingPDFView: PDFView {
         }
         let style = editor.style(for: .ink)
         if points.count > 1,
-           let preview = AnnotationFactory.line(through: points, closed: closing,
+           let preview = AnnotationFactory.line(through: points, closed: closing, arrows: style.lineArrows,
                                                 color: style.platformColor, width: style.width) {
             draft.page.addAnnotation(preview)
             linePreview = preview

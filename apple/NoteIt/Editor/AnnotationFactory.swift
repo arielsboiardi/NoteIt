@@ -158,36 +158,98 @@ enum AnnotationFactory {
     }
 
     /// A smooth line through `points` (page coordinates) whose points can be moved later.
-    static func line(through points: [CGPoint], closed: Bool = false, color: PlatformColor,
-                     width: CGFloat) -> PDFAnnotation? {
+    /// Two points make a straight line: a standard PDF Line annotation.
+    static func line(through points: [CGPoint], closed: Bool = false, arrows: LineArrows = .none,
+                     color: PlatformColor, width: CGFloat) -> PDFAnnotation? {
         guard let annotation = ink(points: points, color: color, width: width) else { return nil }
-        setSpline(points, closed: closed, of: annotation)
+        setSpline(points, closed: closed, arrows: arrows, of: annotation)
         return annotation
     }
 
-    /// Redraws a Line through new points (page coordinates), closed or open (unless
-    /// given, as it was; a closed Line needs three points).
-    static func setSpline(_ points: [CGPoint], closed: Bool? = nil, of annotation: PDFAnnotation) {
+    /// Redraws a Line through new points (page coordinates), closed or open, with or
+    /// without arrowheads (unless given, as it was; a closed Line needs three points and
+    /// has no arrows).
+    ///
+    /// Two points make it straight, and then it's a standard PDF Line annotation (its ends
+    /// in /L, its arrows in /LE), so other apps treat it as the line it is and can edit
+    /// it. More make it a curve, an Ink annotation: other readers draw its stroke (and its
+    /// arrowheads, drawn in), and NoteIt keeps the points to edit it again. The same
+    /// annotation changes kind in place, so it stays selected and undo restores it.
+    static func setSpline(_ points: [CGPoint], closed: Bool? = nil, arrows: LineArrows? = nil,
+                          of annotation: PDFAnnotation) {
         guard !points.isEmpty else { return }
         let isClosed = (closed ?? annotation.splineIsClosed) && points.count > 2
-        setStroke(Spline.samples(through: points, closed: isClosed), of: annotation)
+        let arrows = isClosed ? .none : (arrows ?? annotation.lineArrows)
+        if points.count == 2 {
+            setStraight(from: points[0], to: points[1], arrows: arrows, of: annotation)
+            return
+        }
+        // A curve: an Ink annotation.
+        if annotation.subtypeName != "Ink" {
+            annotation.removeValue(forAnnotationKey: .linePoints)
+            annotation.removeValue(forAnnotationKey: .lineEndings)
+            annotation.type = "Ink"
+        }
+        setStrokes(Spline.strokes(through: points, closed: isClosed, arrows: arrows, width: annotation.lineWidth),
+                   of: annotation)
         if isClosed {
             annotation.setValue(NSNumber(value: true), forAnnotationKey: .splineClosed)
         } else {
             annotation.removeValue(forAnnotationKey: .splineClosed)
+        }
+        if arrows == .none {
+            annotation.removeValue(forAnnotationKey: .noteItLineEndings)
+        } else {
+            let names = [arrows.atStart, arrows.atEnd].map { $0 ? "OpenArrow" : "None" }
+            annotation.setValue(names as NSArray, forAnnotationKey: .noteItLineEndings)
         }
         let origin = annotation.bounds.origin
         let values = points.flatMap { [$0.x - origin.x, $0.y - origin.y] }
         annotation.setValue(values.map { NSNumber(value: Double($0)) } as NSArray, forAnnotationKey: .splinePoints)
     }
 
+    /// Makes a Line straight from `start` to `end` (page coordinates): a PDF Line
+    /// annotation, with an open arrow at each end that has one. A line ending another app
+    /// gave it (a circle, say) stays as it was.
+    private static func setStraight(from start: CGPoint, to end: CGPoint, arrows: LineArrows,
+                                    of annotation: PDFAnnotation) {
+        let wasLine = annotation.subtypeName == "Line"
+        let keptStart = wasLine ? annotation.startLineStyle : .none
+        let keptEnd = wasLine ? annotation.endLineStyle : .none
+        if !wasLine {
+            for old in annotation.paths ?? [] { annotation.remove(old) }
+            for key: PDFAnnotationKey in [.inkList, .splinePoints, .splineClosed, .noteItLineEndings] {
+                annotation.removeValue(forAnnotationKey: key)
+            }
+            annotation.type = "Line"
+        }
+        let width = annotation.lineWidth
+        // Room for the line's width and its arrowheads.
+        let pad = width * 2 + (arrows == .none ? 0 : Spline.arrowLength(width: width))
+        let bounds = CGRect(x: min(start.x, end.x) - pad, y: min(start.y, end.y) - pad,
+                            width: abs(end.x - start.x) + pad * 2, height: abs(end.y - start.y) + pad * 2)
+        // The ends are relative to the bounds' origin: set the bounds first.
+        annotation.bounds = bounds
+        annotation.startPoint = CGPoint(x: start.x - bounds.minX, y: start.y - bounds.minY)
+        annotation.endPoint = CGPoint(x: end.x - bounds.minX, y: end.y - bounds.minY)
+        annotation.startLineStyle = arrows.atStart ? (keptStart == .none ? .openArrow : keptStart) : .none
+        annotation.endLineStyle = arrows.atEnd ? (keptEnd == .none ? .openArrow : keptEnd) : .none
+    }
+
     /// Replaces an ink annotation's stroke with the polyline through `points` (page
     /// coordinates), fitting its bounds around it.
     private static func setStroke(_ points: [CGPoint], of annotation: PDFAnnotation) {
-        guard let first = points.first else { return }
+        setStrokes([points], of: annotation)
+    }
+
+    /// Replaces an ink annotation's strokes with polylines through `strokes` (page
+    /// coordinates), fitting its bounds around them all.
+    private static func setStrokes(_ strokes: [[CGPoint]], of annotation: PDFAnnotation) {
+        let all = strokes.joined()
+        guard let first = all.first else { return }
         let width = annotation.lineWidth
         var minX = first.x, minY = first.y, maxX = first.x, maxY = first.y
-        for p in points {
+        for p in all {
             minX = min(minX, p.x); minY = min(minY, p.y)
             maxX = max(maxX, p.x); maxY = max(maxY, p.y)
         }
@@ -195,17 +257,19 @@ enum AnnotationFactory {
         let bounds = CGRect(x: minX - pad, y: minY - pad,
                             width: maxX - minX + pad * 2, height: maxY - minY + pad * 2)
 
-        // Ink paths are expressed relative to the annotation's origin.
-        let path = PlatformBezierPath()
-        path.move(to: CGPoint(x: first.x - bounds.minX, y: first.y - bounds.minY))
-        for p in points.dropFirst() {
-            path.addLine(to: CGPoint(x: p.x - bounds.minX, y: p.y - bounds.minY))
-        }
-        path.lineWidth = width
-
         for old in annotation.paths ?? [] { annotation.remove(old) }
         annotation.bounds = bounds
-        annotation.add(path)
+        // Ink paths are expressed relative to the annotation's origin.
+        for stroke in strokes {
+            guard let start = stroke.first else { continue }
+            let path = PlatformBezierPath()
+            path.move(to: CGPoint(x: start.x - bounds.minX, y: start.y - bounds.minY))
+            for p in stroke.dropFirst() {
+                path.addLine(to: CGPoint(x: p.x - bounds.minX, y: p.y - bounds.minY))
+            }
+            path.lineWidth = width
+            annotation.add(path)
+        }
     }
 
     /// An outlined rectangle around an area of the page (a figure, an equation),

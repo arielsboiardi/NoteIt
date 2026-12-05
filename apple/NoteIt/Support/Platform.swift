@@ -132,9 +132,9 @@ extension PDFAnnotation {
     func refreshAppearance() {
         // Text markup loaded from a file has a saved picture too, which would keep showing
         // the old range after its quads change. So do drawings: a Line whose points were
-        // moved kept its old curve, stretched to the new bounds.
+        // moved kept its old curve, stretched to the new bounds, and a straight one its old ends.
         // A text box's saved picture would keep its old text and font.
-        guard isArea || isTextMarkup || isTextBox || subtypeName == "Ink" else { return }
+        guard isArea || isTextMarkup || isTextBox || subtypeName == "Ink" || subtypeName == "Line" else { return }
         removeValue(forAnnotationKey: .appearanceDictionary)
     }
 
@@ -296,9 +296,13 @@ extension PDFAnnotation {
         return LineDash(firstDash: first, width: border.lineWidth)
     }
 
+    /// Only a solid Line has arrows: dashed or dotted, it loses them.
     func setLineDash(_ dash: LineDash) {
         guard supportsWidth, hasOutline else { return }
         setLineWidth(lineWidth, dash: dash)
+        if dash != .solid, lineArrows != .none, let points = splinePoints {
+            AnnotationFactory.setSpline(points, arrows: LineArrows.none, of: self)
+        }
     }
 
     /// Sets the width, keeping the dashes (or setting new ones) in proportion to it.
@@ -340,6 +344,7 @@ extension PDFAnnotation {
         case "Text": "note.text"
         case "FreeText": "textformat"
         case "Ink": isSpline ? PenStroke.line.systemImage : "scribble"
+        case "Line": PenStroke.line.systemImage
         case "Square": "rectangle.dashed"
         default: "pencil"
         }

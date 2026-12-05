@@ -35,4 +35,18 @@ QList<QPointF> following(const QList<QPointF> &points, bool closed, const QList<
 /// Distance from `point` to the polyline through `samples`.
 qreal distance(QPointF point, const QList<QPointF> &samples);
 
+/// How far an arrowhead reaches back along a line `width` wide (as PDF readers draw a
+/// Line's /OpenArrow, about three times the width).
+qreal arrowLength(qreal width);
+
+/// An arrowhead at the end of the polyline through `samples` (its last point), pointing
+/// the way the line runs into it: a wing, the tip, the other wing, to stroke as an open
+/// arrow. Empty when the line has no length. As in the Apple app (Spline.swift).
+QList<QPointF> arrowhead(const QList<QPointF> &samples, qreal width);
+
+/// The strokes that draw a Line: the curve through `points`, then an arrowhead at each end
+/// that has one (an open Line only).
+QList<QList<QPointF>> strokes(const QList<QPointF> &points, bool closed, bool startArrow, bool endArrow,
+                              qreal width);
+
 } // namespace Spline

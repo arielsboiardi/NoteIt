@@ -142,6 +142,13 @@ struct ToolStyle: Equatable {
     var textFont = TextBoxFont()
     var alignment = TextBoxAlignment.left
     var background: PlatformColor?
+    /// The Pen's Lines: arrowheads at their ends (an open Line only, and a solid one: see
+    /// `lineArrows`).
+    var arrows = LineArrows.none
+
+    /// The arrows a new Line gets: none on a dashed or dotted line (the choice is kept for
+    /// when it's solid again).
+    var lineArrows: LineArrows { dash == .solid ? arrows : .none }
 
     init(_ preset: MarkupColor, width: CGFloat) {
         self.init(color: preset.platformColor, width: width)
@@ -189,6 +196,47 @@ enum LineDash: String, CaseIterable, Identifiable {
     /// Reads a pattern back: short dashes are dots.
     init(firstDash: CGFloat, width: CGFloat) {
         self = firstDash <= 1.5 * max(width, 1) ? .dotted : .dashed
+    }
+}
+
+/// Arrowheads at the ends of an open Line. A straight Line keeps them as a standard PDF
+/// Line's line endings (/LE); a curve has them drawn into its ink, so any reader shows them.
+enum LineArrows: String, CaseIterable, Identifiable {
+    case none, end, start, both
+
+    var id: String { rawValue }
+
+    init(start: Bool, end: Bool) {
+        self = start ? (end ? .both : .start) : (end ? .end : .none)
+    }
+
+    var atStart: Bool { self == .start || self == .both }
+    var atEnd: Bool { self == .end || self == .both }
+
+    var title: String {
+        switch self {
+        case .none: "No Arrows"
+        case .end: "Arrow at the End"
+        case .start: "Arrow at the Start"
+        case .both: "Arrows at Both Ends"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .none: "None"
+        case .end: "End"
+        case .start: "Start"
+        case .both: "Both"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .start: "arrow.left"
+        case .both: "arrow.left.and.right"
+        case .none, .end: "arrow.right"
+        }
     }
 }
 

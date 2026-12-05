@@ -13,6 +13,7 @@
 #include <QString>
 
 #include <list>
+#include <optional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -147,6 +148,10 @@ public:
         /// following its drawing if another app changed it since (see Spline.h).
         QList<QPointF> linePoints;
         bool lineClosed = false;       ///< a Line that loops back to its first point
+        /// An open Line's arrowheads: a straight Line's line endings (/LE), a curve's drawn
+        /// into its ink and kept in /NoteItLineEndings.
+        bool startArrow = false;
+        bool endArrow = false;
         QColor color;
         qreal width = 0;               ///< border or pen width, in points
         LineDash dash = LineDash::Solid;
@@ -178,11 +183,17 @@ public:
     int addArea(int index, QRectF rect, const QColor &color, qreal width, qreal opacity = 1,
                 bool filled = false, qreal fillOpacity = 0.5, LineDash dash = LineDash::Solid,
                 const QColor &fillColor = {});
-    /// A Line: a smooth curve through `points` (two or more), closed into a loop or not.
+    /// A Line: a smooth curve through `points` (two or more), closed into a loop or not,
+    /// with arrowheads at its ends if open. Two points make it straight: a standard PDF Line
+    /// annotation; more, an Ink annotation (see "Lines" in MuDocument.cpp).
     int addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width,
-                qreal opacity = 1, LineDash dash = LineDash::Solid);
-    /// Redraws a Line through new points, closed or open (a closed Line needs three).
+                qreal opacity = 1, LineDash dash = LineDash::Solid, bool startArrow = false,
+                bool endArrow = false);
+    /// Redraws a Line through new points, closed or open (a closed Line needs three),
+    /// keeping its arrows. It turns into a straight Line or a curve as its points need.
     bool setLinePoints(int index, int id, const QList<QPointF> &points, bool closed, const char *name = "Move Point");
+    /// An open Line's arrowheads.
+    bool setLineArrows(int index, int id, bool startArrow, bool endArrow);
 
     bool setAnnotationColor(int index, int id, const QColor &color);
     bool setAnnotationWidth(int index, int id, qreal width);
@@ -255,6 +266,8 @@ private:
     /// Call with `m_textMutex` held; the result stays valid until the mutex is released.
     void *textPage(fz_context *ctx, int index) const;
     QPointF origin(int index) const;
+    /// The annotation `id` on page `index` as annotations() lists it, if it's there.
+    std::optional<Annotation> annotation(int index, int id) const;
 
     fz_document *m_doc = nullptr;
     std::vector<QSizeF> m_sizes;

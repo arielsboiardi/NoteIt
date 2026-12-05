@@ -37,7 +37,7 @@ corrections are welcome.
 | Eraser for pen strokes                    |           —           |    —    |       —        |     ✅      |  —   |       —        |          ✅          |
 | Smooth curves with editable points        |           ✅           |    —    |       —        |     —      |  —   |       —        |          —          |
 | Rectangle                                 |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Ellipse, straight line, arrow             |           —           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
+| Ellipse, straight line, arrow             |  ◐ no ellipse yet     |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Dashed outlines, separate fill colour     |           ✅           |    —    |       ✅        |     ✅      |  —   |       —        |          —          |
 | Text box                                  |      ◐ Apple app      |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Stamps and signatures                     |           —           |    ✅    |       ✅        |     ✅      |  —   |       ✅        |          —          |

@@ -505,6 +505,23 @@ MuDocument::LineDash dashFrom(const QString &name)
     return MuDocument::LineDash::Solid;
 }
 
+/// An open Line's arrowheads, as QML names them: "none", "end", "start" or "both".
+QString arrowsName(bool start, bool end)
+{
+    return start ? (end ? QStringLiteral("both") : QStringLiteral("start"))
+                 : (end ? QStringLiteral("end") : QStringLiteral("none"));
+}
+
+bool arrowAtStart(const QString &arrows)
+{
+    return arrows == QLatin1String("start") || arrows == QLatin1String("both");
+}
+
+bool arrowAtEnd(const QString &arrows)
+{
+    return arrows == QLatin1String("end") || arrows == QLatin1String("both");
+}
+
 } // namespace
 
 QVariantList PdfDocument::annotations(int page) const
@@ -546,6 +563,7 @@ QVariantList PdfDocument::annotations(int page) const
             linePoints.append(p);
         item.insert(QStringLiteral("linePoints"), linePoints);
         item.insert(QStringLiteral("lineClosed"), a.lineClosed);
+        item.insert(QStringLiteral("arrows"), arrowsName(a.startArrow, a.endArrow));
         item.insert(QStringLiteral("contents"), a.contents);
         if (a.modified.isValid())
             item.insert(QStringLiteral("modified"), a.modified);
@@ -710,9 +728,10 @@ QVariantList toVariants(const QList<QPointF> &points)
 } // namespace
 
 int PdfDocument::addLine(int page, const QVariantList &points, bool closed, const QColor &color, qreal lineWidth,
-                         qreal opacity, const QString &dash)
+                         qreal opacity, const QString &dash, const QString &arrows)
 {
-    const int id = engine() ? m_doc->addLine(page, toPoints(points), closed, color, lineWidth, opacity, dashFrom(dash))
+    const int id = engine() ? m_doc->addLine(page, toPoints(points), closed, color, lineWidth, opacity, dashFrom(dash),
+                                             arrowAtStart(arrows), arrowAtEnd(arrows))
                             : 0;
     if (id)
         edited(page);
@@ -726,6 +745,24 @@ bool PdfDocument::setLinePoints(int page, int id, const QVariantList &points, bo
     if (ok)
         edited(page);
     return ok;
+}
+
+bool PdfDocument::setLineArrows(int page, int id, const QString &arrows)
+{
+    const bool ok = engine() && m_doc->setLineArrows(page, id, arrowAtStart(arrows), arrowAtEnd(arrows));
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+QVariantList PdfDocument::lineStrokes(const QVariantList &points, bool closed, const QString &arrows,
+                                      qreal lineWidth) const
+{
+    QVariantList result;
+    for (const QList<QPointF> &stroke :
+         Spline::strokes(toPoints(points), closed, arrowAtStart(arrows), arrowAtEnd(arrows), lineWidth))
+        result.append(QVariant(toVariants(stroke)));
+    return result;
 }
 
 QVariantList PdfDocument::splineSamples(const QVariantList &points, bool closed) const

@@ -24,6 +24,10 @@ const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
 // (200, 92), (300, 172) and a closed one through (100, 492), (250, 472), (220, 342),
 // (120, 372), in points from the top-left of a 612 × 792 page.
 const QString kAppleLines = QStringLiteral(NOTEIT_TEST_DATA "/apple-lines.pdf");
+// Lines with arrows as the Apple app saves them: a straight one (a Line annotation) from
+// (100, 192) to (300, 152) with an arrow at its end, and a curve through (100, 392),
+// (200, 492), (300, 412) with arrows at both (an Ink annotation, the heads drawn in).
+const QString kAppleArrows = QStringLiteral(NOTEIT_TEST_DATA "/apple-arrows.pdf");
 // As the Apple app saves opacity (PDFKit keeps it only in the drawing, so NoteIt's keys
 // carry it): an area filled red from (100, 128) to (300, 168), at 60% with its fill at
 // 50% of that, a highlight at 40% from (100, 240) to (300, 260), and an area filled blue
@@ -200,6 +204,9 @@ private slots:
     void lockedDocumentCantBeAnnotated();
     void drawsLines();
     void editsLines();
+    void straightLinesAreLineAnnotations();
+    void linesHaveArrows();
+    void readsArrowsFromTheAppleApp();
     void readsLinesFromTheAppleApp();
     void linesFollowOtherApps();
     void fillsAndFades();
@@ -445,6 +452,161 @@ void AnnotationsTest::drawsLines()
     auto reopened = reopen();
     QVERIFY(near(reopened->annotations(0).value(0).linePoints, open, 0.01));
     QVERIFY(reopened->annotations(1).value(0).lineClosed);
+}
+
+/// The subtype of annotation `id` on the first page of a saved file, and its /LE names.
+QPair<QString, QStringList> storedSubtype(const QString &path, int id)
+{
+    QPair<QString, QStringList> result;
+    fz_context *ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+    pdf_document *doc = nullptr;
+    fz_try(ctx)
+    {
+        doc = pdf_open_document(ctx, path.toUtf8().constData());
+        pdf_obj *obj = pdf_load_object(ctx, doc, id);
+        result.first = QString::fromUtf8(pdf_to_name(ctx, pdf_dict_get(ctx, obj, PDF_NAME(Subtype))));
+        pdf_obj *le = pdf_dict_get(ctx, obj, PDF_NAME(LE));
+        for (int i = 0; i < pdf_array_len(ctx, le); ++i)
+            result.second.append(QString::fromUtf8(pdf_to_name(ctx, pdf_array_get(ctx, le, i))));
+        pdf_drop_obj(ctx, obj);
+    }
+    fz_always(ctx)
+        pdf_drop_document(ctx, doc);
+    fz_catch(ctx)
+        result = {};
+    fz_drop_context(ctx);
+    return result;
+}
+
+void AnnotationsTest::straightLinesAreLineAnnotations()
+{
+    auto doc = openCopy();
+    const QList<QPointF> points{QPointF(100, 200), QPointF(300, 240)};
+    const int id = doc->addLine(0, points, false, kBlue, 2);
+    auto line = doc->annotations(0).value(0);
+    QCOMPARE(line.subtype, QStringLiteral("Line"));
+    QCOMPARE(line.kind, MuDocument::AnnotationKind::Ink);
+    QVERIFY(near(line.linePoints, points));
+    QVERIFY(near(line.strokes.value(0), points));
+
+    // A third point makes it a curve, the same annotation; taking it away, straight again.
+    const QList<QPointF> bent{QPointF(100, 200), QPointF(200, 120), QPointF(300, 240)};
+    QVERIFY(doc->setLinePoints(0, id, bent, false, "Add Point"));
+    line = doc->annotations(0).value(0);
+    QCOMPARE(line.id, id);
+    QCOMPARE(line.subtype, QStringLiteral("Ink"));
+    QVERIFY(near(line.linePoints, bent));
+    QVERIFY(doc->undo());
+    line = doc->annotations(0).value(0);
+    QCOMPARE(line.subtype, QStringLiteral("Line"));
+    QVERIFY(near(line.linePoints, points));
+    QVERIFY(doc->redo());
+    QVERIFY(doc->setLinePoints(0, id, points, false, "Remove Point"));
+    QCOMPARE(doc->annotations(0).value(0).subtype, QStringLiteral("Line"));
+
+    // Moved, both ends with it.
+    QVERIFY(doc->moveAnnotation(0, id, QPointF(10, -20)));
+    QVERIFY(near(doc->annotations(0).value(0).linePoints, {QPointF(110, 180), QPointF(310, 220)}));
+
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    QCOMPARE(storedSubtype(m_path, id).first, QStringLiteral("Line"));
+    auto reopened = MuDocument::open(m_path, &error);
+    QVERIFY2(reopened, qPrintable(error));
+    QVERIFY(near(reopened->annotations(0).value(0).linePoints, {QPointF(110, 180), QPointF(310, 220)}, 0.01));
+}
+
+void AnnotationsTest::linesHaveArrows()
+{
+    auto doc = openCopy();
+    // Straight: the arrows are its line endings.
+    const QList<QPointF> points{QPointF(100, 200), QPointF(300, 200)};
+    const int id = doc->addLine(0, points, false, kBlue, 2, 1, MuDocument::LineDash::Solid, false, true);
+    auto line = doc->annotations(0).value(0);
+    QVERIFY(!line.startArrow);
+    QVERIFY(line.endArrow);
+
+    // A curve keeps them, drawn in: the curve, then one stroke per arrowhead.
+    const QList<QPointF> bent{QPointF(100, 200), QPointF(200, 120), QPointF(300, 200)};
+    QVERIFY(doc->setLinePoints(0, id, bent, false, "Add Point"));
+    line = doc->annotations(0).value(0);
+    QVERIFY(line.endArrow && !line.startArrow);
+    QCOMPARE(line.strokes.size(), 2);
+    QCOMPARE(line.strokes[1].size(), 3);
+    QVERIFY(near(line.strokes[1][1], QPointF(300, 200), 0.01)); // the tip, on the end point
+
+    QVERIFY(doc->setLineArrows(0, id, true, true));
+    line = doc->annotations(0).value(0);
+    QVERIFY(line.startArrow && line.endArrow);
+    QCOMPARE(line.strokes.size(), 3);
+    QCOMPARE(doc->undoName(), QStringLiteral("Change Arrows"));
+
+    // Wider: bigger arrowheads, still there.
+    const qreal before = std::hypot(line.strokes[2][0].x() - line.strokes[2][1].x(),
+                                    line.strokes[2][0].y() - line.strokes[2][1].y());
+    QVERIFY(doc->setAnnotationWidth(0, id, 6));
+    line = doc->annotations(0).value(0);
+    QCOMPARE(line.strokes.size(), 3);
+    QVERIFY(std::hypot(line.strokes[2][0].x() - line.strokes[2][1].x(),
+                       line.strokes[2][0].y() - line.strokes[2][1].y()) > before * 2);
+
+    // Straight again: both ends become line endings.
+    QVERIFY(doc->setLinePoints(0, id, points, false, "Remove Point"));
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    const auto stored = storedSubtype(m_path, id);
+    QCOMPARE(stored.first, QStringLiteral("Line"));
+    QCOMPARE(stored.second, QStringList({QStringLiteral("OpenArrow"), QStringLiteral("OpenArrow")}));
+
+    // Only a solid line has arrows: dashed, it loses them, in one step that undo takes back.
+    QVERIFY(doc->setAnnotationDash(0, id, MuDocument::LineDash::Dashed));
+    line = doc->annotations(0).value(0);
+    QVERIFY(!line.startArrow && !line.endArrow);
+    QCOMPARE(line.dash, MuDocument::LineDash::Dashed);
+    QVERIFY(doc->undo());
+    line = doc->annotations(0).value(0);
+    QVERIFY(line.startArrow && line.endArrow);
+    QCOMPARE(line.dash, MuDocument::LineDash::Solid);
+
+    // No arrows on a loop.
+    const int loop = doc->addLine(0, {QPointF(50, 50), QPointF(90, 60), QPointF(70, 90)}, true, kBlue, 2, 1,
+                                  MuDocument::LineDash::Solid, true, true);
+    for (const auto &a : doc->annotations(0)) {
+        if (a.id == loop) {
+            QVERIFY(!a.startArrow && !a.endArrow);
+            QCOMPARE(a.strokes.size(), 1);
+        }
+    }
+}
+
+void AnnotationsTest::readsArrowsFromTheAppleApp()
+{
+    QFile::remove(m_path);
+    QVERIFY(QFile::copy(kAppleArrows, m_path));
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    auto doc = openCopy();
+    QVERIFY(doc);
+    const auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 2);
+    const auto &straight = list[0];
+    QCOMPARE(straight.subtype, QStringLiteral("Line"));
+    QVERIFY(near(straight.linePoints, {QPointF(100, 192), QPointF(300, 152)}, 0.01));
+    QVERIFY(!straight.startArrow && straight.endArrow);
+    const auto &curve = list[1];
+    QCOMPARE(curve.subtype, QStringLiteral("Ink"));
+    QVERIFY(near(curve.linePoints, {QPointF(100, 392), QPointF(200, 492), QPointF(300, 412)}, 0.01));
+    QVERIFY(curve.startArrow && curve.endArrow);
+    QCOMPARE(curve.strokes.size(), 3);
+
+    // Edited here, the Apple app's arrows stay: the straight one bent, the curve straightened.
+    QVERIFY(doc->setLinePoints(0, straight.id, {QPointF(100, 192), QPointF(200, 100), QPointF(300, 152)}, false));
+    QVERIFY(doc->setLinePoints(0, curve.id, {QPointF(100, 392), QPointF(300, 412)}, false));
+    const auto edited = doc->annotations(0);
+    QCOMPARE(edited[0].subtype, QStringLiteral("Ink"));
+    QVERIFY(!edited[0].startArrow && edited[0].endArrow);
+    QCOMPARE(edited[0].strokes.size(), 2);
+    QCOMPARE(edited[1].subtype, QStringLiteral("Line"));
+    QVERIFY(edited[1].startArrow && edited[1].endArrow);
 }
 
 void AnnotationsTest::editsLines()

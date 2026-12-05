@@ -143,4 +143,56 @@ qreal distance(QPointF point, const QList<QPointF> &samples)
     return best;
 }
 
+qreal arrowLength(qreal width)
+{
+    return std::max(3 * width, qreal(3));
+}
+
+QList<QPointF> arrowhead(const QList<QPointF> &samples, qreal width)
+{
+    if (samples.size() < 2)
+        return {};
+    const QPointF tip = samples.last();
+    const qreal reach = arrowLength(width);
+    // The direction from a point an arrow's length back along the line, so on a curve the
+    // head follows the bend rather than the last tiny segment.
+    QPointF base = tip;
+    qreal travelled = 0;
+    for (qsizetype i = samples.size() - 2; i >= 0; --i) {
+        travelled += length(base, samples[i]);
+        base = samples[i];
+        if (travelled >= reach)
+            break;
+    }
+    const qreal distance = length(base, tip);
+    if (distance <= 0.001)
+        return {};
+    const QPointF u = (tip - base) / distance;
+    const qreal side = reach * std::tan(M_PI / 6);
+    return {QPointF(tip.x() - reach * u.x() - side * u.y(), tip.y() - reach * u.y() + side * u.x()),
+            tip,
+            QPointF(tip.x() - reach * u.x() + side * u.y(), tip.y() - reach * u.y() - side * u.x())};
+}
+
+QList<QList<QPointF>> strokes(const QList<QPointF> &points, bool closed, bool startArrow, bool endArrow,
+                              qreal width)
+{
+    const QList<QPointF> curve = samples(points, closed);
+    QList<QList<QPointF>> result{curve};
+    if (closed && points.size() > 2)
+        return result;
+    if (startArrow) {
+        QList<QPointF> reversed(curve.rbegin(), curve.rend());
+        const QList<QPointF> head = arrowhead(reversed, width);
+        if (!head.isEmpty())
+            result.append(head);
+    }
+    if (endArrow) {
+        const QList<QPointF> head = arrowhead(curve, width);
+        if (!head.isEmpty())
+            result.append(head);
+    }
+    return result;
+}
+
 } // namespace Spline

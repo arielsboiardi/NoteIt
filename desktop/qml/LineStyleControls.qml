@@ -5,8 +5,9 @@ import QtQuick.Shapes
 import NoteIt
 
 // A line's thickness (presets or any value), dashes and opacity: for a drawing or an
-// area's outline, in the toolbar and in a selected annotation's bar. Shows the values given;
-// reports choices through the signals (a slider when it's let go, so a drag is one change).
+// area's outline, in the toolbar and in a selected annotation's bar; and an open Line's
+// arrows. Shows the values given; reports choices through the signals (a slider when it's
+// let go, so a drag is one change).
 Column {
     id: controls
 
@@ -14,10 +15,15 @@ Column {
     /// "solid", "dashed" or "dotted".
     property string dash: "solid"
     property real annotationOpacity: 1
+    /// "none", "end", "start" or "both"; empty: no arrows to choose (a drawing, an area, a
+    /// closed Line). Only a solid line has them: the row shows while the style is solid.
+    property string arrows: ""
+    readonly property bool showsArrows: arrows !== "" && dash === "solid"
 
     signal widthChosen(real width)
     signal dashChosen(string dash)
     signal opacityChosen(real opacity)
+    signal arrowsChosen(string arrows)
 
     readonly property var widthPresets: [1, 2, 4, 8]
     readonly property real minimumWidth: 0.25
@@ -135,6 +141,54 @@ Column {
                     }
                 }
                 onClicked: controls.dashChosen(modelData.name)
+            }
+        }
+    }
+
+    Caption { text: qsTr("ARROWS"); visible: controls.showsArrows }
+    Row {
+        visible: controls.showsArrows
+        spacing: 4
+        Repeater {
+            model: [{ name: "none", title: qsTr("No Arrows") }, { name: "end", title: qsTr("Arrow at the End") },
+                    { name: "start", title: qsTr("Arrow at the Start") }, { name: "both", title: qsTr("Arrows at Both Ends") }]
+            ChromeButton {
+                required property var modelData
+                readonly property bool atStart: modelData.name === "start" || modelData.name === "both"
+                readonly property bool atEnd: modelData.name === "end" || modelData.name === "both"
+                objectName: "arrows-" + modelData.name
+                active: controls.arrows === modelData.name
+                tip: modelData.title
+                contentItem: Shape {
+                    implicitWidth: 34
+                    implicitHeight: 20
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        strokeColor: Theme.text
+                        strokeWidth: 2
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathPolyline { path: [Qt.point(4, 10), Qt.point(30, 10)] }
+                    }
+                    ShapePath {
+                        strokeColor: atStart ? Theme.text : "transparent"
+                        strokeWidth: 2
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathPolyline { path: [Qt.point(9, 6), Qt.point(4, 10), Qt.point(9, 14)] }
+                    }
+                    ShapePath {
+                        strokeColor: atEnd ? Theme.text : "transparent"
+                        strokeWidth: 2
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathPolyline { path: [Qt.point(25, 6), Qt.point(30, 10), Qt.point(25, 14)] }
+                    }
+                }
+                onClicked: controls.arrowsChosen(modelData.name)
             }
         }
     }

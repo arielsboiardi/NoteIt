@@ -38,10 +38,13 @@ struct FormatTarget {
     let annotation: PDFAnnotation?
     let tool: AnnotationTool
     let kind: FormatKind?
+    /// The Pen's title follows how it draws: "Line" for lines.
+    private let penStroke: PenStroke
 
     enum FormatKind { case markup, note, ink, area, text }
 
     init(editor: EditorState) {
+        penStroke = editor.penStroke
         if let annotation = editor.styledTextBox ?? editor.selectedAnnotation {
             self.annotation = annotation
             tool = Self.tool(for: annotation) ?? .select
@@ -59,7 +62,7 @@ struct FormatTarget {
 
     var title: String {
         if let annotation { return kind == nil ? annotation.displayName : "Selected \(annotation.displayName)" }
-        return tool.title
+        return tool == .ink && penStroke == .line ? PenStroke.line.title : tool.title
     }
 
     private static func tool(for annotation: PDFAnnotation) -> AnnotationTool? {
@@ -69,7 +72,7 @@ struct FormatTarget {
         case "Highlight": return .highlight
         case "Underline": return .underline
         case "StrikeOut": return .strikeOut
-        case "Ink": return .ink
+        case "Ink", "Line": return .ink
         case "Text": return .note
         default: return nil
         }
@@ -123,7 +126,26 @@ private struct FormatControls: View {
             DashButton(dash: annotation?.lineDash ?? style.dash) { dash in
                 change("Change Line Style", annotation: { $0.setLineDash(dash) }, tool: { $0.dash = dash })
             }
+            // An open Line can have arrows, while it's solid; a drawing or a closed Line can't.
+            if let arrows = lineArrows {
+                ArrowsButton(arrows: arrows) { arrows in
+                    change("Change Arrows", annotation: { annotation in
+                        guard let points = annotation.splinePoints else { return }
+                        AnnotationFactory.setSpline(points, arrows: arrows, of: annotation)
+                    }, tool: { $0.arrows = arrows })
+                }
+            }
         }
+    }
+
+    /// The arrows to show, or nil if the line can't have them.
+    private var lineArrows: LineArrows? {
+        if let annotation {
+            guard annotation.isSpline, !annotation.splineIsClosed, annotation.lineDash == .solid else { return nil }
+            return annotation.lineArrows
+        }
+        guard editor.penStroke == .line, style.dash == .solid else { return nil }
+        return style.arrows
     }
 
     // MARK: Area
@@ -356,6 +378,36 @@ private struct DashButton: View {
                         Button { onDash(style) } label: { DashSample(dash: style) }
                             .buttonStyle(.chrome(active: dash == style))
                             .help(style.title)
+                    }
+                }
+                .padding(8)
+            }
+    }
+}
+
+/// A Line's arrowheads, shown as they're drawn: opens the four choices.
+private struct ArrowsButton: View {
+    let arrows: LineArrows
+    let onArrows: (LineArrows) -> Void
+    @State private var shows = false
+
+    var body: some View {
+        // A symbol and the choice, like the width and opacity: a drawn line would look like
+        // the dash button next to it.
+        Button { shows.toggle() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: arrows.systemImage).font(.system(size: 12))
+                Text(arrows.shortTitle).font(.system(size: 12))
+            }
+        }
+            .buttonStyle(ChromeButtonStyle(isActive: shows, horizontalPadding: 6))
+            .help("Arrows: \(arrows.title)")
+            .dropDown(isPresented: $shows) {
+                HStack(spacing: 4) {
+                    ForEach(LineArrows.allCases) { choice in
+                        Button { onArrows(choice) } label: { ArrowsIcon(arrows: choice).frame(width: 34, height: 20) }
+                            .buttonStyle(.chrome(active: arrows == choice))
+                            .help(choice.title)
                     }
                 }
                 .padding(8)

@@ -91,6 +91,9 @@ ListView {
         return kind ? annotationAt(annotations.filter(a => a.kind === kind), x, y) : null
     }
     function isLine(a) { return !!a && a.kind === "ink" && !!a.linePoints && a.linePoints.length >= 2 }
+    /// The arrows a new Line gets with the Pen's `style`: none on a dashed or dotted line
+    /// (the choice is kept for when it's solid again).
+    function lineArrows(style) { return (style.dash || "solid") === "solid" ? (style.arrows || "none") : "none" }
 
     // ---- Layout ---------------------------------------------------------------
     // The list's rows hold one page, or two side by side. With the cover layout the first
@@ -401,7 +404,7 @@ ListView {
         // The line being drawn, until it's added to the page.
         Shape {
             anchors.fill: parent
-            visible: pointer.linePreview.length > 1
+            visible: pointer.linePreview.length > 0
             opacity: pointer.drawStyle.opacity
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
@@ -410,7 +413,10 @@ ListView {
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
-                PathPolyline { path: pointer.linePreview.map(p => Qt.point(p.x * view.zoom, p.y * view.zoom)) }
+                // The curve, then its arrowheads.
+                PathMultiline {
+                    paths: pointer.linePreview.map(stroke => stroke.map(p => Qt.point(p.x * view.zoom, p.y * view.zoom)))
+                }
             }
         }
         // A Line's points, and the smaller, fainter handles between them.
@@ -529,7 +535,8 @@ ListView {
             property var linePress: null
             /// The last press on a Line's point, to notice a double click: { id, index, time }.
             property var lastPointPress: null
-            /// The line being drawn as it would be added now, as a polyline to draw.
+            /// The line being drawn as it would be added now, as polylines to draw: the curve,
+            /// then its arrowheads.
             readonly property var linePreview: {
                 const d = lineDraft
                 if (!d)
@@ -540,7 +547,8 @@ ListView {
                 const last = points[points.length - 1]
                 if (!closing && d.next && Math.hypot(d.next.x - last.x, d.next.y - last.y) > 0.5)
                     points = points.concat([d.next])
-                return points.length > 1 ? view.document.splineSamples(points, closing) : []
+                return points.length > 1
+                    ? view.document.lineStrokes(points, closing, view.lineArrows(drawStyle), drawStyle.width) : []
             }
 
             /// Whether page point (x, y) is on the first point of the line being drawn,
@@ -620,7 +628,8 @@ ListView {
                 if (commit && d && d.points.length > 1)
                     view.select(pageView.page, view.document.addLine(pageView.page, d.points, closed,
                                                                      drawStyle.color, drawStyle.width,
-                                                                     drawStyle.opacity, drawStyle.dash || "solid"))
+                                                                     drawStyle.opacity, drawStyle.dash || "solid",
+                                                                     view.lineArrows(drawStyle)))
             }
 
             /// The index of the handle among `handles` (page points) within reach of (x, y).
@@ -1558,9 +1567,13 @@ ListView {
                 lineWidth: annotationBar.item ? annotationBar.item.lineWidth : 1
                 dash: annotationBar.item ? annotationBar.item.dash : "solid"
                 annotationOpacity: annotationBar.item ? annotationBar.item.opacity : 1
+                // An open Line can have arrows; a drawing or a closed Line can't.
+                arrows: view.isLine(annotationBar.item) && !annotationBar.item.lineClosed
+                        ? (annotationBar.item.arrows || "none") : ""
                 onWidthChosen: width => view.styleSelected(s => view.document.setAnnotationLineWidth(s.page, s.id, width))
                 onDashChosen: dash => view.styleSelected(s => view.document.setAnnotationDash(s.page, s.id, dash))
                 onOpacityChosen: opacity => view.styleSelected(s => view.document.setAnnotationOpacity(s.page, s.id, opacity))
+                onArrowsChosen: arrows => view.styleSelected(s => view.document.setLineArrows(s.page, s.id, arrows))
             }
         }
         // An area's outline and fill: its icon shows which it has.

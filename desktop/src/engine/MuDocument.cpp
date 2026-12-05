@@ -12,6 +12,7 @@ extern "C" {
 #include <QSaveFile>
 
 #include <cmath>
+#include <cstring>
 
 #include <algorithm>
 #include <vector>
@@ -881,7 +882,9 @@ MuDocument::AnnotationKind kindOf(enum pdf_annot_type type)
     case PDF_ANNOT_UNDERLINE: return MuDocument::AnnotationKind::Underline;
     case PDF_ANNOT_STRIKE_OUT: return MuDocument::AnnotationKind::StrikeOut;
     case PDF_ANNOT_TEXT: return MuDocument::AnnotationKind::Note;
-    case PDF_ANNOT_INK: return MuDocument::AnnotationKind::Ink;
+    case PDF_ANNOT_INK:
+    case PDF_ANNOT_LINE: // a straight Line: drawn and edited like the Pen's curves
+        return MuDocument::AnnotationKind::Ink;
     case PDF_ANNOT_SQUARE: return MuDocument::AnnotationKind::Area;
     default: return MuDocument::AnnotationKind::Other;
     }
@@ -1376,8 +1379,14 @@ void addMissingResources(fz_context *ctx, pdf_page *page)
 
 // ---- Lines: the Apple app's smooth curves ------------------------------------------
 //
-// A Line is an Ink annotation whose stroke is its curve, finely sampled (see Spline.h),
-// so any reader draws it. The points it passes through are kept as the Apple app keeps
+// A straight Line (two points) is a standard PDF Line annotation: its ends in /L, its
+// arrows in /LE, so other apps treat it as the line it is. A Line from another app is one
+// too. A curved Line is an Ink annotation whose stroke is its curve, finely sampled (see
+// Spline.h), so any reader draws it; its arrowheads are more strokes, drawn in, and which
+// ends have them is kept in /NoteItLineEndings, as /LE ([/OpenArrow /None] and so on). The
+// same annotation turns from one into the other as points are added or taken away, so its
+// object number (its id) stays the same.
+// The points it passes through are kept as the Apple app keeps
 // them: /NoteItSpline [x y x y …] in PDF space relative to the corner of /Rect, and
 // /NoteItSplineClosed true on a closed Line. MuPDF fits /Rect to the drawing when it
 // draws it, so the points are written in PDF space with /NoteItSplineAbsolute and made
@@ -1386,6 +1395,46 @@ void addMissingResources(fz_context *ctx, pdf_page *page)
 constexpr char kLinePoints[] = "NoteItSpline";
 constexpr char kLineClosed[] = "NoteItSplineClosed";
 constexpr char kLinePointsAbsolute[] = "NoteItSplineAbsolute";
+constexpr char kLineEndings[] = "NoteItLineEndings";
+
+/// Whether an entry of /NoteItLineEndings asks for an arrowhead: any line ending but None.
+/// The Apple app writes them as strings, this app as names.
+bool isArrowEnding(fz_context *ctx, pdf_obj *ending)
+{
+    const char *text = pdf_is_name(ctx, ending) ? pdf_to_name(ctx, ending) : pdf_to_text_string(ctx, ending);
+    return text && *text && strcmp(text, "None") != 0;
+}
+
+/// A Line's shape as it's to be written: worked out before the edit (with Qt), so the edit
+/// itself makes MuPDF calls only. Points in MuPDF's page space.
+struct LineShape
+{
+    std::vector<int> counts;      ///< a curve: the number of points in each stroke
+    std::vector<fz_point> ink;    ///< a curve: its strokes, the curve then its arrowheads
+    std::vector<fz_point> points; ///< the points it passes through
+    bool closed = false;
+    bool startArrow = false;
+    bool endArrow = false;
+};
+
+LineShape lineShape(const QList<QPointF> &points, bool closed, bool startArrow, bool endArrow, qreal width,
+                    QPointF o)
+{
+    LineShape shape;
+    shape.closed = closed && points.size() > 2;
+    shape.startArrow = startArrow && !shape.closed;
+    shape.endArrow = endArrow && !shape.closed;
+    for (const QPointF &p : points)
+        shape.points.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
+    if (points.size() > 2) {
+        for (const QList<QPointF> &stroke : Spline::strokes(points, shape.closed, shape.startArrow, shape.endArrow, width)) {
+            shape.counts.push_back(int(stroke.size()));
+            for (const QPointF &p : stroke)
+                shape.ink.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
+        }
+    }
+    return shape;
+}
 
 bool hasLinePoints(fz_context *ctx, pdf_annot *annot)
 {
@@ -1450,7 +1499,64 @@ void fixLinePoints(fz_context *ctx, pdf_annot *annot)
     pdf_dict_dels(ctx, obj, kLinePointsAbsolute);
 }
 
+/// Writes a Line's shape, making it a PDF Line annotation if it's straight and an Ink
+/// annotation if it's a curve. A straight Line keeps a line ending another app gave it (a
+/// circle, say) where it's to have an arrow. A curve's points are turned to PDF space in
+/// `shape` (no C++ objects made here, which a MuPDF error would skip).
+void writeLine(fz_context *ctx, pdf_annot *annot, LineShape &shape)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    const enum pdf_annot_type type = pdf_annot_type(ctx, annot);
+    if (shape.points.size() == 2) {
+        enum pdf_line_ending keptStart = PDF_ANNOT_LE_NONE, keptEnd = PDF_ANNOT_LE_NONE;
+        if (type == PDF_ANNOT_LINE) {
+            pdf_annot_line_ending_styles(ctx, annot, &keptStart, &keptEnd);
+        } else {
+            pdf_dict_del(ctx, obj, PDF_NAME(InkList));
+            pdf_dict_dels(ctx, obj, kLinePoints);
+            pdf_dict_dels(ctx, obj, kLineClosed);
+            pdf_dict_dels(ctx, obj, kLinePointsAbsolute);
+            pdf_dict_dels(ctx, obj, kLineEndings);
+            pdf_dict_put(ctx, obj, PDF_NAME(Subtype), PDF_NAME(Line));
+        }
+        pdf_set_annot_line(ctx, annot, shape.points[0], shape.points[1]);
+        pdf_set_annot_line_ending_styles(
+            ctx, annot,
+            !shape.startArrow ? PDF_ANNOT_LE_NONE : keptStart != PDF_ANNOT_LE_NONE ? keptStart : PDF_ANNOT_LE_OPEN_ARROW,
+            !shape.endArrow ? PDF_ANNOT_LE_NONE : keptEnd != PDF_ANNOT_LE_NONE ? keptEnd : PDF_ANNOT_LE_OPEN_ARROW);
+        return;
+    }
+    if (type != PDF_ANNOT_INK) {
+        pdf_dict_del(ctx, obj, PDF_NAME(L));
+        pdf_dict_del(ctx, obj, PDF_NAME(LE));
+        pdf_dict_put(ctx, obj, PDF_NAME(Subtype), PDF_NAME(Ink));
+    }
+    pdf_set_annot_ink_list(ctx, annot, int(shape.counts.size()), shape.counts.data(), shape.ink.data());
+    // The points in PDF space (made relative to /Rect once it's drawn).
+    const fz_matrix toPdf = fz_invert_matrix(pageTransform(ctx, annot));
+    for (fz_point &p : shape.points)
+        p = fz_transform_point(p, toPdf);
+    putLinePoints(ctx, annot, shape.points.data(), int(shape.points.size()), shape.closed);
+    if (shape.startArrow || shape.endArrow) {
+        pdf_dict_puts_drop(ctx, obj, kLineEndings, pdf_new_array(ctx, pdf_get_bound_document(ctx, obj), 2));
+        pdf_obj *array = pdf_dict_gets(ctx, obj, kLineEndings);
+        pdf_array_push(ctx, array, shape.startArrow ? PDF_NAME(OpenArrow) : PDF_NAME(None));
+        pdf_array_push(ctx, array, shape.endArrow ? PDF_NAME(OpenArrow) : PDF_NAME(None));
+    } else {
+        pdf_dict_dels(ctx, obj, kLineEndings);
+    }
+}
+
 } // namespace
+
+std::optional<MuDocument::Annotation> MuDocument::annotation(int index, int id) const
+{
+    for (const Annotation &a : annotations(index)) {
+        if (a.id == id)
+            return a;
+    }
+    return std::nullopt;
+}
 
 bool MuDocument::canAnnotate() const
 {
@@ -1499,6 +1605,9 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         int quadCount = 0, strokeCount = 0;
         int lineValues = 0;
         bool lineClosed = false;
+        bool straight = false;
+        fz_point lineStart = {}, lineEnd = {};
+        bool startArrow = false, endArrow = false;
         fz_rect pdfRect = fz_empty_rect;
         fz_matrix ctm = fz_identity;
         int id = 0;
@@ -1535,6 +1644,18 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                     lineClosed = pdf_to_bool(ctx, closed) || pdf_to_int(ctx, closed) != 0;
                     pdfRect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
                     ctm = pageTransform(ctx, annot);
+                    pdf_obj *endings = pdf_dict_gets(ctx, obj, kLineEndings);
+                    if (!lineClosed && pdf_array_len(ctx, endings) == 2) {
+                        startArrow = isArrowEnding(ctx, pdf_array_get(ctx, endings, 0));
+                        endArrow = isArrowEnding(ctx, pdf_array_get(ctx, endings, 1));
+                    }
+                } else if (type == PDF_ANNOT_LINE) {
+                    straight = true;
+                    pdf_annot_line(ctx, annot, &lineStart, &lineEnd);
+                    enum pdf_line_ending start = PDF_ANNOT_LE_NONE, end = PDF_ANNOT_LE_NONE;
+                    pdf_annot_line_ending_styles(ctx, annot, &start, &end);
+                    startArrow = start != PDF_ANNOT_LE_NONE;
+                    endArrow = end != PDF_ANNOT_LE_NONE;
                 }
             }
         }
@@ -1619,6 +1740,16 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 }
             } else {
                 item.linePoints.clear();
+            }
+            if (straight) {
+                // Its two ends, which are also what it draws.
+                item.linePoints = {QPointF(lineStart.x - o.x(), lineStart.y - o.y()),
+                                   QPointF(lineEnd.x - o.x(), lineEnd.y - o.y())};
+                item.strokes = {item.linePoints};
+            }
+            if (item.linePoints.size() >= 2 && !item.lineClosed) {
+                item.startArrow = startArrow;
+                item.endArrow = endArrow;
             }
             result.append(item);
         }
@@ -1871,31 +2002,20 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
 }
 
 int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width,
-                        qreal opacity, LineDash dash)
+                        qreal opacity, LineDash dash, bool startArrow, bool endArrow)
 {
     if (points.size() < 2)
         return 0;
-    closed = closed && points.size() > 2;
-    const QPointF o = origin(index);
-    std::vector<fz_point> stroke, controls;
-    for (const QPointF &p : Spline::samples(points, closed))
-        stroke.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
-    for (const QPointF &p : points)
-        controls.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
-    const int count = int(stroke.size());
+    LineShape shape = lineShape(points, closed, startArrow, endArrow, width, origin(index));
+    const bool straight = shape.points.size() == 2;
     const Rgb rgb = rgbOf(color);
 
     int id = 0;
     editPage(index, "Draw Line", [&](fz_context *ctx, pdf_page *page) {
-        pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_INK);
+        pdf_annot *annot = pdf_create_annot(ctx, page, straight ? PDF_ANNOT_LINE : PDF_ANNOT_INK);
         pdf_set_annot_border_width(ctx, annot, float(width));
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
-        pdf_set_annot_ink_list(ctx, annot, 1, &count, stroke.data());
-        // The points in PDF space (made relative to /Rect once it's drawn).
-        const fz_matrix toPdf = fz_invert_matrix(pageTransform(ctx, annot));
-        for (fz_point &p : controls)
-            p = fz_transform_point(p, toPdf);
-        putLinePoints(ctx, annot, controls.data(), int(controls.size()), closed);
+        writeLine(ctx, annot, shape);
         putDash(ctx, annot, dash);
         putOpacity(ctx, annot, float(opacity));
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
@@ -1908,24 +2028,23 @@ int MuDocument::addLine(int index, const QList<QPointF> &points, bool closed, co
 
 bool MuDocument::setLinePoints(int index, int id, const QList<QPointF> &points, bool closed, const char *name)
 {
-    if (points.size() < 2)
+    const std::optional<Annotation> line = annotation(index, id);
+    if (points.size() < 2 || !line || line->linePoints.size() < 2)
         return false;
-    closed = closed && points.size() > 2;
-    const QPointF o = origin(index);
-    std::vector<fz_point> stroke, controls;
-    for (const QPointF &p : Spline::samples(points, closed))
-        stroke.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
-    for (const QPointF &p : points)
-        controls.push_back(fz_make_point(float(p.x() + o.x()), float(p.y() + o.y())));
-    const int count = int(stroke.size());
+    LineShape shape = lineShape(points, closed, line->startArrow, line->endArrow, line->width, origin(index));
     return editAnnotation(index, id, name, [&](fz_context *ctx, pdf_annot *annot) {
-        if (pdf_annot_type(ctx, annot) != PDF_ANNOT_INK)
-            return;
-        pdf_set_annot_ink_list(ctx, annot, 1, &count, stroke.data());
-        const fz_matrix toPdf = fz_invert_matrix(pageTransform(ctx, annot));
-        for (fz_point &p : controls)
-            p = fz_transform_point(p, toPdf);
-        putLinePoints(ctx, annot, controls.data(), int(controls.size()), closed);
+        writeLine(ctx, annot, shape);
+    });
+}
+
+bool MuDocument::setLineArrows(int index, int id, bool startArrow, bool endArrow)
+{
+    const std::optional<Annotation> line = annotation(index, id);
+    if (!line || line->linePoints.size() < 2 || line->lineClosed)
+        return false;
+    LineShape shape = lineShape(line->linePoints, false, startArrow, endArrow, line->width, origin(index));
+    return editAnnotation(index, id, "Change Arrows", [&](fz_context *ctx, pdf_annot *annot) {
+        writeLine(ctx, annot, shape);
     });
 }
 
@@ -1950,7 +2069,16 @@ bool MuDocument::setAnnotationOpacity(int index, int id, qreal opacity)
 
 bool MuDocument::setAnnotationDash(int index, int id, LineDash dash)
 {
+    // Only a solid Line has arrows: dashed or dotted, it loses them.
+    const std::optional<Annotation> line = annotation(index, id);
+    const bool dropsArrows = dash != LineDash::Solid && line && line->linePoints.size() >= 2
+        && (line->startArrow || line->endArrow);
+    LineShape shape;
+    if (dropsArrows)
+        shape = lineShape(line->linePoints, line->lineClosed, false, false, line->width, origin(index));
     return editAnnotation(index, id, "Change Line Style", [&](fz_context *ctx, pdf_annot *annot) {
+        if (dropsArrows)
+            writeLine(ctx, annot, shape);
         if (lineWidthOf(ctx, annot) > 0)
             putDash(ctx, annot, dash);
     });
@@ -1986,7 +2114,15 @@ bool MuDocument::setAreaFillColor(int index, int id, const QColor &fillColor)
 
 bool MuDocument::setAnnotationWidth(int index, int id, qreal width)
 {
+    // A curved Line's arrowheads are drawn in, at a size that follows the width.
+    const std::optional<Annotation> line = annotation(index, id);
+    const bool redraws = line && line->linePoints.size() > 2 && (line->startArrow || line->endArrow);
+    LineShape shape;
+    if (redraws)
+        shape = lineShape(line->linePoints, line->lineClosed, line->startArrow, line->endArrow, width, origin(index));
     return editAnnotation(index, id, "Change Width", [&](fz_context *ctx, pdf_annot *annot) {
+        if (redraws)
+            writeLine(ctx, annot, shape);
         // An area keeps its line centred where it was.
         const fz_rect box = isArea(ctx, annot) ? areaBox(ctx, annot) : fz_empty_rect;
         // A Line's points are relative to /Rect, which grows or shrinks with the width.
@@ -2050,6 +2186,10 @@ bool MuDocument::moveAnnotation(int index, int id, QPointF delta)
             }
             fz_catch(ctx)
                 fz_rethrow(ctx);
+        } else if (pdf_annot_type(ctx, annot) == PDF_ANNOT_LINE) {
+            fz_point a, b;
+            pdf_annot_line(ctx, annot, &a, &b);
+            pdf_set_annot_line(ctx, annot, fz_make_point(a.x + dx, a.y + dy), fz_make_point(b.x + dx, b.y + dy));
         } else if (isArea(ctx, annot)) {
             const fz_rect r = areaRect(ctx, annot);
             const float half = pdf_annot_border_width(ctx, annot) / 2;

@@ -56,6 +56,9 @@ mutool create -o columns.pdf "$work/columns.txt"
 #              Lines read here. An open Line through (100,192), (200,92), (300,172) and a
 #              closed one through (100,492), (250,472), (220,342), (120,372), in points
 #              from the top left.
+# apple-arrows.pdf is not made here either: the Apple app's AnnotationFactory saved it with
+# PDFKit (a straight Line with an arrow at its end, a curve with arrows at both; see
+# readsArrowsFromTheAppleApp), with the author left empty.
 # apple-opacity.pdf is not made here either: PDFKit saved it, as the Apple app saves
 #              opacity (in the drawing, and in NoteIt's keys): a red area filled from
 #              (100,128) to (300,168) with its outline at 60% and its fill at 50%, and a

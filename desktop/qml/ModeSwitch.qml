@@ -304,9 +304,12 @@ Item {
                     lineWidth: lineStyleButton.style.width
                     dash: lineStyleButton.style.dash || "solid"
                     annotationOpacity: lineStyleButton.style.opacity
+                    // Arrows only for Lines: a freehand drawing has none.
+                    arrows: AppSettings.penStroke === "line" ? (lineStyleButton.style.arrows || "none") : ""
                     onWidthChosen: width => AppSettings.setToolStyle("ink", { width: width })
                     onDashChosen: dash => AppSettings.setToolStyle("ink", { dash: dash })
                     onOpacityChosen: opacity => AppSettings.setToolStyle("ink", { opacity: opacity })
+                    onArrowsChosen: arrows => AppSettings.setToolStyle("ink", { arrows: arrows })
                 }
             }
         }

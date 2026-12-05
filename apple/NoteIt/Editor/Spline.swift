@@ -105,6 +105,51 @@ enum Spline {
         return (p1, c1, c2, p2)
     }
 
+    /// An arrowhead at the end of the polyline through `samples` (its last point), pointing
+    /// the way the line runs into it: a wing, the tip, the other wing, to stroke as an open
+    /// arrow. Its size follows the line width, as PDF readers draw a Line's /OpenArrow.
+    /// Empty when the line has no length.
+    static func arrowhead(atEndOf samples: [CGPoint], width: CGFloat) -> [CGPoint] {
+        guard let tip = samples.last, samples.count > 1 else { return [] }
+        let length = arrowLength(width: width)
+        // The direction from a point an arrow's length back along the line, so on a curve
+        // the head follows the bend rather than the last tiny segment.
+        var base = tip, travelled: CGFloat = 0
+        for point in samples.reversed().dropFirst() {
+            travelled += hypot(point.x - base.x, point.y - base.y)
+            base = point
+            if travelled >= length { break }
+        }
+        let dx = tip.x - base.x, dy = tip.y - base.y
+        let distance = hypot(dx, dy)
+        guard distance > 0.001 else { return [] }
+        let ux = dx / distance, uy = dy / distance
+        let back = length, side = length * tan(.pi / 6)
+        return [CGPoint(x: tip.x - back * ux - side * uy, y: tip.y - back * uy + side * ux),
+                tip,
+                CGPoint(x: tip.x - back * ux + side * uy, y: tip.y - back * uy - side * ux)]
+    }
+
+    /// How far an arrowhead reaches back along a line `width` wide.
+    static func arrowLength(width: CGFloat) -> CGFloat { max(3 * width, 3) }
+
+    /// The strokes that draw a Line: the curve, then an arrowhead at each end that has one
+    /// (an open Line only).
+    static func strokes(through points: [CGPoint], closed: Bool, arrows: LineArrows, width: CGFloat) -> [[CGPoint]] {
+        let curve = samples(through: points, closed: closed)
+        var strokes = [curve]
+        guard !closed || points.count < 3 else { return strokes }
+        if arrows.atStart {
+            let head = arrowhead(atEndOf: curve.reversed(), width: width)
+            if !head.isEmpty { strokes.append(head) }
+        }
+        if arrows.atEnd {
+            let head = arrowhead(atEndOf: curve, width: width)
+            if !head.isEmpty { strokes.append(head) }
+        }
+        return strokes
+    }
+
     /// Distance from `point` to the polyline through `samples`.
     static func distance(from point: CGPoint, toPolyline samples: [CGPoint]) -> CGFloat {
         guard var previous = samples.first else { return .infinity }
@@ -133,14 +178,29 @@ extension PDFAnnotationKey {
     static let noteItFillOpacity = PDFAnnotationKey(rawValue: "/NoteItFillOpacity")
     /// An area drawn without an outline (PDFKit can't save a line width of 0).
     static let noteItNoOutline = PDFAnnotationKey(rawValue: "/NoteItNoOutline")
+    /// A curved Line's arrowheads, as a Line's /LE: [/OpenArrow /None] and so on. They're
+    /// drawn into its ink; this key lets the app redraw them when the curve changes.
+    static let noteItLineEndings = PDFAnnotationKey(rawValue: "/NoteItLineEndings")
+    /// A straight Line's two ends and their line endings (PDFKit's startPoint and so on
+    /// are /L and /LE).
+    static let lineEndings = PDFAnnotationKey(rawValue: "/LE")
+    static let linePoints = PDFAnnotationKey(rawValue: "/L")
+    static let inkList = PDFAnnotationKey(rawValue: "/InkList")
 }
 
 extension PDFAnnotation {
     /// For a Line drawn with the Pen: the points it passes through, in page coordinates.
-    /// If another app has changed the drawing since, they follow it (see
+    /// A straight Line (two points) is a standard PDF Line annotation, and so is any line
+    /// another app drew: its two ends. A curve is an Ink annotation with NoteIt's points;
+    /// if another app has changed the drawing since, they follow it (see
     /// `Spline.points(_:closed:following:)`), so editing in NoteIt carries on from the
     /// shape as it is in the file rather than snapping back.
     var splinePoints: [CGPoint]? {
+        if subtypeName == "Line" {
+            let origin = bounds.origin
+            return [CGPoint(x: origin.x + startPoint.x, y: origin.y + startPoint.y),
+                    CGPoint(x: origin.x + endPoint.x, y: origin.y + endPoint.y)]
+        }
         guard subtypeName == "Ink",
               let values = value(forAnnotationKey: .splinePoints) as? [Any] else { return nil }
         let numbers = values.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -176,6 +236,21 @@ extension PDFAnnotation {
 
     /// Whether a Line closes back on its first point.
     var splineIsClosed: Bool {
-        (value(forAnnotationKey: .splineClosed) as? NSNumber)?.boolValue ?? false
+        subtypeName == "Ink" && ((value(forAnnotationKey: .splineClosed) as? NSNumber)?.boolValue ?? false)
+    }
+
+    /// A Line's arrowheads: a straight Line's line endings (any of PDF's, from another app,
+    /// counts as one), a curve's from NoteIt's key.
+    var lineArrows: LineArrows {
+        if subtypeName == "Line" {
+            return LineArrows(start: startLineStyle != .none, end: endLineStyle != .none)
+        }
+        guard isSpline, !splineIsClosed,
+              let names = value(forAnnotationKey: .noteItLineEndings) as? [Any], names.count == 2 else { return .none }
+        let isArrow = { (name: Any) in
+            let text = "\(name)"
+            return !text.isEmpty && text != "None" && text != "/None"
+        }
+        return LineArrows(start: isArrow(names[0]), end: isArrow(names[1]))
     }
 }

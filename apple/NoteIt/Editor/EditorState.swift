@@ -628,7 +628,7 @@ final class EditorState: ObservableObject {
     func addLine(through points: [CGPoint], closed: Bool = false, on page: PDFPage) {
         let style = style(for: .ink)
         guard points.count > 1,
-              let line = AnnotationFactory.line(through: points, closed: closed,
+              let line = AnnotationFactory.line(through: points, closed: closed, arrows: style.lineArrows,
                                                 color: style.platformColor, width: style.width)
         else { return }
         style.apply(to: line)
@@ -963,6 +963,7 @@ struct AnnotationSnapshot: Equatable {
     /// The points a Line passes through, and whether it closes.
     let splinePoints: [CGPoint]?
     let splineClosed: Bool
+    let arrows: LineArrows
     let opacity: CGFloat
     let filled: Bool
     let fillOpacity: CGFloat
@@ -985,6 +986,7 @@ struct AnnotationSnapshot: Equatable {
         quadPoints = annotation.isTextMarkup ? annotation.quadrilateralPoints?.map(\.pdfPoint) : nil
         splinePoints = annotation.splinePoints
         splineClosed = annotation.splineIsClosed
+        arrows = annotation.lineArrows
         opacity = annotation.opacity
         filled = annotation.isFilled
         fillOpacity = annotation.fillOpacity
@@ -1007,7 +1009,9 @@ struct AnnotationSnapshot: Equatable {
         annotation.restoreStyle(opacity: opacity, filled: filled, fillOpacity: fillOpacity, outlined: outlined,
                                 fillColor: fillColor)
         if annotation.supportsWidth && outlined { annotation.setLineWidth(lineWidth, dash: dash) }
-        if let splinePoints { AnnotationFactory.setSpline(splinePoints, closed: splineClosed, of: annotation) }
+        if let splinePoints {
+            AnnotationFactory.setSpline(splinePoints, closed: splineClosed, arrows: arrows, of: annotation)
+        }
         annotation.applyStoredStyle()
         if annotation.isArea { annotation.bounds = bounds }
         if annotation.isTextBox {

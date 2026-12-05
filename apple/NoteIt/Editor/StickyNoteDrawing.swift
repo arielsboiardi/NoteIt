@@ -21,6 +21,8 @@ enum StickyNoteDrawing {
         guard let method = class_getInstanceMethod(PDFAnnotation.self, selector) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
         let replacement: @convention(block) (PDFAnnotation, PDFDisplayBox, CGContext) -> Void = { annotation, box, context in
+            // The text box being typed in: its editor shows it.
+            if annotation === TextBoxEditing.hidden { return }
             if annotation.subtypeName == "Text", annotation.shouldDisplay {
                 drawPostIt(in: annotation.bounds, color: annotation.color, context: context)
             } else {

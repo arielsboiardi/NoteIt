@@ -44,6 +44,17 @@ final class AnnotatingPDFView: PDFView {
 
     var tool: AnnotationTool { editor?.tool ?? .select }
 
+    /// Typing in a text box (TextBoxEditor.swift).
+    var textEditorView: TextBoxTextView?
+    /// A Text tool press: on a text box (a click types in it, a drag moves it), or on
+    /// the page (a click places a box that grows with its text, a drag one that wraps).
+    private var textPress: (annotation: PDFAnnotation?, page: PDFPage, point: CGPoint)?
+    private var textPreview: PDFAnnotation?
+    #if os(macOS)
+    /// Where a Text tool press started (window coordinates), to tell a click from a drag.
+    private var textPressLocation: CGPoint?
+    #endif
+
     #if os(macOS)
     // MARK: - Floating chrome
 
@@ -554,10 +565,9 @@ final class AnnotatingPDFView: PDFView {
 
     /// The resize handle of the selected area under a point (view coordinates), if any.
     func resizeHandle(at viewPoint: CGPoint) -> ResizeHandle? {
-        guard let annotation = editor?.selectedAnnotation, annotation.isArea,
-              let page = annotation.page else { return nil }
+        guard let annotation = editor?.selectedAnnotation, let page = annotation.page else { return nil }
         let reach: CGFloat = 7 // view points
-        return ResizeHandle.allCases.first { handle in
+        return ResizeHandle.handles(for: annotation).first { handle in
             let p = convert(handle.point(in: annotation.bounds), from: page)
             return hypot(p.x - viewPoint.x, p.y - viewPoint.y) <= reach
         }
@@ -568,6 +578,8 @@ final class AnnotatingPDFView: PDFView {
         guard let handle = resizeHandle(at: viewPoint), let editor,
               let annotation = editor.selectedAnnotation, let page = annotation.page else { return false }
         editor.noteEditingAnnotation = nil
+        // Resizing a text box ends typing in it (the box stays selected).
+        if editor.textEditingAnnotation === annotation { editor.endTextEditing() }
         clearSelection()
         resize = (annotation, page, handle, convert(viewPoint, to: page), annotation.bounds)
         editor.beginLiveEdit(annotation)
@@ -578,12 +590,21 @@ final class AnnotatingPDFView: PDFView {
     func continueResize(to viewPoint: CGPoint) -> Bool {
         guard let resize, let editor else { return false }
         let point = convert(viewPoint, to: resize.page)
-        let minimum = 4 + resize.annotation.lineWidth * 2
+        let isTextBox = resize.annotation.isTextBox
+        let minimum = isTextBox ? max(resize.annotation.textBoxFont.size * 1.5, 12)
+            : 4 + resize.annotation.lineWidth * 2
         let rect = resize.handle.resize(resize.origin,
                                         by: CGSize(width: point.x - resize.start.x, height: point.y - resize.start.y),
                                         minimum: minimum,
                                         within: resize.page.bounds(for: displayBox))
-        editor.liveEdit(resize.annotation) { $0.bounds = rect }
+        editor.liveEdit(resize.annotation) {
+            $0.bounds = rect
+            // A text box takes the new width and wraps to it; its height follows the text.
+            if isTextBox {
+                $0.growsWithText = false
+                $0.fitText()
+            }
+        }
         return true
     }
 
@@ -711,6 +732,83 @@ final class AnnotatingPDFView: PDFView {
         }
         areaStart = nil
         areaPreview = nil
+    }
+
+    // MARK: Text boxes
+
+    /// The text box under a point (view coordinates), if any.
+    func textBox(at viewPoint: CGPoint) -> PDFAnnotation? {
+        guard let annotation = userAnnotation(at: viewPoint), annotation.isTextBox else { return nil }
+        return annotation
+    }
+
+    /// A Text tool press: types in the text box under it (or moves it, if dragged), or
+    /// starts a new box there.
+    func beginTextPress(at viewPoint: CGPoint) {
+        guard let editor else { return }
+        editor.endTextEditing(select: false)
+        clearSelection()
+        if let box = textBox(at: viewPoint), let page = box.page {
+            let point = convert(viewPoint, to: page)
+            textPress = (box, page, point)
+            editor.selectedAnnotation = box
+            move = (box, page, point, box.bounds)
+            editor.beginLiveEdit(box)
+        } else if let page = page(for: viewPoint, nearest: true) {
+            editor.selectedAnnotation = nil
+            textPress = (nil, page, convert(viewPoint, to: page))
+        }
+    }
+
+    /// The rectangle dragged out for a new text box (page coordinates), kept on the page.
+    private func textRect(to viewPoint: CGPoint) -> CGRect? {
+        guard let press = textPress, press.annotation == nil else { return nil }
+        let end = convert(viewPoint, to: press.page)
+        let rect = CGRect(x: min(press.point.x, end.x), y: min(press.point.y, end.y),
+                          width: abs(end.x - press.point.x), height: abs(end.y - press.point.y))
+        return rect.intersection(press.page.bounds(for: displayBox))
+    }
+
+    @discardableResult
+    func continueTextPress(to viewPoint: CGPoint) -> Bool {
+        guard let press = textPress else { return false }
+        if press.annotation != nil { return continueMove(to: viewPoint) }
+        // An outline of the box being dragged out, as a temporary annotation.
+        if let preview = textPreview { press.page.removeAnnotation(preview) }
+        textPreview = nil
+        if let rect = textRect(to: viewPoint), rect.width >= 4 {
+            let preview = AnnotationFactory.area(rect, color: PlatformColor.gray, width: 0.75)
+            preview.setLineDash(.dashed)
+            press.page.addAnnotation(preview)
+            textPreview = preview
+        }
+        return true
+    }
+
+    /// Ends a Text tool press. `moved`: it was a drag, not a click.
+    @discardableResult
+    func endTextPress(at viewPoint: CGPoint?, moved: Bool) -> Bool {
+        guard let press = textPress, let editor else { return false }
+        textPress = nil
+        if let preview = textPreview { press.page.removeAnnotation(preview) }
+        textPreview = nil
+        if let box = press.annotation {
+            endMove()
+            if !moved { editor.beginTextEditing(box) }
+            return true
+        }
+        guard let viewPoint else { return true }
+        if moved, let rect = textRect(to: viewPoint), rect.width >= 12 {
+            // Dragged out: as wide as the drag, the text wrapping to it.
+            editor.addTextBox(topLeft: CGPoint(x: rect.minX, y: rect.maxY), width: rect.width, on: press.page)
+        } else {
+            // A click: the first line's middle where it was clicked.
+            let font = editor.style(for: .text).textFont.platformFont
+            let topLeft = CGPoint(x: press.point.x - TextBoxLayout.sideInset,
+                                  y: press.point.y + TextBoxLayout.topInset + TextBoxLayout.lineHeight(font) / 2)
+            editor.addTextBox(topLeft: topLeft, width: nil, on: press.page)
+        }
+        return true
     }
 
     func applyMarkupToSelection(_ markupTool: AnnotationTool) {
@@ -947,7 +1045,18 @@ final class AnnotatingPDFView: PDFView {
             beginInk(at: point)
             return
         }
-        if tool == .area, beginResize(at: point) { return }
+        if tool == .area || tool == .text, beginResize(at: point) { return }
+        if tool == .text {
+            textPressLocation = event.locationInWindow
+            beginTextPress(at: point)
+            return
+        }
+        // A double click on a text box types in it.
+        if event.clickCount == 2, tool.isViewTool, let box = textBox(at: point) {
+            endMove()
+            editor?.beginTextEditing(box)
+            return
+        }
         if beginRangeEdit(at: point) { return }
         if tool == .area {
             drawPress = (ownAnnotation(at: point), event.locationInWindow)
@@ -1011,6 +1120,7 @@ final class AnnotatingPDFView: PDFView {
         if continueResize(to: point) { return }
         if continueRangeEdit(to: point) { return }
         if isMarkingArea { return continueArea(to: point) }
+        if continueTextPress(to: point) { return }
         if continueMove(to: point) { return }
         super.mouseDragged(with: event)
     }
@@ -1043,6 +1153,11 @@ final class AnnotatingPDFView: PDFView {
             endArea(at: convert(event.locationInWindow, from: nil))
             if let clicked { select(clicked) }
             return
+        }
+        if let start = textPressLocation {
+            textPressLocation = nil
+            let moved = hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 4
+            if endTextPress(at: convert(event.locationInWindow, from: nil), moved: moved) { return }
         }
         if endLinePointEdit() || endMove() || endResize() || endRangeEdit() { return }
         if drawsLines {
@@ -1090,6 +1205,8 @@ final class AnnotatingPDFView: PDFView {
         case .note:
             let overNote = userAnnotation(at: point)?.subtypeName == "Text"
             (overNote ? NSCursor.pointingHand : NSCursor.crosshair).set()
+        case .text:
+            (resizeHandle(at: point)?.cursor ?? NSCursor.iBeam).set()
         case .highlight, .underline, .strikeOut:
             (markupEnd(at: point) != nil ? NSCursor.resizeLeftRight : NSCursor.iBeam).set()
         case .select:
@@ -1308,7 +1425,7 @@ final class AnnotatingPDFView: PDFView {
 
     /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
     private func configureGestures() {
-        let drawing = tool.drawsByDragging || tool.isTextMarkup
+        let drawing = tool.drawsByDragging || tool.isTextMarkup || tool == .text
         drawPan.isEnabled = drawing
         internalScrollView?.panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
     }
@@ -1318,6 +1435,12 @@ final class AnnotatingPDFView: PDFView {
         // PDFKit follows links itself, except when an annotation covers them.
         if tool.isViewTool, let link = linkAnnotation(at: location), userAnnotation(at: location) != nil {
             follow(link)
+            return
+        }
+        // With the Text tool, a tap types in the box there or places a new one.
+        if tool == .text {
+            beginTextPress(at: location)
+            endTextPress(at: location, moved: false)
             return
         }
         // With the Line stroke, each tap places a point; tapping the last one finishes.
@@ -1371,6 +1494,25 @@ final class AnnotatingPDFView: PDFView {
             case .changed: continueInk(to: location)
             case .ended: endInk()
             default: endInk(commit: false)
+            }
+            return
+        }
+        if tool == .text {
+            // A side of the selected box widens it; a drag on a box moves it; elsewhere
+            // it drags out a new box.
+            if gesture.state == .began {
+                if beginResize(at: location) { return }
+                let translation = gesture.translation(in: self)
+                beginTextPress(at: CGPoint(x: location.x - translation.x, y: location.y - translation.y))
+            }
+            if resize != nil {
+                if gesture.state == .changed { continueResize(to: location) } else { endResize() }
+                return
+            }
+            switch gesture.state {
+            case .began, .changed: continueTextPress(to: location)
+            case .ended: endTextPress(at: location, moved: true)
+            default: endTextPress(at: nil, moved: true)
             }
             return
         }
@@ -1470,6 +1612,14 @@ enum MarkupEnd {
 /// `x` and `y` say which sides it moves (-1 = left/bottom, 1 = right/top, 0 = neither), in page space.
 enum ResizeHandle: CaseIterable {
     case bottomLeft, bottom, bottomRight, right, topRight, top, topLeft, left
+
+    /// The handles a selected annotation has: all round an area, the sides of a text box
+    /// (its height follows its text).
+    static func handles(for annotation: PDFAnnotation) -> [ResizeHandle] {
+        if annotation.isArea { return allCases }
+        if annotation.isTextBox { return [.left, .right] }
+        return []
+    }
 
     var x: CGFloat {
         switch self {

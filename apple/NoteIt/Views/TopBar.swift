@@ -277,7 +277,7 @@ private struct AnnotateTools: View {
 
             Button { showsStyle.toggle() } label: {
                 Circle()
-                    .fill(Color(style.color))
+                    .fill(Color(styledTool == .text ? editor.styledTextBox?.textColor ?? style.color : style.color))
                     .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
                     .frame(width: 14, height: 14)
                     .frame(width: 20)
@@ -288,6 +288,30 @@ private struct AnnotateTools: View {
                 StylePopover(editor: editor, tool: styledTool)
             }
 
+            if styledTool == .text {
+                // A selected text box (or the one being typed in) shows and takes the
+                // settings; the Text tool takes them too, for the next box.
+                let box = editor.styledTextBox
+                TextStyleRow(font: box?.textBoxFont ?? style.textFont,
+                             alignment: box?.textBoxAlignment ?? style.alignment,
+                             background: box.map { $0.textBoxBackground } ?? style.background,
+                             onFont: { font in
+                                 changeStyle { $0.textFont = font }
+                                 if let box { editor.styleTextBox(box, actionName: "Change Font") { $0.setTextBoxFont(font) } }
+                             },
+                             onAlignment: { alignment in
+                                 changeStyle { $0.alignment = alignment }
+                                 if let box {
+                                     editor.styleTextBox(box, actionName: "Change Alignment") { $0.setTextBoxAlignment(alignment) }
+                                 }
+                             },
+                             onBackground: { background in
+                                 changeStyle { $0.background = background }
+                                 if let box {
+                                     editor.styleTextBox(box, actionName: "Change Background") { $0.setTextBoxBackground(background) }
+                                 }
+                             })
+            }
             if styledTool == .ink {
                 LineStyleButton(width: style.width, dash: style.dash, opacity: style.opacity,
                                 onWidth: { width in changeStyle { $0.width = width } },
@@ -307,8 +331,11 @@ private struct AnnotateTools: View {
         tool.shortcut.map { "\(tool.title) (⌃⌘\($0.character))" } ?? tool.title
     }
 
-    /// With no tool picked, the colour button shows (and sets) the highlighter's colour.
-    private var styledTool: AnnotationTool { editor.tool.isViewTool ? .highlight : editor.tool }
+    /// With no tool picked, the colour button shows (and sets) the highlighter's colour;
+    /// with a text box selected, the text's.
+    private var styledTool: AnnotationTool {
+        editor.styledTextBox != nil ? .text : editor.tool.isViewTool ? .highlight : editor.tool
+    }
     private var style: ToolStyle { editor.style(for: styledTool) }
 }
 
@@ -319,17 +346,23 @@ private struct StylePopover: View {
 
     var body: some View {
         let style = editor.style(for: tool)
-        let allowsOpacity = !tool.usesWidth
+        let box = tool == .text ? editor.styledTextBox : nil
+        // Text has no opacity; its colours are dark ones.
+        let allowsOpacity = !tool.usesWidth && tool != .text
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel("\(tool.title) colour")
-            ColorDots(selection: allowsOpacity ? style.platformColor : style.color, size: 18,
-                      allowsOpacity: allowsOpacity) { color in
+            ColorDots(selection: box?.textColor ?? (allowsOpacity ? style.platformColor : style.color), size: 18,
+                      allowsOpacity: allowsOpacity,
+                      presets: tool == .text ? ColorPreset.text : ColorPreset.markup) { color in
                 var updated = style
                 updated.color = color.withAlphaComponent(1)
                 if allowsOpacity { updated.opacity = Double(color.alphaValue) }
                 // Without an outline, the fill is all there is to colour.
                 if tool == .area && !updated.outline { updated.fillColor = nil }
                 editor.setStyle(updated, for: tool)
+                if let box {
+                    editor.styleTextBox(box, actionName: "Change Text Colour") { $0.fontColor = color.withAlphaComponent(1) }
+                }
             }
         }
         .padding(14)

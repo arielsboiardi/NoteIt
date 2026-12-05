@@ -194,39 +194,69 @@ struct ColorDots: View {
     let selection: PlatformColor?
     var size: CGFloat = 16
     var allowsOpacity = false
+    var presets: [ColorPreset] = ColorPreset.markup
     let onSelect: (PlatformColor) -> Void
 
-    private var selectedPreset: MarkupColor? {
+    private var selectedPreset: ColorPreset? {
         guard let selection, !allowsOpacity || selection.alphaValue > 0.999 else { return nil }
-        return MarkupColor.nearest(to: selection)
+        return presets.first { $0.platformColor.isApproximately(selection) }
     }
 
     var body: some View {
         HStack(spacing: size * 0.55) {
-            ForEach(MarkupColor.allCases) { color in
+            ForEach(presets) { preset in
                 Button {
-                    onSelect(color.platformColor)
+                    onSelect(preset.platformColor)
                 } label: {
                     Circle()
-                        .fill(color.color)
+                        .fill(preset.color)
                         .frame(width: size, height: size)
                         .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
                         .padding(3)
                         .overlay {
                             Circle()
                                 .stroke(Color.accentColor, lineWidth: 2)
-                                .opacity(selectedPreset == color ? 1 : 0)
+                                .opacity(selectedPreset?.id == preset.id ? 1 : 0)
                         }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help(color.title)
-                .accessibilityLabel(color.title)
+                .help(preset.title)
+                .accessibilityLabel(preset.title)
             }
             CustomColorWell(selection: selection, isSelected: selection != nil && selectedPreset == nil,
                             size: size, allowsOpacity: allowsOpacity, onSelect: onSelect)
         }
     }
+}
+
+/// A colour offered as a dot.
+struct ColorPreset: Identifiable {
+    let title: String
+    let platformColor: PlatformColor
+
+    var id: String { title }
+    var color: Color { Color(platformColor) }
+
+    /// Marks, notes, drawings and areas.
+    static let markup = MarkupColor.allCases.map { ColorPreset(title: $0.title, platformColor: $0.platformColor) }
+
+    /// Text: dark enough to read on the page.
+    static let text = [
+        ColorPreset(title: "Black", platformColor: PlatformColor(red: 0, green: 0, blue: 0, alpha: 1)),
+        ColorPreset(title: "Red", platformColor: PlatformColor(red: 0.85, green: 0.12, blue: 0.10, alpha: 1)),
+        ColorPreset(title: "Blue", platformColor: PlatformColor(red: 0.10, green: 0.32, blue: 0.85, alpha: 1)),
+        ColorPreset(title: "Green", platformColor: PlatformColor(red: 0.10, green: 0.52, blue: 0.20, alpha: 1)),
+    ]
+
+    /// A text box's background: light enough for text on it.
+    static let background = [
+        ColorPreset(title: "White", platformColor: PlatformColor(red: 1, green: 1, blue: 1, alpha: 1)),
+        ColorPreset(title: "Yellow", platformColor: PlatformColor(red: 1, green: 0.95, blue: 0.62, alpha: 1)),
+        ColorPreset(title: "Green", platformColor: PlatformColor(red: 0.82, green: 0.95, blue: 0.80, alpha: 1)),
+        ColorPreset(title: "Blue", platformColor: PlatformColor(red: 0.80, green: 0.89, blue: 1, alpha: 1)),
+        ColorPreset(title: "Pink", platformColor: PlatformColor(red: 1, green: 0.85, blue: 0.92, alpha: 1)),
+    ]
 }
 
 /// A dot-sized button for colours outside the presets: on the Mac it opens the system

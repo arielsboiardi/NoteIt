@@ -140,7 +140,7 @@ struct AreaParts: View {
 }
 
 /// Any line width, typed in points.
-private struct WidthField: View {
+struct WidthField: View {
     let width: CGFloat
     let onCommit: (CGFloat) -> Void
     @State private var text = ""
@@ -183,7 +183,7 @@ private struct WidthField: View {
 }
 
 /// 5–100%, with the value beside it; reports the value when it's let go.
-private struct PercentSlider: View {
+struct PercentSlider: View {
     let value: Double
     let onCommit: (Double) -> Void
     @State private var shown: Double = 1

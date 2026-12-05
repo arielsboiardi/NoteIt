@@ -48,6 +48,8 @@ QtObject {
             MenuItem { action: appMenus.actions.saveAs }
             MenuItem { action: appMenus.actions.saveCopy }
             MenuSeparator {}
+            MenuItem { action: appMenus.actions.printDocument }
+            MenuSeparator {}
             MenuItem { action: appMenus.actions.documentInfo }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.quit }

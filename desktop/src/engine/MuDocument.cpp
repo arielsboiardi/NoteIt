@@ -309,7 +309,43 @@ fz_display_list *MuDocument::keepDisplayList(fz_context *ctx, int index, QString
     return fz_keep_display_list(ctx, list);
 }
 
-QImage MuDocument::render(int index, double scale, QString *error) const
+fz_display_list *MuDocument::bareDisplayList(fz_context *ctx, int index, QString *error) const
+{
+    QMutexLocker lock(&m_mutex);
+    if (m_locked || index < 0 || std::size_t(index) >= m_sizes.size()) {
+        *error = QStringLiteral("No such page.");
+        return nullptr;
+    }
+    fz_page *page = nullptr;
+    fz_display_list *list = nullptr;
+    fz_device *device = nullptr;
+    fz_var(page);
+    fz_var(list);
+    fz_var(device);
+    fz_try(ctx)
+    {
+        page = fz_load_page(ctx, m_doc, index);
+        list = fz_new_display_list(ctx, fz_bound_page(ctx, page));
+        device = fz_new_list_device(ctx, list);
+        fz_run_page_contents(ctx, page, device, fz_identity, nullptr);
+        fz_run_page_widgets(ctx, page, device, fz_identity, nullptr);
+        fz_close_device(ctx, device);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_device(ctx, device);
+        fz_drop_page(ctx, page);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_display_list(ctx, list);
+        *error = caught(ctx);
+        return nullptr;
+    }
+    return list;
+}
+
+QImage MuDocument::render(int index, double scale, QString *error, bool annotations) const
 {
     fz_context *ctx = MuContext::forThisThread();
     if (!ctx) {
@@ -317,7 +353,8 @@ QImage MuDocument::render(int index, double scale, QString *error) const
         return {};
     }
 
-    fz_display_list *list = keepDisplayList(ctx, index, error);
+    fz_display_list *list = annotations ? keepDisplayList(ctx, index, error)
+                                        : bareDisplayList(ctx, index, error);
     if (!list)
         return {};
 
@@ -2373,6 +2410,95 @@ bool MuDocument::save(const QString &path, QString *error, bool markSaved)
     if (markSaved) {
         QMutexLocker lock(&m_mutex);
         m_savedPosition = undoPosition();
+    }
+    return true;
+}
+
+bool MuDocument::saveFlattened(const QString &path, QString *error, bool annotations) const
+{
+    QByteArray bytes;
+    {
+        QMutexLocker lock(&m_mutex);
+        fz_context *ctx = MuContext::forThisThread();
+        pdf_document *pdf = pdfDocument(ctx, m_doc);
+        if (!pdf || m_locked) {
+            *error = QStringLiteral("This document can't be saved.");
+            return false;
+        }
+        fz_buffer *copy = nullptr;
+        fz_buffer *result = nullptr;
+        fz_output *out = nullptr;
+        fz_stream *stream = nullptr;
+        pdf_document *flat = nullptr;
+        fz_var(copy);
+        fz_var(result);
+        fz_var(out);
+        fz_var(stream);
+        fz_var(flat);
+        bool ok = true;
+        fz_try(ctx)
+        {
+            // Baked in a copy, opened from memory (decrypted), so the document is untouched.
+            pdf_write_options options = pdf_default_write_options;
+            options.do_encrypt = PDF_ENCRYPT_NONE;
+            copy = fz_new_buffer(ctx, 1 << 20);
+            out = fz_new_output_with_buffer(ctx, copy);
+            pdf_write_document(ctx, pdf, out, &options);
+            fz_close_output(ctx, out);
+            fz_drop_output(ctx, out);
+            out = nullptr;
+
+            stream = fz_open_buffer(ctx, copy);
+            flat = pdf_open_document_with_stream(ctx, stream);
+            if (!annotations) {
+                for (int i = 0, n = pdf_count_pages(ctx, flat); i < n; ++i) {
+                    pdf_page *page = pdf_load_page(ctx, flat, i);
+                    fz_try(ctx)
+                    {
+                        while (pdf_annot *annot = pdf_first_annot(ctx, page))
+                            pdf_delete_annot(ctx, page, annot);
+                    }
+                    fz_always(ctx)
+                        fz_drop_page(ctx, &page->super);
+                    fz_catch(ctx)
+                        fz_rethrow(ctx);
+                }
+            }
+            pdf_bake_document(ctx, flat, 1, 1);
+
+            pdf_write_options flatOptions = pdf_default_write_options;
+            flatOptions.do_garbage = 1;
+            flatOptions.do_compress = 1;
+            result = fz_new_buffer(ctx, 1 << 20);
+            out = fz_new_output_with_buffer(ctx, result);
+            pdf_write_document(ctx, flat, out, &flatOptions);
+            fz_close_output(ctx, out);
+
+            unsigned char *data = nullptr;
+            const size_t length = fz_buffer_storage(ctx, result, &data);
+            bytes = QByteArray(reinterpret_cast<const char *>(data), qsizetype(length));
+        }
+        fz_always(ctx)
+        {
+            fz_drop_output(ctx, out);
+            pdf_drop_document(ctx, flat);
+            fz_drop_stream(ctx, stream);
+            fz_drop_buffer(ctx, result);
+            fz_drop_buffer(ctx, copy);
+        }
+        fz_catch(ctx)
+        {
+            *error = caught(ctx);
+            ok = false;
+        }
+        if (!ok)
+            return false;
+    }
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        *error = file.errorString();
+        return false;
     }
     return true;
 }

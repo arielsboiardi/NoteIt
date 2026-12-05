@@ -240,6 +240,12 @@ public:
     /// changes included.
     Q_INVOKABLE bool saveCopy(const QUrl &url);
 
+    /// File ▸ Print, through the system's print dialog, which has a "Print annotations"
+    /// checkbox. Printing all pages to a PDF file writes a flattened copy instead (the
+    /// annotations drawn into the pages, the text kept as text). Emits saveFailed if it
+    /// can't print.
+    Q_INVOKABLE void print();
+
     /// The engine document, once it is ready (for C++ helpers like TextSelection).
     std::shared_ptr<MuDocument> engine() const { return m_status == Ready ? m_doc : nullptr; }
 

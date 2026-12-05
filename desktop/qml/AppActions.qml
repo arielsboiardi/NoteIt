@@ -44,6 +44,12 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.window.saveDocumentAs(actions.pane.document, true)
     }
+    property Action printDocument: Action {
+        text: qsTr("Print…")
+        shortcut: StandardKey.Print
+        enabled: actions.hasDocument
+        onTriggered: actions.pane.document.print()
+    }
     property Action preferences: Action {
         // "Settings…" goes to the app menu on macOS.
         text: Platform.isMac ? qsTr("Settings…") : qsTr("Preferences…")

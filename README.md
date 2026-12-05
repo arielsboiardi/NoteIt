@@ -19,6 +19,38 @@ Built with SwiftUI and Apple's PDFKit. Annotations are saved as standard PDF ann
 Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–6 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
 ⌥⌘G page overview, ⌘+ / ⌘− / ⌘0 zoom.
 
+## How it compares
+
+NoteIt (the Apple app and the Windows and Linux app) next to other PDF annotators.
+✅ yes · ◐ partly · — no. Other apps as of December 2026, free versions unless noted;
+corrections are welcome.
+
+| Feature | NoteIt | Preview | Acrobat Reader | PDF Expert | Skim | Okular | Xournal++ |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Highlight, underline, strikethrough | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Squiggly underline | ◐ shows, can't create | — | ✅ | ✅ | ✅ | ✅ | — |
+| Change a mark's text afterwards (handles) | ✅ | — | — | — | — | — | — |
+| Sticky notes | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| A note on any annotation | ✅ | — | ✅ | ✅ | ✅ | ✅ | — |
+| Freehand pen | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Pressure-sensitive pen | — | — | — | ✅ | — | — | ✅ |
+| Eraser for pen strokes | — | — | — | ✅ | — | — | ✅ |
+| Smooth curves with editable points | ✅ | — | — | — | — | — | — |
+| Rectangle | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Ellipse, straight line, arrow | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Dashed outlines, separate fill colour | ✅ | — | ✅ | ✅ | — | — | — |
+| Text box | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Stamps and signatures | — | ✅ | ✅ | ✅ | — | ✅ | — |
+| Annotation list in the sidebar | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Export annotations as text or Markdown | — | — | paid | ✅ | ✅ | — | — |
+| Print, with or without annotations | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Flattened copy (Save as PDF from Print) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Replies, author, review status | — | — | ✅ | ✅ | — | ✅ | — |
+| Rotate and delete pages | ✅ | ✅ | paid | ✅ | — | — | ✅ |
+| Insert or merge pages | — | ✅ | paid | ✅ | — | — | ✅ |
+| Reloads when the file changes on disk | ✅ | — | — | — | ✅ | ✅ | — |
+| macOS, iPadOS, Windows and Linux | ✅ | Mac | Mac, Windows | Mac, iPad | Mac | Linux, Windows | Mac, Windows, Linux |
+
 ## Build
 
 Requires Xcode 16 or newer. Targets macOS 15+ and iOS 18+.

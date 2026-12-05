@@ -5,7 +5,7 @@
 #include "Platform.h"
 
 #include <QDir>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QImage>
 #include <QQuickStyle>
@@ -20,7 +20,8 @@ Q_IMPORT_QML_PLUGIN(NoteItPlugin)
 
 int main(int argc, char *argv[])
 {
-    QGuiApplication app(argc, argv);
+    // QApplication, not QGuiApplication: the system's print dialog is a widget.
+    QApplication app(argc, argv);
 #ifdef Q_OS_MACOS
     // Trying the Windows and Linux interface on a Mac: keep their menu bar in the window.
     if (!Platform::isMac())

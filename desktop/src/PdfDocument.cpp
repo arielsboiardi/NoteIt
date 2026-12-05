@@ -3,6 +3,7 @@
 
 #include "DocumentRegistry.h"
 #include "LinkPreviewer.h"
+#include "Printing.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
 
@@ -10,7 +11,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
+#include <QPrinter>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QTimeZone>
 
 #include <algorithm>
@@ -1099,6 +1102,33 @@ bool PdfDocument::saveCopy(const QUrl &url)
         return false;
     }
     return true;
+}
+
+void PdfDocument::print()
+{
+    const auto doc = engine();
+    if (!doc || doc->pageCount() == 0)
+        return;
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setDocName(title());
+    // The checkbox starts as it was left.
+    static const QString kAnnotationsKey = QStringLiteral("printAnnotations");
+    Printing::Choice choice;
+    choice.annotations = QSettings().value(kAnnotationsKey, true).toBool();
+    if (!Printing::ask(printer, doc->pageCount(), &choice))
+        return;
+    QSettings().setValue(kAnnotationsKey, choice.annotations);
+
+    QString error;
+    bool ok;
+    if (printer.outputFormat() == QPrinter::PdfFormat && !printer.outputFileName().isEmpty()
+        && choice.allPages)
+        ok = doc->saveFlattened(printer.outputFileName(), &error, choice.annotations);
+    else
+        ok = Printing::printPages(*doc, printer, choice.pages, &error, choice.annotations);
+    if (!ok)
+        emit saveFailed(error.isEmpty() ? tr("The document couldn't be printed.")
+                                        : tr("The document couldn't be printed: %1").arg(error));
 }
 
 // ---- The file ----

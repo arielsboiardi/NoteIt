@@ -58,7 +58,8 @@ public:
     QString metadata(const char *key) const;
 
     /// Renders a page at `scale` pixels per point. Returns a null image on failure.
-    QImage render(int index, double scale, QString *error) const;
+    /// `annotations: false` leaves out the annotations (form fields are still drawn).
+    QImage render(int index, double scale, QString *error, bool annotations = true) const;
 
     // ---- Text ------------------------------------------------------------------
     // Points are in page coordinates: points from the page's top-left corner.
@@ -231,6 +232,10 @@ public:
     /// temporary file, then renamed over it). `markSaved: false` writes a copy: the
     /// document still counts as modified afterwards.
     bool save(const QString &path, QString *error, bool markSaved = true);
+    /// Writes a flattened copy to `path`: the annotations and form fields drawn into the
+    /// pages, which have none left. The document itself is unchanged.
+    /// `annotations: false` removes them instead: the pages as they were printed.
+    bool saveFlattened(const QString &path, QString *error, bool annotations = true) const;
 
 private:
     MuDocument() = default;
@@ -244,6 +249,8 @@ private:
     /// A kept reference to the page's display list (created and cached on first use),
     /// or nullptr on failure. The caller drops it.
     fz_display_list *keepDisplayList(fz_context *ctx, int index, QString *error) const;
+    /// A new display list of the page without its annotations (not cached), or nullptr.
+    fz_display_list *bareDisplayList(fz_context *ctx, int index, QString *error) const;
     /// The page's structured text (an fz_stext_page), created and cached on first use.
     /// Call with `m_textMutex` held; the result stays valid until the mutex is released.
     void *textPage(fz_context *ctx, int index) const;

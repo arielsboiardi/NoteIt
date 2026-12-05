@@ -3,6 +3,7 @@
 // is reopened to check what was written.
 
 #include "PdfDocument.h"
+#include "Printing.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
 
@@ -12,6 +13,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
+#include <QPrinter>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -205,6 +207,9 @@ private slots:
     void fillsWithoutOutline();
     void undoesFilledAreas();
     void fillHasItsOwnColour();
+    void flattenedCopyHasNoAnnotations();
+    void printsPagesWithAnnotations();
+    void printsPagesWithoutAnnotations();
 
     // The document as QML sees it
     void documentSavesByItself();
@@ -720,6 +725,100 @@ void AnnotationsTest::fillHasItsOwnColour()
     const QImage page = doc->render(0, 1, &error);
     const QColor middle = page.pixelColor(150, 330);
     QVERIFY2(middle.blue() > middle.red() + 40, qPrintable(middle.name()));
+}
+
+namespace {
+/// How many pixels of `image` are close to `colour`.
+int pixelsNear(const QImage &image, const QColor &colour)
+{
+    int count = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor c = image.pixelColor(x, y);
+            if (qAbs(c.redF() - colour.redF()) < 0.08 && qAbs(c.greenF() - colour.greenF()) < 0.08
+                && qAbs(c.blueF() - colour.blueF()) < 0.08)
+                ++count;
+        }
+    return count;
+}
+}
+
+void AnnotationsTest::flattenedCopyHasNoAnnotations()
+{
+    auto doc = openCopy();
+    // A blue area with no outline, from (100, 300) to (200, 360).
+    QVERIFY(doc->addArea(0, QRectF(100, 300, 100, 60), kBlue, 0, 1, true, 1));
+    QVERIFY(doc->isModified());
+
+    const QString path = m_dir.filePath(QStringLiteral("flattened.pdf"));
+    QString error;
+    QVERIFY2(doc->saveFlattened(path, &error), qPrintable(error));
+    // The open document is unchanged.
+    QCOMPARE(doc->annotations(0).size(), 1);
+    QVERIFY(doc->isModified());
+
+    // The copy draws the area in the page, has no annotations, and keeps its text.
+    auto flat = MuDocument::open(path, &error);
+    QVERIFY2(flat, qPrintable(error));
+    QCOMPARE(flat->pageCount(), doc->pageCount());
+    QVERIFY(flat->annotations(0).isEmpty());
+    const QColor inside = flat->render(0, 1, &error).pixelColor(150, 330);
+    QVERIFY2(near(inside, kBlue), qPrintable(inside.name()));
+    QVERIFY(flat->hasTextAt(0, kLine1.center()));
+}
+
+void AnnotationsTest::printsPagesWithAnnotations()
+{
+    auto doc = openCopy();
+    QVERIFY(doc->addArea(0, QRectF(100, 300, 100, 60), kBlue, 0, 1, true, 1));
+
+    // Printed to a PDF file, as a printer would get it.
+    const QString path = m_dir.filePath(QStringLiteral("printed.pdf"));
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setOutputFormat(QPrinter::PdfFormat);
+    printer.setOutputFileName(path);
+    QString error;
+    QVERIFY2(Printing::printPages(*doc, printer, { 0 }, &error), qPrintable(error));
+
+    auto printed = MuDocument::open(path, &error);
+    QVERIFY2(printed, qPrintable(error));
+    QCOMPARE(printed->pageCount(), 1);
+    // The area is on the paper, about as big as on the page (60 × 100 points, a little
+    // smaller if the page was scaled down to the printable area).
+    const int blue = pixelsNear(printed->render(0, 1, &error), kBlue);
+    QVERIFY2(blue > 4000 && blue < 6200, qPrintable(QString::number(blue)));
+}
+
+void AnnotationsTest::printsPagesWithoutAnnotations()
+{
+    auto doc = openCopy();
+    QVERIFY(doc->addArea(0, QRectF(100, 300, 100, 60), kBlue, 0, 1, true, 1));
+    QString error;
+
+    // On paper (or as page images)…
+    const QString printedPath = m_dir.filePath(QStringLiteral("printed-bare.pdf"));
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setOutputFormat(QPrinter::PdfFormat);
+    printer.setOutputFileName(printedPath);
+    QVERIFY2(Printing::printPages(*doc, printer, { 0 }, &error, false), qPrintable(error));
+    auto printed = MuDocument::open(printedPath, &error);
+    QVERIFY2(printed, qPrintable(error));
+    QCOMPARE(pixelsNear(printed->render(0, 1, &error), kBlue), 0);
+    // …but the text is there.
+    QVERIFY(pixelsNear(printed->render(0, 1, &error), Qt::black) > 50);
+
+    // As a flattened PDF.
+    const QString flatPath = m_dir.filePath(QStringLiteral("flattened-bare.pdf"));
+    QVERIFY2(doc->saveFlattened(flatPath, &error, false), qPrintable(error));
+    auto flat = MuDocument::open(flatPath, &error);
+    QVERIFY2(flat, qPrintable(error));
+    QVERIFY(flat->annotations(0).isEmpty());
+    QCOMPARE(pixelsNear(flat->render(0, 1, &error), kBlue), 0);
+    QVERIFY(flat->hasTextAt(0, kLine1.center()));
+
+    // The document keeps its annotation, and still draws it.
+    QCOMPARE(doc->annotations(0).size(), 1);
+    QVERIFY(pixelsNear(doc->render(0, 1, &error), kBlue) > 5000);
 }
 
 void AnnotationsTest::undoesAndRedoes()

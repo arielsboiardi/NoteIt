@@ -6,7 +6,7 @@ project(NoteIt VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.9 REQUIRED COMPONENTS Quick QuickControls2 QuickDialogs2 QuickShapes Svg)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Quick QuickControls2 QuickDialogs2 QuickShapes Svg Widgets PrintSupport)
 qt_standard_project_setup(REQUIRES 6.9)
 
 # ---- MuPDF ------------------------------------------------------------------
@@ -143,13 +143,16 @@ qt_add_qml_module(noteit_core
         src/FileThumbnailProvider.h src/FileThumbnailProvider.cpp
         src/Platform.h src/Platform.cpp
         src/WindowFrame.h src/WindowFrame.cpp
+        src/Printing.h src/Printing.cpp
 )
 
 file(GLOB NOTEIT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS icons/*.svg)
 qt_add_resources(noteit_core "icons" PREFIX "/" FILES ${NOTEIT_ICONS})
 
 target_include_directories(noteit_core PUBLIC src)
-target_link_libraries(noteit_core PUBLIC Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Svg mupdf::mupdf)
+# Widgets for the system's print dialog (QPrintDialog).
+target_link_libraries(noteit_core PUBLIC Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Svg
+    Qt6::Widgets Qt6::PrintSupport mupdf::mupdf)
 if(TARGET QWindowKit::Quick)
     target_link_libraries(noteit_core PUBLIC QWindowKit::Quick)
     target_compile_definitions(noteit_core PRIVATE NOTEIT_HAS_QWINDOWKIT)
@@ -157,6 +160,14 @@ endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(noteit_core PRIVATE -Wall -Wextra)
+endif()
+
+# Windows: the system's print dialog with NoteIt's "Annotations" tab (PrintDlgEx), handed
+# to Qt's print engine.
+if(WIN32)
+    find_package(Qt6 REQUIRED COMPONENTS PrintSupportPrivate)
+    target_sources(noteit_core PRIVATE src/PrintDialogWin.cpp)
+    target_link_libraries(noteit_core PRIVATE Qt6::PrintSupportPrivate comdlg32 comctl32)
 endif()
 
 # macOS: the system's own alerts (NSAlert), as in the Apple app.

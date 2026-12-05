@@ -96,6 +96,14 @@ struct WorkspaceCommands: Commands {
                 .keyboardShortcut("i")
         }
 
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") {
+                guard let document = workspace.activeDocument else { return }
+                Printing.print(document.editor.document, title: document.title, in: NSApp.keyWindow)
+            }
+            .keyboardShortcut("p")
+        }
+
         // Each tab has its own undo history. Text fields keep their own undo.
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") { undoOrRedo(redo: false) }

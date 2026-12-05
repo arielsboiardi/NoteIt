@@ -186,6 +186,10 @@ private struct MoreMenu: View {
                 .pickerStyle(.inline)
             }
             Section {
+                Button { Printing.print(editor.document, title: editor.document.documentURL?.deletingPathExtension().lastPathComponent ?? "Document") } label: { Label("Print", systemImage: "printer") }
+                Button { Printing.print(editor.document, title: editor.document.documentURL?.deletingPathExtension().lastPathComponent ?? "Document", annotations: false) } label: {
+                    Label("Print Without Annotations", systemImage: "printer")
+                }
                 Button { editor.showsDocumentInfo = true } label: { Label("Document Info", systemImage: "info.circle") }
             }
         } label: {

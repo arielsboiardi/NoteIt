@@ -4,9 +4,10 @@ import QtQuick.Controls.Basic
 import QtQuick.Shapes
 import NoteIt
 
-// The format bar: under the toolbar, the settings of a line or an area beyond its colour
-// (which is the toolbar's dot, or the colours in a selected annotation's bar), for the
-// selected one or for the active tool when nothing is selected. A change to a selected
+// The format bar: under the toolbar, the settings of a line, an area or a text box beyond
+// its colour (which is the toolbar's dot, or the colours in a selected annotation's bar),
+// for the selected one (or the text box being typed in) or for the active tool when
+// nothing is selected. A change to a selected
 // annotation also becomes its tool's style, for the next one. Simpler tools need none:
 // their colour is all. As FormatBar in the Apple app.
 Island {
@@ -15,17 +16,18 @@ Island {
     required property DocumentPane pane
     readonly property DocumentView view: pane.view
 
-    /// The selected annotation, if any.
-    readonly property var item: view.selectedAnnotation ? view.selectedItem : null
-    /// "ink" or "area": what the bar shows settings for; "" for none.
-    readonly property string kind: item ? (item.kind === "ink" || item.kind === "area" ? item.kind : "")
-                                        : pane.mode === "annotate" && (pane.tool === "ink" || pane.tool === "area")
+    /// The text box being typed in, or the selected annotation, if any.
+    readonly property var item: view.textEdit ? view.textEditItem : view.selectedAnnotation ? view.selectedItem : null
+    /// "ink", "area" or "text": what the bar shows settings for; "" for none.
+    readonly property string kind: item ? (item.kind === "ink" || item.kind === "area" || item.kind === "text" ? item.kind : "")
+                                        : pane.mode === "annotate" && (pane.tool === "ink" || pane.tool === "area" || pane.tool === "text")
                                           ? pane.tool : ""
     readonly property bool shown: kind !== ""
     /// The tool's style (re-read when the stored styles change).
     readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(kind || "ink")
 
-    readonly property string title: item ? qsTr("Selected %1").arg(view.displayName(item))
+    readonly property string title: view.textEdit ? qsTr("Text Box")
+        : item ? qsTr("Selected %1").arg(view.displayName(item))
         : kind === "ink" && AppSettings.penStroke === "line" ? qsTr("Line")
         : pane.toolTitle(kind)
 
@@ -76,6 +78,39 @@ Island {
             view.document.setAnnotationDash(s.page, s.id, tool.dash || "solid")
             view.document.endChanges()
         })
+    }
+
+    // ---- Text ------------------------------------------------------------------------
+    /// The text's style: the box's (see PdfDocument.textStyleMap), or the text tool's.
+    readonly property var textStyle: item && item.kind === "text" ? item.textStyle
+                                     : (AppSettings.toolStylesJson, view.toolTextStyle())
+    readonly property var textSizes: [8, 10, 12, 14, 18, 24, 36, 48, 72]
+
+    /// Changes the text's style: the text tool's, and the box's (being typed in, or
+    /// selected). Changing the family, bold or italic of a box in a font of its own puts
+    /// it in the standard font (see TextLayout::fileFontName).
+    function applyText(changes) {
+        const tool = Object.assign({}, changes)
+        if ("background" in tool)
+            tool.background = tool.background ? String(tool.background) : ""
+        if ("color" in tool)
+            tool.color = String(tool.color)
+        AppSettings.setToolStyle("text", tool)
+        if (view.textEdit) {
+            view.setTextEditStyle(changes)
+            view.focusTextEdit()
+        } else if (item && item.kind === "text" && view.selectedAnnotation) {
+            const s = view.selectedAnnotation
+            view.document.setTextBoxStyle(s.page, s.id, Object.assign({}, item.textStyle, changes))
+        }
+    }
+    /// One point smaller or bigger, from a whole number of points.
+    function stepSize(direction) {
+        const size = direction > 0 ? Math.floor(textStyle.size + 1) : Math.ceil(textStyle.size - 1)
+        applyText({ size: Math.max(4, Math.min(144, size)) })
+    }
+    function familyFont(family) {
+        return view.document.textMetrics({ family: family }).family
     }
 
     function setFill(filled) {
@@ -235,6 +270,307 @@ Island {
             tip: qsTr("Fill opacity")
             onChosen: opacity => bar.apply({ fillOpacity: opacity },
                 s => bar.view.document.setAreaFill(s.page, s.id, true, opacity))
+        }
+    }
+
+    // ---- Text (a text box) ----------------------------------------------------------
+    Row {
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+        visible: bar.kind === "text"
+
+        // The family: "Ag" in it, opening the three standard families (and the box's own
+        // font, if it has one from another app).
+        PanelButton {
+            objectName: "formatFamily"
+            panelName: "formatFamilyPanel"
+            padding: 6
+            tip: qsTr("Font: %1").arg(bar.textStyle.fontName ? bar.textStyle.fontName
+                                      : bar.textStyle.family === "serif" ? qsTr("Serif")
+                                      : bar.textStyle.family === "mono" ? qsTr("Monospaced") : qsTr("Sans Serif"))
+            contentItem: Row {
+                spacing: 4
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Ag"
+                    font.family: bar.familyFont(bar.textStyle.family)
+                    font.pixelSize: 14
+                    color: Theme.text
+                }
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "chevron-down"
+                    size: 10
+                    color: Theme.secondaryText
+                }
+            }
+            content: Column {
+                spacing: 2
+                Repeater {
+                    model: [{ id: "sans", title: qsTr("Sans Serif") }, { id: "serif", title: qsTr("Serif") },
+                            { id: "mono", title: qsTr("Monospaced") }]
+                    ListRow {
+                        required property var modelData
+                        objectName: "family-" + modelData.id
+                        text: modelData.title
+                        fontFamily: bar.familyFont(modelData.id)
+                        current: !bar.textStyle.fontName && bar.textStyle.family === modelData.id
+                        onClicked: bar.applyText({ family: modelData.id })
+                    }
+                }
+                ListRow {
+                    visible: !!bar.textStyle.fontName
+                    text: bar.textStyle.fontName || ""
+                    current: true
+                }
+            }
+        }
+
+        ChromeButton {
+            objectName: "formatSmaller"
+            iconName: "minus"
+            iconSize: 12
+            padding: 4
+            enabled: bar.textStyle.size > 4
+            tip: qsTr("Smaller")
+            onClicked: bar.stepSize(-1)
+        }
+        TextField {
+            id: sizeField
+            objectName: "formatSize"
+            anchors.verticalCenter: parent.verticalCenter
+            width: 34
+            height: 24
+            padding: 2
+            horizontalAlignment: TextInput.AlignHCenter
+            font.pixelSize: Theme.smallFontSize
+            color: Theme.text
+            selectByMouse: true
+            validator: DoubleValidator { bottom: 1; top: 999; decimals: 1 }
+            readonly property string shown: Number(bar.textStyle.size.toFixed(1)).toString()
+            text: shown
+            onShownChanged: if (!activeFocus) text = shown
+            background: Rectangle {
+                radius: 5
+                color: Theme.field
+                border.color: sizeField.activeFocus ? Theme.accent : Theme.separator
+                border.width: 1
+            }
+            onAccepted: {
+                const size = Number(text.replace(",", "."))
+                if (size > 0)
+                    bar.applyText({ size: Math.max(4, Math.min(144, size)) })
+                text = shown
+                if (!bar.view.textEdit)
+                    bar.view.forceActiveFocus()
+            }
+            onActiveFocusChanged: if (!activeFocus) text = shown
+            Keys.onEscapePressed: {
+                text = shown
+                bar.view.textEdit ? bar.view.focusTextEdit() : bar.view.forceActiveFocus()
+            }
+        }
+        PanelButton {
+            objectName: "formatSizes"
+            panelName: "formatSizesPanel"
+            iconName: "chevron-down"
+            iconSize: 10
+            padding: 3
+            tip: qsTr("Font size")
+            content: Column {
+                spacing: 2
+                Repeater {
+                    model: bar.textSizes
+                    ListRow {
+                        required property real modelData
+                        objectName: "size-" + modelData
+                        text: qsTr("%1 pt").arg(modelData)
+                        current: Math.abs(bar.textStyle.size - modelData) < 0.01
+                        onClicked: bar.applyText({ size: modelData })
+                    }
+                }
+            }
+        }
+        ChromeButton {
+            objectName: "formatBigger"
+            iconName: "plus"
+            iconSize: 12
+            padding: 4
+            enabled: bar.textStyle.size < 144
+            tip: qsTr("Bigger")
+            onClicked: bar.stepSize(1)
+        }
+
+        ChromeButton {
+            objectName: "formatBold"
+            iconName: "bold"
+            iconSize: 14
+            padding: 6
+            active: !!bar.textStyle.bold
+            tip: qsTr("Bold")
+            onClicked: bar.applyText({ bold: !bar.textStyle.bold })
+        }
+        ChromeButton {
+            objectName: "formatItalic"
+            iconName: "italic"
+            iconSize: 14
+            padding: 6
+            active: !!bar.textStyle.italic
+            tip: qsTr("Italic")
+            onClicked: bar.applyText({ italic: !bar.textStyle.italic })
+        }
+
+        PanelButton {
+            objectName: "formatAlignment"
+            panelName: "formatAlignmentPanel"
+            readonly property string align: bar.textStyle.align || "left"
+            iconName: "align-" + align
+            iconSize: 14
+            padding: 6
+            tip: align === "center" ? qsTr("Alignment: Centre") : align === "right" ? qsTr("Alignment: Right")
+                                    : qsTr("Alignment: Left")
+            content: Row {
+                spacing: 4
+                Repeater {
+                    model: [{ id: "left", title: qsTr("Left") }, { id: "center", title: qsTr("Centre") },
+                            { id: "right", title: qsTr("Right") }]
+                    ChromeButton {
+                        required property var modelData
+                        objectName: "align-" + modelData.id
+                        iconName: "align-" + modelData.id
+                        active: (bar.textStyle.align || "left") === modelData.id
+                        tip: modelData.title
+                        onClicked: bar.applyText({ align: modelData.id })
+                    }
+                }
+            }
+        }
+
+        // The box's background: none, or a light colour.
+        PanelButton {
+            objectName: "formatBackground"
+            panelName: "formatBackgroundPanel"
+            readonly property bool none: !bar.textStyle.background
+            padding: 6
+            tip: qsTr("Background")
+            contentItem: Item {
+                implicitWidth: 18
+                implicitHeight: 18
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 14
+                    height: 14
+                    radius: 3
+                    color: bar.textStyle.background ? bar.textStyle.background : "transparent"
+                    border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.45)
+                    border.width: 1
+                    clip: true
+                    Rectangle {
+                        visible: !bar.textStyle.background
+                        anchors.centerIn: parent
+                        width: 18
+                        height: 1
+                        rotation: -45
+                        color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.6)
+                    }
+                }
+            }
+            content: Row {
+                spacing: 6
+                ChromeButton {
+                    objectName: "backgroundNone"
+                    iconName: "ban"
+                    active: !bar.textStyle.background
+                    tip: qsTr("No Background")
+                    onClicked: bar.applyText({ background: null })
+                }
+                Repeater {
+                    model: Theme.textBackgrounds
+                    AbstractButton {
+                        required property var modelData
+                        objectName: "background-" + modelData.name
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 22
+                        height: 22
+                        hoverEnabled: true
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: modelData.title
+                        background: null
+                        contentItem: Item {
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 15
+                                height: 15
+                                radius: 7.5
+                                color: modelData.color
+                                border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.25)
+                                border.width: 0.5
+                            }
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 22
+                                height: 22
+                                radius: 11
+                                color: "transparent"
+                                border.color: Theme.accent
+                                border.width: 2
+                                visible: !!bar.textStyle.background
+                                         && Qt.colorEqual(Qt.color(String(bar.textStyle.background)), Qt.color(modelData.color))
+                            }
+                        }
+                        onClicked: bar.applyText({ background: modelData.color })
+                    }
+                }
+                ColorWell {
+                    objectName: "backgroundCustom"
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 15
+                    isSelected: !!bar.textStyle.background
+                                && !Theme.textBackgrounds.some(c => Qt.colorEqual(Qt.color(String(bar.textStyle.background)), Qt.color(c.color)))
+                    selectedColor: bar.textStyle.background ? bar.textStyle.background : "white"
+                    onChosen: color => bar.applyText({ background: Qt.rgba(color.r, color.g, color.b, 1).toString() })
+                }
+            }
+        }
+    }
+
+    /// A row in a panel's list: a check where it's the `current` choice, then its title.
+    component ListRow: AbstractButton {
+        id: row
+        property bool current: false
+        property string fontFamily: ""
+        width: Math.max(implicitWidth, 150)
+        height: 26
+        leftPadding: 6
+        rightPadding: 10
+        hoverEnabled: true
+        focusPolicy: Qt.NoFocus
+        background: Rectangle {
+            radius: 5
+            color: row.pressed ? Theme.pressed : row.hovered ? Theme.hover : "transparent"
+        }
+        contentItem: Row {
+            spacing: 6
+            Item {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 14
+                height: 14
+                Icon {
+                    anchors.centerIn: parent
+                    visible: row.current
+                    name: "check"
+                    size: 12
+                    color: Theme.text
+                }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: row.text
+                font.family: row.fontFamily !== "" ? row.fontFamily : Qt.application.font.family
+                font.pixelSize: Theme.fontSize
+                color: Theme.text
+            }
         }
     }
 

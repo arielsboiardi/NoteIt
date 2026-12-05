@@ -39,7 +39,7 @@ corrections are welcome.
 | Rectangle                                 |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Ellipse, straight line, arrow             |  ◐ no ellipse yet     |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Dashed outlines, separate fill colour     |           ✅           |    —    |       ✅        |     ✅      |  —   |       —        |          —          |
-| Text box                                  |      ◐ Apple app      |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
+| Text box                                  |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Stamps and signatures                     |           —           |    ✅    |       ✅        |     ✅      |  —   |       ✅        |          —          |
 | Annotation list in the sidebar            |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
 | Export annotations as text or Markdown    |           —           |    —    |      paid      |     ✅      |  ✅   |       —        |          —          |

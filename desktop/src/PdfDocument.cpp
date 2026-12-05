@@ -3,6 +3,7 @@
 
 #include "DocumentRegistry.h"
 #include "LinkPreviewer.h"
+#include "PageAppearance.h"
 #include "Printing.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
@@ -10,6 +11,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QFontInfo>
+#include <QFontMetricsF>
+#include <QImage>
 #include <QLocale>
 #include <QPrinter>
 #include <QRegularExpression>
@@ -409,6 +414,7 @@ QString kindName(Kind kind)
     case Kind::Note: return QStringLiteral("note");
     case Kind::Ink: return QStringLiteral("ink");
     case Kind::Area: return QStringLiteral("area");
+    case Kind::TextBox: return QStringLiteral("text");
     case Kind::Other: break;
     }
     return QStringLiteral("other");
@@ -468,9 +474,52 @@ QString markupName(Kind kind)
     case Kind::Note: return QStringLiteral("Note");
     case Kind::Ink: return QStringLiteral("Drawing");
     case Kind::Area: return QStringLiteral("Area");
+    case Kind::TextBox: return QStringLiteral("Text Box");
     case Kind::Other: break;
     }
     return QStringLiteral("Annotation");
+}
+
+using TextStyle = MuDocument::TextStyle;
+
+QVariantMap textStyleMap(const TextStyle &style)
+{
+    const QString family = style.family == MuDocument::TextFamily::Serif ? QStringLiteral("serif")
+                         : style.family == MuDocument::TextFamily::Mono ? QStringLiteral("mono") : QStringLiteral("sans");
+    const QString align = style.align == MuDocument::TextAlign::Center ? QStringLiteral("center")
+                        : style.align == MuDocument::TextAlign::Right ? QStringLiteral("right") : QStringLiteral("left");
+    return {{QStringLiteral("family"), family}, {QStringLiteral("size"), style.size},
+            {QStringLiteral("bold"), style.bold}, {QStringLiteral("italic"), style.italic},
+            {QStringLiteral("color"), style.color}, {QStringLiteral("align"), align},
+            {QStringLiteral("background"), style.background.isValid() ? QVariant(style.background) : QVariant()},
+            {QStringLiteral("fontName"), style.fontName}};
+}
+
+TextStyle textStyleFrom(const QVariantMap &map)
+{
+    TextStyle style;
+    const QString family = map.value(QStringLiteral("family")).toString();
+    style.family = family == QLatin1String("serif") ? MuDocument::TextFamily::Serif
+                 : family == QLatin1String("mono") ? MuDocument::TextFamily::Mono : MuDocument::TextFamily::Sans;
+    const qreal size = map.value(QStringLiteral("size")).toReal();
+    style.size = size > 0 ? std::clamp<qreal>(size, 4, 144) : 14;
+    style.bold = map.value(QStringLiteral("bold")).toBool();
+    style.italic = map.value(QStringLiteral("italic")).toBool();
+    const QVariant color = map.value(QStringLiteral("color"));
+    style.color = color.isValid() ? color.value<QColor>() : QColor(Qt::black);
+    if (!style.color.isValid())
+        style.color = QColor(color.toString());
+    const QString align = map.value(QStringLiteral("align")).toString();
+    style.align = align == QLatin1String("center") ? MuDocument::TextAlign::Center
+                : align == QLatin1String("right") ? MuDocument::TextAlign::Right : MuDocument::TextAlign::Left;
+    const QVariant background = map.value(QStringLiteral("background"));
+    if (background.isValid() && !background.isNull() && !background.toString().isEmpty()) {
+        style.background = background.value<QColor>();
+        if (!style.background.isValid())
+            style.background = QColor(background.toString());
+    }
+    style.fontName = map.value(QStringLiteral("fontName")).toString();
+    return style;
 }
 
 } // namespace
@@ -565,6 +614,10 @@ QVariantList PdfDocument::annotations(int page) const
         item.insert(QStringLiteral("lineClosed"), a.lineClosed);
         item.insert(QStringLiteral("arrows"), arrowsName(a.startArrow, a.endArrow));
         item.insert(QStringLiteral("contents"), a.contents);
+        if (a.kind == Kind::TextBox) {
+            item.insert(QStringLiteral("textStyle"), textStyleMap(a.text));
+            item.insert(QStringLiteral("growsWithText"), a.growsWithText);
+        }
         if (a.modified.isValid())
             item.insert(QStringLiteral("modified"), a.modified);
         result.append(item);
@@ -784,6 +837,135 @@ int PdfDocument::addArea(int page, QRectF rect, const QColor &color, qreal lineW
     if (id)
         edited(page);
     return id;
+}
+
+int PdfDocument::addTextBox(int page, QPointF topLeft, qreal width, const QVariantMap &style, const QString &text)
+{
+    const int id = engine() ? m_doc->addTextBox(page, topLeft, width, textStyleFrom(style), text) : 0;
+    if (id)
+        edited(page);
+    return id;
+}
+
+bool PdfDocument::setTextBoxText(int page, int id, const QString &text)
+{
+    const bool ok = engine() && m_doc->setTextBoxText(page, id, text);
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+bool PdfDocument::setTextBoxStyle(int page, int id, const QVariantMap &style)
+{
+    const bool ok = engine() && m_doc->setTextBoxStyle(page, id, textStyleFrom(style));
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+bool PdfDocument::setTextBoxWidth(int page, int id, qreal left, qreal width)
+{
+    const bool ok = engine() && m_doc->setTextBoxWidth(page, id, left, width);
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+QSizeF PdfDocument::textBoxSize(const QString &text, const QVariantMap &style, qreal width) const
+{
+    return MuDocument::textBoxSize(text, textStyleFrom(style), width);
+}
+
+namespace {
+
+/// Whether Qt draws `family` with the widths of the standard font of `which` (sans,
+/// serif or mono), as text boxes are drawn: a font Qt registered but can't draw (macOS
+/// and Windows don't read MuPDF's bare CFF fonts) falls back to another without saying.
+bool drawsLikeStandardFont(const QString &family, MuDocument::TextFamily which)
+{
+    static const QString sample = QStringLiteral("Hamburgefonstiv WAVY quiz 0123");
+    MuDocument::TextStyle style;
+    style.family = which;
+    style.size = 100;
+    // A growing box: the line's width rounded up, plus its insets and slack.
+    const qreal expected = MuDocument::textBoxSize(sample, style, 0).width() - 2 * MuDocument::kTextSideInset - 2;
+    QFont font(family);
+    font.setPixelSize(100);
+    // Drawn without kerning, as text boxes are.
+    font.setKerning(false);
+    const qreal drawn = QFontMetricsF(font).horizontalAdvance(sample);
+    return QFontInfo(font).family().compare(family, Qt::CaseInsensitive) == 0 && std::abs(drawn - expected) <= 2;
+}
+
+/// The Qt families text boxes are shown in while typing, sans, serif and mono: MuPDF's
+/// copies of the standard fonts, registered with Qt the first time they're needed, where
+/// Qt can draw them (Linux); elsewhere the system's own fonts of the same widths.
+const QStringList &standardFamilies()
+{
+    static const QStringList families = [] {
+        QStringList found(3);
+        const QList<QByteArray> files = MuDocument::standardFontFiles();
+        for (qsizetype i = 0; i < files.size(); ++i) {
+            const int id = QFontDatabase::addApplicationFontFromData(files[i]);
+            const QStringList names = id >= 0 ? QFontDatabase::applicationFontFamilies(id) : QStringList();
+            // Four styles of each family, in order.
+            if (!names.isEmpty() && i / 4 < 3 && found[i / 4].isEmpty())
+                found[i / 4] = names.first();
+        }
+        const QList<QStringList> system = {
+            {QStringLiteral("Helvetica"), QStringLiteral("Arial"), QStringLiteral("Liberation Sans")},
+            {QStringLiteral("Times"), QStringLiteral("Times New Roman"), QStringLiteral("Liberation Serif")},
+            {QStringLiteral("Courier"), QStringLiteral("Courier New"), QStringLiteral("Liberation Mono")}};
+        // MuPDF's own where Qt draws them; else the first of the system's that matches.
+        for (int i = 0; i < 3; ++i) {
+            const auto which = MuDocument::TextFamily(i);
+            if (!found[i].isEmpty() && drawsLikeStandardFont(found[i], which))
+                continue;
+            found[i].clear();
+            for (const QString &candidate : system[i]) {
+                if (drawsLikeStandardFont(candidate, which)) {
+                    found[i] = candidate;
+                    break;
+                }
+            }
+            if (found[i].isEmpty())
+                found[i] = system[i].first();
+        }
+        return found;
+    }();
+    return families;
+}
+
+} // namespace
+
+QVariantMap PdfDocument::textMetrics(const QVariantMap &style) const
+{
+    const TextStyle textStyle = textStyleFrom(style);
+    return {{QStringLiteral("lineHeight"), MuDocument::textLineHeight(textStyle)},
+            {QStringLiteral("baseline"), MuDocument::textBaseline(textStyle)},
+            {QStringLiteral("side"), MuDocument::kTextSideInset},
+            {QStringLiteral("top"), MuDocument::kTextTopInset},
+            // The font the text is drawn in, for showing it as it will be.
+            {QStringLiteral("family"), standardFamilies().at(int(textStyle.family))}};
+}
+
+QColor PdfDocument::shownColor(const QColor &color, const QString &appearance) const
+{
+    QImage pixel(1, 1, QImage::Format_RGB32);
+    pixel.fill(color);
+    PageAppearance::apply(pixel, appearance);
+    return pixel.pixelColor(0, 0);
+}
+
+void PdfDocument::setHiddenFromDrawing(int page, int id)
+{
+    if (!engine())
+        return;
+    m_doc->setHiddenFromDrawing(id ? page : -1, id);
+    ++m_revision;
+    if (page >= 0)
+        emit pagesChanged(page);
+    emit revisionChanged();
 }
 
 bool PdfDocument::setAnnotationColor(int page, int id, const QColor &color)

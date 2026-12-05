@@ -72,4 +72,21 @@ QtObject {
         { name: "pink", title: qsTr("Pink"), color: "#fa66b8" },
         { name: "red", title: qsTr("Red"), color: "#eb3833" }
     ]
+    /// Text: dark enough to read on the page.
+    readonly property var textColors: [
+        { name: "black", title: qsTr("Black"), color: "#000000" },
+        { name: "red", title: qsTr("Red"), color: "#d91f1a" },
+        { name: "blue", title: qsTr("Blue"), color: "#1a52d9" },
+        { name: "green", title: qsTr("Green"), color: "#1a8533" }
+    ]
+    /// A text box's background: light enough for text on it.
+    readonly property var textBackgrounds: [
+        { name: "white", title: qsTr("White"), color: "#ffffff" },
+        { name: "yellow", title: qsTr("Yellow"), color: "#fff29e" },
+        { name: "green", title: qsTr("Green"), color: "#d1f2cc" },
+        { name: "blue", title: qsTr("Blue"), color: "#cce3ff" },
+        { name: "pink", title: qsTr("Pink"), color: "#ffd9eb" }
+    ]
+    /// The colours offered for an annotation of `kind` (or made by that tool).
+    function colorsFor(kind) { return kind === "text" ? textColors : markupColors }
 }

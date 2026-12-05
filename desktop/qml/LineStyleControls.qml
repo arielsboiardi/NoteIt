@@ -4,10 +4,10 @@ import QtQuick.Controls.Basic
 import QtQuick.Shapes
 import NoteIt
 
-// A line's thickness (presets or any value), dashes and opacity: for a drawing or an
-// area's outline, in the toolbar and in a selected annotation's bar; and an open Line's
-// arrows. Shows the values given; reports choices through the signals (a slider when it's
-// let go, so a drag is one change).
+// A line's thickness (presets or any value), dashes and opacity, and an open Line's
+// arrows: for a drawing, a Line or an area's outline. The format bar shows one section
+// at a time, each in its own button's panel. Shows the values given; reports choices
+// through the signals (a slider when it's let go, so a drag is one change).
 Column {
     id: controls
 
@@ -19,6 +19,10 @@ Column {
     /// closed Line). Only a solid line has them: the row shows while the style is solid.
     property string arrows: ""
     readonly property bool showsArrows: arrows !== "" && dash === "solid"
+    /// Which of "width", "dash", "arrows" and "opacity" to show; with one, no captions.
+    property var sections: ["width", "dash", "arrows", "opacity"]
+    readonly property bool captioned: sections.length > 1
+    function shows(section) { return sections.indexOf(section) >= 0 }
 
     signal widthChosen(real width)
     signal dashChosen(string dash)
@@ -35,8 +39,9 @@ Column {
         return Number(width.toFixed(2)).toString()
     }
 
-    Caption { text: qsTr("THICKNESS") }
+    Caption { text: qsTr("THICKNESS"); visible: controls.captioned && controls.shows("width") }
     Row {
+        visible: controls.shows("width")
         spacing: 4
         Repeater {
             model: controls.widthPresets
@@ -112,8 +117,9 @@ Column {
         }
     }
 
-    Caption { text: qsTr("STYLE") }
+    Caption { text: qsTr("STYLE"); visible: controls.captioned && controls.shows("dash") }
     Row {
+        visible: controls.shows("dash")
         spacing: 4
         Repeater {
             model: [{ name: "solid", title: qsTr("Solid") }, { name: "dashed", title: qsTr("Dashed") },
@@ -145,9 +151,9 @@ Column {
         }
     }
 
-    Caption { text: qsTr("ARROWS"); visible: controls.showsArrows }
+    Caption { text: qsTr("ARROWS"); visible: controls.captioned && controls.shows("arrows") && controls.showsArrows }
     Row {
-        visible: controls.showsArrows
+        visible: controls.shows("arrows") && controls.showsArrows
         spacing: 4
         Repeater {
             model: [{ name: "none", title: qsTr("No Arrows") }, { name: "end", title: qsTr("Arrow at the End") },
@@ -193,8 +199,9 @@ Column {
         }
     }
 
-    Caption { text: qsTr("OPACITY") }
+    Caption { text: qsTr("OPACITY"); visible: controls.captioned && controls.shows("opacity") }
     PercentSlider {
+        visible: controls.shows("opacity")
         objectName: "opacity"
         value: controls.annotationOpacity
         onChosen: value => controls.opacityChosen(value)

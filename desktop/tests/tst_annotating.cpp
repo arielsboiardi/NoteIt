@@ -73,8 +73,8 @@ private slots:
     void gripResizesArea();
     void barRecolours();
     void markColourCarriesOpacity();
-    void barStylesArea();
-    void barColoursFill();
+    void formatBarStylesArea();
+    void formatBarColoursFill();
     void areaToolFills();
     void deleteKeyDeletes();
     void touchingHighlightsJoin();
@@ -105,6 +105,9 @@ private:
     void clickAt(qreal x, qreal y);
     QList<QPointF> linePoints(int id);
     void setPenStroke(const QString &stroke);
+    QQuickItem *formatBar() { return findItem(m_window->contentItem(), QStringLiteral("formatBar")); }
+    /// Back to the tools' standard styles (the format bar changes them with a selected annotation).
+    void resetToolStyles();
     void waitBetweenClicks() { QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50); }
 
     QTemporaryDir m_dir;
@@ -361,13 +364,19 @@ void AnnotatingTest::selectToolSelects()
     const int ink = annotations(0)[2].toMap()["id"].toInt();
     QCOMPARE(selectedId(), ink);
     QTRY_VERIFY(bar->isVisible());
-    QVERIFY(findItem(bar, QStringLiteral("annotationLineStyle"))->isVisible());
-    QVERIFY(!findItem(bar, QStringLiteral("annotationAreaStyle"))->isVisible());
+    // Its line's settings, in the format bar.
+    QQuickItem *format = formatBar();
+    QVERIFY(format && format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Selected Drawing"));
+    QVERIFY(findItem(format, QStringLiteral("formatWidth"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatOutline"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatArrows"))->isVisible());
 
     // Off it: nothing.
     clickAt(500, lineY(10));
     QCOMPARE(selectedId(), 0);
     QVERIFY(!bar->isVisible());
+    QVERIFY(!format->isVisible());
 }
 
 void AnnotatingTest::handSelectsAnnotations()
@@ -455,9 +464,8 @@ void AnnotatingTest::markColourCarriesOpacity()
     QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, mark));
     auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
     QTRY_VERIFY(bar->isVisible());
-    // A mark has no line style: its opacity comes with its colour.
-    QVERIFY(!findItem(bar, QStringLiteral("annotationLineStyle"))->isVisible());
-    QVERIFY(!findItem(bar, QStringLiteral("annotationAreaStyle"))->isVisible());
+    // A mark has no line style (no format bar): its opacity comes with its colour.
+    QVERIFY(!formatBar()->isVisible());
     QQuickItem *well = findItem(bar, QStringLiteral("annotationCustomColour"));
     QVERIFY(well && well->property("allowsOpacity").toBool());
     QMetaObject::invokeMethod(well, "chosen", Q_ARG(QColor, QColor(255, 0, 0, 128)));
@@ -499,35 +507,35 @@ void closePanel(QQuickItem *button, const QString &panelName)
 
 } // namespace
 
-void AnnotatingTest::barStylesArea()
+void AnnotatingTest::formatBarStylesArea()
 {
     const int area = selectedId();
-    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
-    QTRY_VERIFY(bar->isVisible());
-    QVERIFY(!findItem(bar, QStringLiteral("annotationLineStyle"))->isVisible());
-    QQuickItem *styleButton = findItem(bar, QStringLiteral("annotationAreaStyle"));
-    QQuickItem *parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
-    QVERIFY(parts);
-    QQuickItem *outlineButton = findItem(parts, QStringLiteral("outline"));
-    QQuickItem *fillButton = findItem(parts, QStringLiteral("fill"));
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Selected Area"));
+    const auto clicker = [this](QQuickItem *item) { click(item); };
+    QQuickItem *outlineButton = findItem(format, QStringLiteral("formatOutline"));
+    QQuickItem *fillButton = findItem(format, QStringLiteral("formatFill"));
     QVERIFY(outlineButton->property("active").toBool());
     QVERIFY(!fillButton->property("active").toBool());
-    QVERIFY(!findItem(parts, QStringLiteral("fillOpacity"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatFillOpacity"))->isVisible());
 
-    // Filled, at the Area tool's 50%.
+    // Filled, at the Area tool's 50%; the Area tool fills from now on too.
     click(fillButton);
     QTRY_VERIFY(annotation(area)["filled"].toBool());
     QVERIFY(qAbs(annotation(area)["fillOpacity"].toReal() - 0.5) < 0.01);
     QCOMPARE(m_document->undoName(), QStringLiteral("Change Fill"));
     QVERIFY(fillButton->property("active").toBool());
-    QVERIFY(findItem(parts, QStringLiteral("fillOpacity"))->isVisible());
-    QCOMPARE(styleButton->property("iconName").toString(), QStringLiteral("square-dashed-filled"));
+    QVERIFY(findItem(format, QStringLiteral("formatFillOpacity"))->isVisible());
+    QQuickItem *modeSwitch = findItem(m_window->contentItem(), QStringLiteral("modeSwitch"));
+    QCOMPARE(findItem(modeSwitch, QStringLiteral("areaButton"))->property("iconName").toString(),
+             QStringLiteral("square-dashed-filled"));
 
     // No outline, then the outline back at the Area tool's thickness.
     click(outlineButton);
     QTRY_COMPARE(annotation(area)["lineWidth"].toReal(), 0.0);
     QVERIFY(!outlineButton->property("active").toBool());
-    QVERIFY(!findItem(parts, QStringLiteral("customWidth"))->isVisible());
+    QVERIFY(!findItem(format, QStringLiteral("formatWidth"))->isVisible());
     // The fill can't go too: an area keeps one of them.
     click(fillButton);
     QVERIFY(annotation(area)["filled"].toBool());
@@ -536,23 +544,33 @@ void AnnotatingTest::barStylesArea()
     QCOMPARE(m_document->undoName(), QStringLiteral("Add Outline"));
 
     // Any thickness, typed.
-    QQuickItem *field = findItem(parts, QStringLiteral("customWidth"));
+    QQuickItem *widthButton = findItem(format, QStringLiteral("formatWidth"));
+    QQuickItem *widths = openPanel(widthButton, QStringLiteral("formatWidthPanel"), clicker);
+    QVERIFY(widths);
+    QQuickItem *field = findItem(widths, QStringLiteral("customWidth"));
     QVERIFY(field && field->isVisible());
     field->setProperty("text", QStringLiteral("3.5"));
     QMetaObject::invokeMethod(field, "commit");
     QVERIFY(qAbs(annotation(area)["lineWidth"].toReal() - 3.5) < 0.01);
+    closePanel(widthButton, QStringLiteral("formatWidthPanel"));
 
     // Dotted, staying dotted at another thickness.
-    click(findItem(parts, QStringLiteral("dash-dotted")));
+    QQuickItem *dashButton = findItem(format, QStringLiteral("formatDash"));
+    QQuickItem *dashes = openPanel(dashButton, QStringLiteral("formatDashPanel"), clicker);
+    QVERIFY(dashes);
+    click(findItem(dashes, QStringLiteral("dash-dotted")));
     QCOMPARE(annotation(area)["dash"].toString(), QStringLiteral("dotted"));
     QCOMPARE(m_document->undoName(), QStringLiteral("Change Line Style"));
-    click(findItem(parts, QStringLiteral("width-4")));
+    closePanel(dashButton, QStringLiteral("formatDashPanel"));
+    widths = openPanel(widthButton, QStringLiteral("formatWidthPanel"), clicker);
+    click(findItem(widths, QStringLiteral("width-4")));
     QCOMPARE(annotation(area)["lineWidth"].toReal(), 4.0);
     QCOMPARE(annotation(area)["dash"].toString(), QStringLiteral("dotted"));
+    closePanel(widthButton, QStringLiteral("formatWidthPanel"));
 
     // The outline's opacity and the fill's, each its own (as the sliders report them when let go).
-    QMetaObject::invokeMethod(parts, "opacityChosen", Q_ARG(double, 0.6));
-    QMetaObject::invokeMethod(parts, "fillOpacityChosen", Q_ARG(double, 0.3));
+    QMetaObject::invokeMethod(findItem(format, QStringLiteral("formatOpacity")), "chosen", Q_ARG(double, 0.6));
+    QMetaObject::invokeMethod(findItem(format, QStringLiteral("formatFillOpacity")), "chosen", Q_ARG(double, 0.3));
     QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 0.6) < 0.01);
     QVERIFY(qAbs(annotation(area)["fillOpacity"].toReal() - 0.3) < 0.01);
 
@@ -562,7 +580,6 @@ void AnnotatingTest::barStylesArea()
         m_window->grabWindow().save(path);
     }
 
-    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
     m_pages->forceActiveFocus();
     for (int i = 0; i < 8; ++i)
         QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
@@ -570,69 +587,68 @@ void AnnotatingTest::barStylesArea()
     QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 1) < 0.01);
     QCOMPARE(annotation(area)["dash"].toString(), QStringLiteral("solid"));
     QCOMPARE(annotation(area)["lineWidth"].toReal(), 2.0);
+    resetToolStyles();
 }
 
-void AnnotatingTest::barColoursFill()
+void AnnotatingTest::formatBarColoursFill()
 {
     const int area = selectedId();
     QVERIFY(area > 0);
     auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
     QTRY_VERIFY(bar->isVisible());
-    QQuickItem *styleButton = findItem(bar, QStringLiteral("annotationAreaStyle"));
-    QQuickItem *parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
-    QVERIFY(parts);
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    const auto clicker = [this](QQuickItem *item) { click(item); };
 
-    // Filled: the fill's colour row, linked to the outline.
-    click(findItem(parts, QStringLiteral("fill")));
+    // Filled: the fill's colour, linked to the outline.
+    QQuickItem *colourButton = findItem(format, QStringLiteral("formatFillColour"));
+    QVERIFY(!colourButton->isVisible());
+    click(findItem(format, QStringLiteral("formatFill")));
     QTRY_VERIFY(annotation(area)["filled"].toBool());
     QVERIFY(!annotation(area)["fillColor"].isValid());
-    QQuickItem *same = findItem(parts, QStringLiteral("fillSameAsOutline"));
+    QQuickItem *colours = openPanel(colourButton, QStringLiteral("formatFillColourPanel"), clicker);
+    QVERIFY(colours);
+    QQuickItem *same = findItem(colours, QStringLiteral("fillSameAsOutline"));
     QTRY_VERIFY(same->isVisible());
     QVERIFY(same->property("active").toBool());
 
     // A fill of its own colour, kept when the outline's changes.
-    // Below the window's bottom edge here (the panel opens downwards): pressed directly.
-    QMetaObject::invokeMethod(findItem(parts, QStringLiteral("fill-yellow")), "clicked");
+    click(findItem(colours, QStringLiteral("fill-yellow")));
     QCOMPARE(m_document->undoName(), QStringLiteral("Change Fill Colour"));
     QCOMPARE(annotation(area)["fillColor"].value<QColor>().name(), QStringLiteral("#ffd11a"));
     QVERIFY(!same->property("active").toBool());
-    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
+    closePanel(colourButton, QStringLiteral("formatFillColourPanel"));
     click(findItem(bar, QStringLiteral("annotationColor-green")));
     QVERIFY(qAbs(annotation(area)["color"].value<QColor>().greenF() - QColor(QStringLiteral("#4dcc59")).greenF()) < 0.01);
     QCOMPARE(annotation(area)["fillColor"].value<QColor>().name(), QStringLiteral("#ffd11a"));
 
     // Linked again.
-    parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
-    // Below the window's bottom edge here (the panel opens downwards): pressed directly.
-    QMetaObject::invokeMethod(findItem(parts, QStringLiteral("fillSameAsOutline")), "clicked");
+    colours = openPanel(colourButton, QStringLiteral("formatFillColourPanel"), clicker);
+    click(findItem(colours, QStringLiteral("fillSameAsOutline")));
     QVERIFY(!annotation(area)["fillColor"].isValid());
-    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
+    closePanel(colourButton, QStringLiteral("formatFillColourPanel"));
 
     m_pages->forceActiveFocus();
     for (int i = 0; i < 4; ++i)
         QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
     QVERIFY(!annotation(area)["filled"].toBool());
+    resetToolStyles();
 }
 
 void AnnotatingTest::areaToolFills()
 {
     const int area = selectedId();
-    QQuickItem *modeSwitch = findItem(m_window->contentItem(), QStringLiteral("modeSwitch"));
-    QVERIFY(modeSwitch);
-    const auto clicker = [this](QQuickItem *item) { click(item); };
-    // The Area tool's ▾: its outline and fill, as in a selected area's bar.
+    // The Area tool's outline and fill, in the format bar as for a selected area.
     selectTool(QStringLiteral("area"));
-    QQuickItem *options = findItem(modeSwitch, QStringLiteral("areaOptions"));
-    QQuickItem *parts = openPanel(options, QStringLiteral("areaPanel"), clicker);
-    QVERIFY(parts);
-    QQuickItem *fillButton = findItem(parts, QStringLiteral("fill"));
+    QCOMPARE(selectedId(), 0);
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Area"));
+    QQuickItem *fillButton = findItem(format, QStringLiteral("formatFill"));
     click(fillButton);
     QTRY_VERIFY(fillButton->property("active").toBool());
     QCOMPARE(m_pane->property("tool").toString(), QStringLiteral("area"));
-    // Clicking in it leaves the menu open, showing the fill's opacity.
-    QVERIFY(options->findChild<QObject *>(QStringLiteral("areaPanel"))->property("opened").toBool());
-    QVERIFY(findItem(parts, QStringLiteral("fillOpacity"))->isVisible());
-    closePanel(options, QStringLiteral("areaPanel"));
+    QVERIFY(findItem(format, QStringLiteral("formatFillOpacity"))->isVisible());
 
     drag({{400, lineY(12)}, {450, lineY(14)}, {500, lineY(16)}});
     const QVariantList list = annotations(0);
@@ -653,14 +669,12 @@ void AnnotatingTest::areaToolFills()
     QCOMPARE(annotations(0).size(), 5);
 
     // Fill only: no outline.
-    parts = openPanel(options, QStringLiteral("areaPanel"), clicker);
-    QQuickItem *outlineButton = findItem(parts, QStringLiteral("outline"));
+    QQuickItem *outlineButton = findItem(format, QStringLiteral("formatOutline"));
     click(outlineButton);
     QTRY_VERIFY(!outlineButton->property("active").toBool());
     // The fill can't go too: an area keeps one of them.
     click(fillButton);
     QVERIFY(fillButton->property("active").toBool());
-    closePanel(options, QStringLiteral("areaPanel"));
     drag({{520, lineY(2)}, {540, lineY(3)}, {560, lineY(4)}});
     QCOMPARE(annotations(0).size(), 6);
     QVERIFY(annotations(0)[5].toMap()["filled"].toBool());
@@ -669,23 +683,25 @@ void AnnotatingTest::areaToolFills()
     QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
     QCOMPARE(annotations(0).size(), 5);
     // Back as it was: outline only, the first area picked.
-    QMetaObject::invokeMethod(modeSwitch, "chooseAreaStyle",
-                              Q_ARG(QVariant, QVariantMap({{"outline", true}, {"fill", false}})));
+    resetToolStyles();
     clickAt(100, lineY(14));
     QCOMPARE(selectedId(), area);
 }
 
 void AnnotatingTest::penDrawsDashed()
 {
-    // The Pen's line style, from the toolbar: a dashed drawing.
+    // The Pen's line style, from the format bar: a dashed drawing.
     selectTool(QStringLiteral("ink"));
-    QQuickItem *modeSwitch = findItem(m_window->contentItem(), QStringLiteral("modeSwitch"));
-    QQuickItem *button = findItem(modeSwitch, QStringLiteral("lineStyle"));
+    QQuickItem *format = formatBar();
+    QTRY_VERIFY(format->isVisible());
+    QCOMPARE(format->property("title").toString(), QStringLiteral("Pen"));
+    QQuickItem *button = findItem(format, QStringLiteral("formatDash"));
     QVERIFY(button && button->isVisible());
-    QQuickItem *controls = openPanel(button, QStringLiteral("lineStylePanel"), [this](QQuickItem *item) { click(item); });
+    const auto clicker = [this](QQuickItem *item) { click(item); };
+    QQuickItem *controls = openPanel(button, QStringLiteral("formatDashPanel"), clicker);
     QVERIFY(controls);
     click(findItem(controls, QStringLiteral("dash-dashed")));
-    closePanel(button, QStringLiteral("lineStylePanel"));
+    closePanel(button, QStringLiteral("formatDashPanel"));
     const int count = annotations(0).size();
     drag({{400, lineY(16)}, {450, lineY(17)}, {500, lineY(18)}});
     QCOMPARE(annotations(0).size(), count + 1);
@@ -694,10 +710,11 @@ void AnnotatingTest::penDrawsDashed()
     QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
     QCOMPARE(annotations(0).size(), count);
     // Back to solid, and the Select tool.
-    openPanel(button, QStringLiteral("lineStylePanel"), [this](QQuickItem *item) { click(item); });
+    openPanel(button, QStringLiteral("formatDashPanel"), clicker);
     click(findItem(controls, QStringLiteral("dash-solid")));
-    closePanel(button, QStringLiteral("lineStylePanel"));
+    closePanel(button, QStringLiteral("formatDashPanel"));
     selectTool(QStringLiteral("select"));
+    QVERIFY(!format->isVisible());
 }
 
 void AnnotatingTest::deleteKeyDeletes()
@@ -811,11 +828,21 @@ void AnnotatingTest::setPenStroke(const QString &stroke)
     settings->setProperty("penStroke", stroke);
 }
 
+void AnnotatingTest::resetToolStyles()
+{
+    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QVERIFY(settings);
+    settings->setProperty("toolStylesJson", QStringLiteral("{}"));
+}
+
 /// The Pen's Line stroke: a click for each point, a double click on the last.
 void AnnotatingTest::penPlacesLine()
 {
     setPenStroke(QStringLiteral("line"));
     selectTool(QStringLiteral("ink"));
+    // The format bar names it a Line, with its arrows.
+    QTRY_COMPARE(formatBar()->property("title").toString(), QStringLiteral("Line"));
+    QVERIFY(findItem(formatBar(), QStringLiteral("formatArrows"))->isVisible());
     const int before = annotations(0).size();
     clickAt(380, lineY(4));
     clickAt(440, lineY(2));

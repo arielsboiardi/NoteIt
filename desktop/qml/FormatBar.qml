@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Shapes
+import NoteIt
+
+// The format bar: under the toolbar, the settings of a line or an area beyond its colour
+// (which is the toolbar's dot, or the colours in a selected annotation's bar), for the
+// selected one or for the active tool when nothing is selected. A change to a selected
+// annotation also becomes its tool's style, for the next one. Simpler tools need none:
+// their colour is all. As FormatBar in the Apple app.
+Island {
+    id: bar
+
+    required property DocumentPane pane
+    readonly property DocumentView view: pane.view
+
+    /// The selected annotation, if any.
+    readonly property var item: view.selectedAnnotation ? view.selectedItem : null
+    /// "ink" or "area": what the bar shows settings for; "" for none.
+    readonly property string kind: item ? (item.kind === "ink" || item.kind === "area" ? item.kind : "")
+                                        : pane.mode === "annotate" && (pane.tool === "ink" || pane.tool === "area")
+                                          ? pane.tool : ""
+    readonly property bool shown: kind !== ""
+    /// The tool's style (re-read when the stored styles change).
+    readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(kind || "ink")
+
+    readonly property string title: item ? qsTr("Selected %1").arg(view.displayName(item))
+        : kind === "ink" && AppSettings.penStroke === "line" ? qsTr("Line")
+        : pane.toolTitle(kind)
+
+    // What's shown: the selected annotation's, or the tool's.
+    readonly property real lineWidth: item ? (item.lineWidth > 0 ? item.lineWidth : style.width) : style.width
+    readonly property string dash: (item && item.lineWidth > 0 ? item.dash : style.dash) || "solid"
+    readonly property real lineOpacity: item ? item.opacity : style.opacity
+    /// An open Line's arrows, while it's solid; "" when it can't have them.
+    readonly property string arrows: {
+        if (kind !== "ink" || dash !== "solid")
+            return ""
+        if (item)
+            return view.isLine(item) && !item.lineClosed ? (item.arrows || "none") : ""
+        return AppSettings.penStroke === "line" ? (style.arrows || "none") : ""
+    }
+    readonly property bool outlined: item ? item.lineWidth > 0 : style.outline !== false
+    readonly property bool filled: item ? !!item.filled : !!style.fill
+    readonly property real fillOpacity: item && item.filled ? item.fillOpacity
+                                       : (style.fillOpacity !== undefined ? style.fillOpacity : 0.5)
+    readonly property color mainColour: item ? Qt.rgba(item.color.r, item.color.g, item.color.b, 1) : style.color
+    /// The fill's own colour; "": the outline's, changing with it.
+    readonly property string fillColour: item ? (item.fillColor ? String(item.fillColor) : "") : (style.fillColor || "")
+
+    height: 38
+    padding: 10
+    radius: 11
+
+    /// Changes the tool's style and the selected annotation, if there is one: `toolChanges`
+    /// for the tool, `annotationChange(s)` ({ page, id }) for the annotation.
+    function apply(toolChanges, annotationChange) {
+        const tool = kind
+        const next = Object.assign({}, AppSettings.toolStyle(tool), toolChanges)
+        // An area keeps an outline or a fill.
+        if (tool !== "area" || next.outline !== false || next.fill)
+            AppSettings.setToolStyle(tool, toolChanges)
+        const s = view.selectedAnnotation
+        if (s && item)
+            annotationChange(s)
+    }
+
+    function setOutline(outlined) {
+        const tool = AppSettings.toolStyle("area")
+        apply({ outline: outlined }, s => {
+            if (!outlined)
+                return view.document.setAnnotationLineWidth(s.page, s.id, 0)
+            view.document.beginChanges(qsTr("Add Outline"))
+            view.document.setAnnotationLineWidth(s.page, s.id, tool.width)
+            view.document.setAnnotationDash(s.page, s.id, tool.dash || "solid")
+            view.document.endChanges()
+        })
+    }
+
+    function setFill(filled) {
+        const tool = AppSettings.toolStyle("area")
+        apply({ fill: filled }, s => view.document.setAreaFill(s.page, s.id, filled, tool.fillOpacity, tool.fillColor || ""))
+    }
+
+    Text {
+        anchors.verticalCenter: parent.verticalCenter
+        text: bar.title
+        font.pixelSize: Theme.smallFontSize
+        font.weight: Font.Medium
+        color: Theme.secondaryText
+        rightPadding: 4
+    }
+    Divider {}
+
+    // ---- Line (a drawing, a Line, an area's outline) -------------------------------
+    Row {
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+        visible: bar.kind === "area"
+
+        ChromeButton {
+            objectName: "formatOutline"
+            iconName: "square-dashed"
+            text: qsTr("Outline")
+            fontSize: Theme.smallFontSize
+            padding: 6
+            active: bar.outlined
+            tip: bar.outlined ? qsTr("Outline: on") : qsTr("Outline: off")
+            onClicked: if (!bar.outlined || bar.filled) bar.setOutline(!bar.outlined)
+        }
+    }
+    Row {
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+        visible: bar.kind === "ink" || bar.outlined
+
+        PanelButton {
+            objectName: "formatWidth"
+            panelName: "formatWidthPanel"
+            iconName: "line-weight"
+            iconSize: 14
+            text: qsTr("%1 pt").arg(Number(bar.lineWidth.toFixed(2)))
+            fontSize: Theme.smallFontSize
+            padding: 6
+            tip: qsTr("Thickness")
+            content: LineStyleControls {
+                sections: ["width"]
+                lineWidth: bar.lineWidth
+                onWidthChosen: width => bar.apply({ width: width },
+                    s => bar.view.document.setAnnotationLineWidth(s.page, s.id, width))
+            }
+        }
+        PanelButton {
+            id: dashButton
+            objectName: "formatDash"
+            panelName: "formatDashPanel"
+            padding: 6
+            tip: qsTr("Line style")
+            // The line as it's drawn.
+            contentItem: DashSample { dash: bar.dash }
+            content: LineStyleControls {
+                sections: ["dash"]
+                dash: bar.dash
+                onDashChosen: dash => bar.apply({ dash: dash },
+                    s => bar.view.document.setAnnotationDash(s.page, s.id, dash))
+            }
+        }
+        // An open Line's arrowheads: an arrow and the choice, like the thickness; a drawn
+        // line would look like the style button next to it.
+        PanelButton {
+            objectName: "formatArrows"
+            panelName: "formatArrowsPanel"
+            visible: bar.arrows !== ""
+            iconName: bar.arrows === "start" ? "arrow-left" : bar.arrows === "both" ? "move-horizontal" : "arrow-right"
+            iconSize: 14
+            text: bar.arrows === "end" ? qsTr("End") : bar.arrows === "start" ? qsTr("Start")
+                : bar.arrows === "both" ? qsTr("Both") : qsTr("None")
+            fontSize: Theme.smallFontSize
+            padding: 6
+            tip: qsTr("Arrows")
+            content: LineStyleControls {
+                sections: ["arrows"]
+                arrows: bar.arrows
+                onArrowsChosen: arrows => bar.apply({ arrows: arrows },
+                    s => bar.view.document.setLineArrows(s.page, s.id, arrows))
+            }
+        }
+        OpacityButton {
+            objectName: "formatOpacity"
+            panelName: "formatOpacityPanel"
+            value: bar.lineOpacity
+            tip: bar.kind === "area" ? qsTr("Outline opacity") : qsTr("Opacity")
+            onChosen: opacity => bar.apply({ opacity: opacity },
+                s => bar.view.document.setAnnotationOpacity(s.page, s.id, opacity))
+        }
+    }
+
+    // ---- Fill (an area) -------------------------------------------------------------
+    Divider { visible: bar.kind === "area" }
+    Row {
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+        visible: bar.kind === "area"
+
+        ChromeButton {
+            objectName: "formatFill"
+            iconName: "square-filled"
+            text: qsTr("Fill")
+            fontSize: Theme.smallFontSize
+            padding: 6
+            active: bar.filled
+            tip: bar.filled ? qsTr("Fill: on") : qsTr("Fill: off")
+            onClicked: if (!bar.filled || bar.outlined) bar.setFill(!bar.filled)
+        }
+        // Its own colour only beside an outline; alone, the main colour is its colour.
+        PanelButton {
+            id: fillButton
+            objectName: "formatFillColour"
+            panelName: "formatFillColourPanel"
+            readonly property color shown: bar.fillColour !== "" ? bar.fillColour : bar.mainColour
+            visible: bar.filled && bar.outlined
+            padding: 6
+            tip: qsTr("Fill colour")
+            contentItem: Row {
+                spacing: 4
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14
+                    height: 14
+                    radius: 7
+                    color: fillButton.shown
+                    border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.2)
+                    border.width: 0.5
+                }
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "chevron-down"
+                    size: 10
+                    color: Theme.secondaryText
+                }
+            }
+            content: FillColours {
+                fillColour: bar.fillColour
+                outlineColour: bar.mainColour
+                onChosen: fill => bar.apply({ fillColor: fill },
+                    s => bar.view.document.setAreaFillColor(s.page, s.id, fill))
+            }
+        }
+        OpacityButton {
+            objectName: "formatFillOpacity"
+            panelName: "formatFillOpacityPanel"
+            visible: bar.filled
+            value: bar.fillOpacity
+            tip: qsTr("Fill opacity")
+            onChosen: opacity => bar.apply({ fillOpacity: opacity },
+                s => bar.view.document.setAreaFill(s.page, s.id, true, opacity))
+        }
+    }
+
+    component Divider: Rectangle {
+        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+        width: 7
+        height: 16
+        color: "transparent"
+        Rectangle { anchors.centerIn: parent; width: 1; height: 16; color: Theme.separator }
+    }
+
+    /// An opacity, as a percentage: opens a slider.
+    component OpacityButton: PanelButton {
+        id: opacityButton
+        property real value: 1
+        signal chosen(real opacity)
+        iconName: "contrast"
+        iconSize: 14
+        text: Math.round(value * 100) + "%"
+        fontSize: Theme.smallFontSize
+        padding: 6
+        content: PercentSlider {
+            value: opacityButton.value
+            onChosen: value => opacityButton.chosen(value)
+        }
+    }
+
+    component DashSample: Shape {
+        property string dash: "solid"
+        implicitWidth: 30
+        implicitHeight: 18
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: Theme.text
+            strokeWidth: 2
+            fillColor: "transparent"
+            capStyle: ShapePath.FlatCap
+            strokeStyle: dash === "solid" ? ShapePath.SolidLine : ShapePath.DashLine
+            dashPattern: dash === "dashed" ? [3, 3] : [1, 2]
+            startX: 3
+            startY: 9
+            PathLine { x: 27; y: 9 }
+        }
+    }
+
+    /// The fill's colour: the outline's ("same as the outline", changing with it), a
+    /// preset or any colour.
+    component FillColours: Row {
+        id: colours
+        property string fillColour: ""
+        property color outlineColour: "black"
+        readonly property color shownFill: fillColour !== "" ? fillColour : outlineColour
+        /// "" links the fill to the outline's colour again.
+        signal chosen(string fillColour)
+        spacing: 6
+
+        function sameColour(a, b) {
+            const x = Qt.color(a), y = Qt.color(b)
+            return Math.abs(x.r - y.r) < 0.004 && Math.abs(x.g - y.g) < 0.004 && Math.abs(x.b - y.b) < 0.004
+        }
+        /// The outline's colour links the fill again.
+        function pick(colour) {
+            chosen(sameColour(colour, outlineColour) ? "" : Qt.color(colour).toString())
+        }
+
+        ChromeButton {
+            objectName: "fillSameAsOutline"
+            iconName: "link"
+            active: colours.fillColour === ""
+            tip: qsTr("Same as the outline")
+            onClicked: colours.chosen("")
+        }
+        Repeater {
+            model: Theme.markupColors
+            AbstractButton {
+                required property var modelData
+                objectName: "fill-" + modelData.name
+                anchors.verticalCenter: parent.verticalCenter
+                width: 22
+                height: 22
+                hoverEnabled: true
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                ToolTip.text: modelData.title
+                background: null
+                contentItem: Item {
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 15
+                        height: 15
+                        radius: 7.5
+                        color: modelData.color
+                        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.15)
+                        border.width: 0.5
+                    }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        radius: 11
+                        color: "transparent"
+                        border.color: Theme.accent
+                        border.width: 2
+                        visible: colours.sameColour(colours.shownFill, modelData.color)
+                    }
+                }
+                onClicked: colours.pick(modelData.color)
+            }
+        }
+        ColorWell {
+            objectName: "fillCustomColour"
+            anchors.verticalCenter: parent.verticalCenter
+            size: 15
+            isSelected: !Theme.markupColors.some(c => colours.sameColour(colours.shownFill, c.color))
+            selectedColor: colours.shownFill
+            onChosen: color => colours.pick(Qt.rgba(color.r, color.g, color.b, 1))
+        }
+    }
+}

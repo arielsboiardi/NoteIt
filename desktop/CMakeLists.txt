@@ -106,7 +106,7 @@ qt_add_qml_module(noteit_core
         qml/PercentSlider.qml
         qml/Caption.qml
         qml/PanelButton.qml
-        qml/AreaParts.qml
+        qml/FormatBar.qml
         qml/ColorWell.qml
         qml/ToolTipStyle.qml
         qml/Sidebar.qml

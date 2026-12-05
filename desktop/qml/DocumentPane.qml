@@ -171,6 +171,17 @@ Item {
         visible: pane.ready
     }
 
+    // The format bar: the settings of the selected line or area, or of the Pen or the
+    // Area tool, under the toolbar, centred over the pages.
+    FormatBar {
+        id: formatBar
+        objectName: "formatBar"
+        pane: pane
+        y: pane.topInset + 12 + topBar.islandHeight + 6
+        x: topBar.x + Math.max(0, (topBar.width - width) / 2)
+        visible: pane.ready && !pane.overviewVisible && shown
+    }
+
     Sidebar {
         id: sidebar
         x: Theme.islandMargin

@@ -11,18 +11,6 @@ Item {
     required property DocumentPane pane
     property bool tight: false
 
-    /// The Area tool's menu: outline and fill turned on or off ({ outline, fill }) or set
-    /// up, and the tool picked.
-    function chooseAreaStyle(changes) {
-        const style = Object.assign({}, AppSettings.toolStyle("area"), changes)
-        // Not both off: the last one on stays on.
-        if (style.outline === false && !style.fill)
-            return
-        AppSettings.setToolStyle("area", changes)
-        if (pane.tool !== "area")
-            pane.selectTool("area")
-    }
-
     implicitWidth: row.implicitWidth
     implicitHeight: 34
 
@@ -160,62 +148,21 @@ Item {
                     }
                     Component {
                         id: areaButton
-                        // The Area tool, showing whether it draws an outline, a fill or both;
-                        // its ▾ turns them on and off and sets them, as in a selected area's bar.
-                        Row {
-                            id: areaSplit
+                        // The Area tool, showing whether it draws an outline, a fill or both
+                        // (set in the format bar).
+                        ChromeButton {
+                            id: areaTool
                             objectName: "areaButton"
                             readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle("area")
                             readonly property bool fills: !!style.fill
                             readonly property bool outlines: style.outline !== false || !fills
-                            spacing: 0
-                            ChromeButton {
-                                leftPadding: 6
-                                rightPadding: 4
-                                iconName: !areaSplit.fills ? toolLoader.modelData.icon
-                                        : areaSplit.outlines ? "square-dashed-filled" : "square-filled"
-                                active: modeSwitch.pane.tool === "area"
-                                tip: Shortcuts.tip(areaSplit.fills ? qsTr("Area: drag to mark and fill an area")
-                                                                   : qsTr("Area: drag to outline an area"),
-                                                   Shortcuts.tool(toolLoader.index + 1))
-                                onClicked: modeSwitch.pane.selectTool("area")
-                            }
-                            PanelButton {
-                                id: areaChevron
-                                objectName: "areaOptions"
-                                panelName: "areaPanel"
-                                leftPadding: 2
-                                rightPadding: 2
-                                iconName: "chevron-down"
-                                iconSize: 10
-                                foreground: Theme.secondaryText
-                                tip: qsTr("Outline and fill")
-                                background: Rectangle {
-                                    implicitWidth: 13
-                                    implicitHeight: 28
-                                    radius: 5
-                                    color: areaChevron.pressed || areaChevron.panel.visible ? Theme.pressed
-                                         : areaChevron.hovered ? Theme.hover : "transparent"
-                                }
-                                content: AreaParts {
-                                    objectName: "areaParts"
-                                    outlined: areaSplit.outlines
-                                    filled: areaSplit.fills
-                                    lineWidth: areaSplit.style.width
-                                    dash: areaSplit.style.dash || "solid"
-                                    annotationOpacity: areaSplit.style.opacity
-                                    fillOpacity: areaSplit.style.fillOpacity !== undefined ? areaSplit.style.fillOpacity : 0.5
-                                    onOutlineChosen: outlined => modeSwitch.chooseAreaStyle({ outline: outlined })
-                                    onFillChosen: filled => modeSwitch.chooseAreaStyle({ fill: filled })
-                                    onWidthChosen: width => modeSwitch.chooseAreaStyle({ width: width })
-                                    onDashChosen: dash => modeSwitch.chooseAreaStyle({ dash: dash })
-                                    onOpacityChosen: opacity => modeSwitch.chooseAreaStyle({ opacity: opacity })
-                                    onFillOpacityChosen: opacity => modeSwitch.chooseAreaStyle({ fillOpacity: opacity })
-                                    fillColor: areaSplit.style.fillColor || ""
-                                    outlineColor: areaSplit.style.color
-                                    onFillColorChosen: fill => modeSwitch.chooseAreaStyle({ fillColor: fill })
-                                }
-                            }
+                            iconName: !fills ? toolLoader.modelData.icon
+                                    : outlines ? "square-dashed-filled" : "square-filled"
+                            active: modeSwitch.pane.tool === "area"
+                            tip: Shortcuts.tip(fills ? qsTr("Area: drag to mark and fill an area")
+                                                     : qsTr("Area: drag to outline an area"),
+                                               Shortcuts.tool(toolLoader.index + 1))
+                            onClicked: modeSwitch.pane.selectTool("area")
                         }
                     }
                     Component {
@@ -288,28 +235,6 @@ Item {
                     x: (colourButton.width - width) / 2
                     tool: colourButton.styleTool
                     title: modeSwitch.pane.toolTitle(colourButton.styleTool)
-                }
-            }
-
-            // The Pen's line: thickness, dashes and opacity.
-            PanelButton {
-                id: lineStyleButton
-                objectName: "lineStyle"
-                panelName: "lineStylePanel"
-                readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle("ink")
-                visible: modeSwitch.pane.tool === "ink"
-                iconName: "line-weight"
-                tip: qsTr("Line style")
-                content: LineStyleControls {
-                    lineWidth: lineStyleButton.style.width
-                    dash: lineStyleButton.style.dash || "solid"
-                    annotationOpacity: lineStyleButton.style.opacity
-                    // Arrows only for Lines: a freehand drawing has none.
-                    arrows: AppSettings.penStroke === "line" ? (lineStyleButton.style.arrows || "none") : ""
-                    onWidthChosen: width => AppSettings.setToolStyle("ink", { width: width })
-                    onDashChosen: dash => AppSettings.setToolStyle("ink", { dash: dash })
-                    onOpacityChosen: opacity => AppSettings.setToolStyle("ink", { opacity: opacity })
-                    onArrowsChosen: arrows => AppSettings.setToolStyle("ink", { arrows: arrows })
                 }
             }
         }

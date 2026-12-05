@@ -1490,8 +1490,8 @@ ListView {
             change(s)
     }
 
-    /// The selected annotation's bar: colour (with opacity, for marks and notes), a line's
-    /// style or an area's outline and fill, note, delete.
+    /// The selected annotation's bar: its quick actions, colour (with opacity, for marks and
+    /// notes), note and delete. A line's or an area's other settings are in the format bar.
     Island {
         id: annotationBar
         objectName: "annotationBar"
@@ -1554,70 +1554,6 @@ ListView {
             onChosen: color => view.colourSelected(color)
         }
         Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
-        // A drawing's line: thickness, dashes and opacity.
-        PanelButton {
-            objectName: "annotationLineStyle"
-            panelName: "annotationLineStylePanel"
-            inlineIn: view
-            follows: annotationBar.x + annotationBar.y
-            visible: annotationBar.item !== null && annotationBar.item.kind === "ink"
-            iconName: "line-weight"
-            tip: qsTr("Line style")
-            content: LineStyleControls {
-                lineWidth: annotationBar.item ? annotationBar.item.lineWidth : 1
-                dash: annotationBar.item ? annotationBar.item.dash : "solid"
-                annotationOpacity: annotationBar.item ? annotationBar.item.opacity : 1
-                // An open Line can have arrows; a drawing or a closed Line can't.
-                arrows: view.isLine(annotationBar.item) && !annotationBar.item.lineClosed
-                        ? (annotationBar.item.arrows || "none") : ""
-                onWidthChosen: width => view.styleSelected(s => view.document.setAnnotationLineWidth(s.page, s.id, width))
-                onDashChosen: dash => view.styleSelected(s => view.document.setAnnotationDash(s.page, s.id, dash))
-                onOpacityChosen: opacity => view.styleSelected(s => view.document.setAnnotationOpacity(s.page, s.id, opacity))
-                onArrowsChosen: arrows => view.styleSelected(s => view.document.setLineArrows(s.page, s.id, arrows))
-            }
-        }
-        // An area's outline and fill: its icon shows which it has.
-        PanelButton {
-            id: annotationAreaStyle
-            objectName: "annotationAreaStyle"
-            panelName: "annotationAreaPanel"
-            inlineIn: view
-            follows: annotationBar.x + annotationBar.y
-            readonly property var item: annotationBar.item
-            visible: item !== null && item.kind === "area"
-            iconName: !item || !item.filled ? "square-dashed" : item.lineWidth > 0 ? "square-dashed-filled" : "square-filled"
-            tip: qsTr("Outline and fill")
-            content: AreaParts {
-                objectName: "annotationAreaParts"
-                readonly property var item: annotationAreaStyle.item
-                readonly property var tool: AppSettings.toolStylesJson, AppSettings.toolStyle("area")
-                outlined: !item || item.lineWidth > 0
-                filled: item ? item.filled : false
-                // Without an outline: the Area tool's, for when it's turned back on.
-                lineWidth: item && item.lineWidth > 0 ? item.lineWidth : tool.width
-                dash: item && item.lineWidth > 0 ? item.dash : (tool.dash || "solid")
-                annotationOpacity: item ? item.opacity : 1
-                // Not filled yet: the Area tool's fill opacity.
-                fillOpacity: item && item.filled ? item.fillOpacity : tool.fillOpacity
-                onOutlineChosen: outlined => view.styleSelected(s => {
-                    if (!outlined)
-                        return view.document.setAnnotationLineWidth(s.page, s.id, 0)
-                    view.document.beginChanges(qsTr("Add Outline"))
-                    view.document.setAnnotationLineWidth(s.page, s.id, tool.width)
-                    view.document.setAnnotationDash(s.page, s.id, tool.dash || "solid")
-                    view.document.endChanges()
-                })
-                onFillChosen: filled => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, filled, tool.fillOpacity,
-                                                                                            tool.fillColor || ""))
-                fillColor: item && item.fillColor ? String(item.fillColor) : ""
-                outlineColor: item ? item.color : "black"
-                onFillColorChosen: fill => view.styleSelected(s => view.document.setAreaFillColor(s.page, s.id, fill))
-                onWidthChosen: width => view.styleSelected(s => view.document.setAnnotationLineWidth(s.page, s.id, width))
-                onDashChosen: dash => view.styleSelected(s => view.document.setAnnotationDash(s.page, s.id, dash))
-                onOpacityChosen: opacity => view.styleSelected(s => view.document.setAnnotationOpacity(s.page, s.id, opacity))
-                onFillOpacityChosen: opacity => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, true, opacity))
-            }
-        }
         ChromeButton {
             objectName: "annotationNote"
             // A sticky note is its note: it opens with a click.

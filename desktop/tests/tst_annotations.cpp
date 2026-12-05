@@ -170,6 +170,59 @@ bool reshapeElsewhere(const QString &path, const std::function<QPointF(QPointF)>
     return ok;
 }
 
+/// What a Replace Text mark wrote, read straight from the file: the strikeout's /IRT
+/// (the caret's object number), /RT and /IT, and the caret's /IT and /NM. `replacedBy` is
+/// the private key earlier builds wrote; nothing should write it now.
+struct StoredReplace
+{
+    int irt = 0;
+    int caret = 0;
+    QByteArray rt, strikeIntent, replacedBy, caretIntent, caretName;
+};
+
+StoredReplace storedReplace(const QString &path)
+{
+    StoredReplace result;
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *doc = nullptr;
+    pdf_page *page = nullptr;
+    char rt[64] = {}, strikeIntent[64] = {}, replacedBy[64] = {}, caretIntent[64] = {}, caretName[64] = {};
+    fz_var(doc);
+    fz_var(page);
+    fz_try(ctx)
+    {
+        doc = pdf_open_document(ctx, path.toUtf8().constData());
+        page = pdf_load_page(ctx, doc, 0);
+        for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+            pdf_obj *obj = pdf_annot_obj(ctx, a);
+            if (pdf_annot_type(ctx, a) == PDF_ANNOT_STRIKE_OUT) {
+                result.irt = pdf_to_num(ctx, pdf_dict_get(ctx, obj, PDF_NAME(IRT)));
+                fz_strlcpy(rt, pdf_to_name(ctx, pdf_dict_get(ctx, obj, PDF_NAME(RT))), sizeof rt);
+                fz_strlcpy(strikeIntent, pdf_to_name(ctx, pdf_dict_get(ctx, obj, PDF_NAME(IT))), sizeof strikeIntent);
+                fz_strlcpy(replacedBy, pdf_to_text_string(ctx, pdf_dict_gets(ctx, obj, "NoteItReplacedBy")),
+                           sizeof replacedBy);
+            } else if (pdf_annot_type(ctx, a) == PDF_ANNOT_CARET) {
+                result.caret = pdf_to_num(ctx, obj);
+                fz_strlcpy(caretIntent, pdf_to_name(ctx, pdf_dict_get(ctx, obj, PDF_NAME(IT))), sizeof caretIntent);
+                fz_strlcpy(caretName, pdf_to_text_string(ctx, pdf_dict_get(ctx, obj, PDF_NAME(NM))), sizeof caretName);
+            }
+        }
+    }
+    fz_always(ctx)
+    {
+        fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx)
+        return {};
+    result.rt = rt;
+    result.strikeIntent = strikeIntent;
+    result.replacedBy = replacedBy;
+    result.caretIntent = caretIntent;
+    result.caretName = caretName;
+    return result;
+}
+
 bool near(const QColor &a, const QColor &b)
 {
     return near(a.redF(), b.redF(), 0.01) && near(a.greenF(), b.greenF(), 0.01)
@@ -198,6 +251,12 @@ private slots:
     void init();
 
     void createsEachKind();
+    void createsSquiggly();
+    void insertsText();
+    void replacesText();
+    void readsReplaceFromOtherApps();
+    void othersCaretsTakeOurSize();
+    void documentMakesTextEdits();
     void savesAndReopens();
     void savedFileHasNoAuthor();
     void editsAnnotations();
@@ -359,6 +418,281 @@ void AnnotationsTest::createsEachKind()
     QCOMPARE(doc->addMarkup(0, MuDocument::AnnotationKind::Highlight, {}, kYellow), 0);
     QCOMPARE(doc->addInk(0, {{QPointF(1, 1)}}, kBlue, 2), 0);
     QCOMPARE(doc->addNote(99, QPointF(1, 1), kYellow), 0);
+}
+
+void AnnotationsTest::createsSquiggly()
+{
+    auto doc = openCopy();
+    const int squiggly = doc->addMarkup(0, MuDocument::AnnotationKind::Squiggly, {kLine1}, kBlue);
+    QVERIFY(squiggly > 0);
+    auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list[0].kind, MuDocument::AnnotationKind::Squiggly);
+    QCOMPARE(list[0].subtype, QStringLiteral("Squiggly"));
+    QVERIFY(near(list[0].lines.value(0), kLine1));
+    QCOMPARE(doc->undoName(), QStringLiteral("Squiggly"));
+    // MuPDF draws it: more ink along the bottom of the line than the text alone has.
+    QString error;
+    const QRectF bottom(2 * kLine1.left(), 2 * (kLine1.bottom() - 4), 2 * kLine1.width(), 12);
+    QVERIFY(inked(doc->render(0, 2, &error), bottom) > inked(doc->render(0, 2, &error, false), bottom) + 40);
+
+    QVERIFY(doc->save(m_path, &error));
+    list = reopen()->annotations(0);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list[0].kind, MuDocument::AnnotationKind::Squiggly);
+}
+
+void AnnotationsTest::insertsText()
+{
+    auto doc = openCopy();
+    // Clicked in the left half of a character on line 1: before it.
+    qreal x = 0;
+    QRectF character;
+    QVERIFY(doc->insertionPoint(0, QPointF(100, 183), &x, &character));
+    QVERIFY(x >= character.left() - 0.01 && x <= character.right() + 0.01);
+    QVERIFY(character.contains(QPointF(character.center().x(), 183)));
+    QVERIFY(!doc->insertionPoint(0, QPointF(100, 700), &x, &character));
+
+    const QRectF rect = MuDocument::caretRect(x, character);
+    // Its point at about the baseline, the caret below it, as in the Apple app.
+    QVERIFY(near(rect.center().x(), x, 0.01));
+    QVERIFY(near(rect.top(), character.bottom() - character.height() * 0.22, 0.01));
+    QVERIFY(near(rect.height(), std::max<qreal>(4, character.height() * 0.5), 0.01));
+
+    const int caret = doc->addCaret(0, rect, Qt::red);
+    QVERIFY(caret > 0);
+    QCOMPARE(doc->undoName(), QStringLiteral("Insert Text"));
+    QVERIFY(doc->setAnnotationContents(0, caret, QStringLiteral("new words")));
+    auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list[0].kind, MuDocument::AnnotationKind::Caret);
+    QVERIFY(!list[0].replaces);
+    QCOMPARE(list[0].partner, 0);
+    QVERIFY(near(list[0].rect, rect, 0.6));
+    // MuPDF draws it.
+    QString error;
+    const QRectF drawn(4 * rect.left(), 4 * rect.top(), 4 * rect.width(), 4 * rect.height());
+    QVERIFY(inked(doc->render(0, 4, &error), drawn) > inked(doc->render(0, 4, &error, false), drawn) + 10);
+
+    QVERIFY(doc->save(m_path, &error));
+    list = reopen()->annotations(0);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list[0].kind, MuDocument::AnnotationKind::Caret);
+    QCOMPARE(list[0].contents, QStringLiteral("new words"));
+    QVERIFY(!storedReplace(m_path).caretName.isEmpty());
+    QVERIFY(storedReplace(m_path).caretIntent.isEmpty());
+}
+
+void AnnotationsTest::replacesText()
+{
+    auto doc = openCopy();
+    const int caret = doc->replaceText(0, {kLine1, kLine2}, Qt::red, 0.8);
+    QVERIFY(caret > 0);
+    QCOMPARE(doc->undoName(), QStringLiteral("Replace Text"));
+    auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 2);
+    const auto strike = list[0].kind == MuDocument::AnnotationKind::StrikeOut ? list[0] : list[1];
+    const auto mark = list[0].kind == MuDocument::AnnotationKind::Caret ? list[0] : list[1];
+    QCOMPARE(strike.kind, MuDocument::AnnotationKind::StrikeOut);
+    QCOMPARE(mark.kind, MuDocument::AnnotationKind::Caret);
+    QCOMPARE(mark.id, caret);
+    QCOMPARE(strike.lines.size(), 2);
+    QVERIFY(mark.replaces);
+    QCOMPARE(strike.partner, caret);
+    QCOMPARE(mark.partner, strike.id);
+    // At the end of the last line.
+    QVERIFY(near(mark.rect.center().x(), kLine2.right(), 0.6));
+    QVERIFY(near(mark.opacity, 0.8, 0.01));
+
+    // Its range changed, the caret follows the strikeout's new end, undone with it.
+    QRectF shorter = kLine1;
+    shorter.setRight(kLine1.left() + kLine1.width() / 2);
+    const auto caretRect = [&] {
+        for (const auto &a : doc->annotations(0))
+            if (a.id == caret)
+                return a.rect;
+        return QRectF();
+    };
+    QVERIFY(doc->setMarkupLines(0, strike.id, {shorter}));
+    QVERIFY(caretRect().center().x() < kLine1.right() - 10);
+    QVERIFY(caretRect().top() < kLine2.top());
+    QVERIFY(doc->undo());
+    QVERIFY(near(caretRect().center().x(), kLine2.right(), 0.6));
+
+    // Written as Acrobat writes it, and as the Apple app can read it.
+    QString error;
+    QVERIFY(doc->setAnnotationContents(0, caret, QStringLiteral("better")));
+    QVERIFY(doc->save(m_path, &error));
+    const StoredReplace stored = storedReplace(m_path);
+    QCOMPARE(stored.irt, stored.caret);
+    QCOMPARE(stored.rt, QByteArray("Group"));
+    QCOMPARE(stored.strikeIntent, QByteArray("StrikeOutTextEdit"));
+    QCOMPARE(stored.caretIntent, QByteArray("Replace"));
+    QVERIFY(!stored.caretName.isEmpty());
+    QVERIFY(stored.replacedBy.isEmpty());
+
+    // Reopened, still one mark; recoloured and deleted together, in one step each.
+    doc = reopen();
+    list = doc->annotations(0);
+    QCOMPARE(list.size(), 2);
+    QVERIFY(list[0].partner > 0 && list[1].partner > 0);
+    QVERIFY(doc->setAnnotationColor(0, caret, kBlue));
+    for (const auto &a : doc->annotations(0))
+        QVERIFY(near(a.color, kBlue));
+    QVERIFY(doc->setAnnotationOpacity(0, strike.id, 0.5));
+    for (const auto &a : doc->annotations(0))
+        QVERIFY(near(a.opacity, 0.5, 0.01));
+    QVERIFY(doc->removeAnnotation(0, strike.id));
+    QVERIFY(doc->annotations(0).isEmpty());
+    QVERIFY(doc->undo());
+    QCOMPARE(doc->annotations(0).size(), 2);
+}
+
+void AnnotationsTest::readsReplaceFromOtherApps()
+{
+    // A Replace mark as Acrobat or the Apple app writes it: only the standard keys link
+    // the strikeout to its caret (/IRT, with /RT /Group).
+    {
+        auto doc = openCopy();
+        doc->addMarkup(0, MuDocument::AnnotationKind::StrikeOut, {kLine1}, Qt::red);
+        doc->addCaret(0, MuDocument::caretRect(kLine1.right(), kLine1), Qt::red);
+        QString error;
+        QVERIFY(doc->save(m_path, &error));
+    }
+    {
+        fz_context *ctx = MuContext::forThisThread();
+        pdf_document *pdf = nullptr;
+        pdf_page *page = nullptr;
+        bool ok = false;
+        fz_var(pdf);
+        fz_var(page);
+        fz_var(ok);
+        fz_try(ctx)
+        {
+            pdf = pdf_open_document(ctx, m_path.toUtf8().constData());
+            page = pdf_load_page(ctx, pdf, 0);
+            pdf_annot *strike = nullptr, *caret = nullptr;
+            for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a))
+                (pdf_annot_type(ctx, a) == PDF_ANNOT_CARET ? caret : strike) = a;
+            pdf_obj *s = pdf_annot_obj(ctx, strike);
+            pdf_dict_put(ctx, s, PDF_NAME(IRT), pdf_annot_obj(ctx, caret));
+            pdf_dict_put(ctx, s, PDF_NAME(RT), PDF_NAME(Group));
+            pdf_save_document(ctx, pdf, m_path.toUtf8().constData(), nullptr);
+            ok = true;
+        }
+        fz_always(ctx)
+        {
+            fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+            pdf_drop_document(ctx, pdf);
+        }
+        fz_catch(ctx)
+            ok = false;
+        QVERIFY(ok);
+    }
+    auto doc = reopen();
+    const auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 2);
+    for (const auto &a : list) {
+        QVERIFY(a.partner > 0);
+        if (a.kind == MuDocument::AnnotationKind::Caret)
+            QVERIFY(a.replaces);
+    }
+}
+
+void AnnotationsTest::othersCaretsTakeOurSize()
+{
+    // NoteIt's own caret, and one as another app makes it: far bigger than its line, its
+    // point at the same place.
+    const qreal x = kLine1.center().x();
+    QRectF own;
+    {
+        auto doc = openCopy();
+        doc->addCaret(0, MuDocument::caretRect(x, kLine1), Qt::red);
+        own = doc->annotations(0).value(0).rect;
+        QString error;
+        QVERIFY(doc->save(m_path, &error));
+    }
+    {
+        fz_context *ctx = MuContext::forThisThread();
+        pdf_document *pdf = nullptr;
+        pdf_page *page = nullptr;
+        bool ok = false;
+        fz_var(pdf);
+        fz_var(page);
+        fz_var(ok);
+        fz_try(ctx)
+        {
+            pdf = pdf_open_document(ctx, m_path.toUtf8().constData());
+            page = pdf_load_page(ctx, pdf, 0);
+            pdf_obj *caret = pdf_annot_obj(ctx, pdf_first_annot(ctx, page));
+            pdf_obj *copy = pdf_copy_dict(ctx, caret);
+            const fz_rect r = pdf_dict_get_rect(ctx, caret, PDF_NAME(Rect));
+            const float mid = (r.x0 + r.x1) / 2;
+            pdf_dict_put_rect(ctx, copy, PDF_NAME(Rect), fz_make_rect(mid - 11, r.y1 - 21, mid + 11, r.y1));
+            // Its own drawing (the copied one, stretched): other apps always write one.
+            pdf_dict_del(ctx, copy, PDF_NAME(NM));
+            pdf_array_push_drop(ctx, pdf_dict_get(ctx, page->obj, PDF_NAME(Annots)),
+                                pdf_add_object_drop(ctx, pdf, copy));
+            pdf_save_document(ctx, pdf, m_path.toUtf8().constData(), nullptr);
+            ok = true;
+        }
+        fz_always(ctx)
+        {
+            fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+            pdf_drop_document(ctx, pdf);
+        }
+        fz_catch(ctx)
+            ok = false;
+        QVERIFY(ok);
+    }
+    auto doc = reopen();
+    QList<MuDocument::Annotation> list = doc->annotations(0);
+    QCOMPARE(list.size(), 2);
+    QVERIFY(list[1].rect.height() > 20);
+    // Editing the page saves each caret as it's drawn: the other app's at NoteIt's size,
+    // where its point was; NoteIt's own exactly as it was.
+    QVERIFY(doc->setAnnotationContents(0, list[1].id, QStringLiteral("insert")));
+    list = doc->annotations(0);
+    const QRectF other = list[1].rect;
+    QVERIFY2(qAbs(list[0].rect.left() - own.left()) < 0.01 && qAbs(list[0].rect.top() - own.top()) < 0.01
+                 && qAbs(list[0].rect.width() - own.width()) < 0.01 && qAbs(list[0].rect.height() - own.height()) < 0.01,
+             "NoteIt's caret keeps its rect");
+    QVERIFY(qAbs(other.width() / other.height() - 1.1) < 0.01);
+    QVERIFY(qAbs(other.center().x() - own.center().x()) < 0.01);
+    QVERIFY(qAbs(other.height() - own.height()) <= own.height() * 0.25);
+    QVERIFY(qAbs(other.top() - own.top()) <= own.height() * 0.5);
+}
+
+void AnnotationsTest::documentMakesTextEdits()
+{
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(m_path));
+    const QVariantList lines = doc.markupLines(2, QPointF(72, 182), QPointF(600, 182));
+    QVERIFY(!lines.isEmpty());
+    QVERIFY(doc.addMarkup(2, QStringLiteral("squiggly"), lines, kBlue) > 0);
+    QCOMPARE(doc.annotations(2).value(0).toMap()["kind"].toString(), QStringLiteral("squiggly"));
+    QVERIFY(doc.removeAnnotation(2, doc.annotations(2).value(0).toMap()["id"].toInt()));
+
+    const int caret = doc.replaceText(2, lines, Qt::red);
+    QVERIFY(caret > 0);
+    doc.setAnnotationContents(2, caret, QStringLiteral("Seite 3"));
+    const int insert = doc.insertText(0, 100, 183, Qt::red);
+    QVERIFY(insert > 0);
+    QCOMPARE(doc.insertText(0, 100, 700, Qt::red), 0);
+
+    // The Replace mark is listed once, as its caret, with the text it replaces.
+    const QVariantList list = doc.annotationList();
+    QCOMPARE(list.size(), 2);
+    const QVariantList third = list[1].toMap()["items"].toList();
+    QCOMPARE(third.size(), 1);
+    const QVariantMap mark = third[0].toMap();
+    QCOMPARE(mark["kind"].toString(), QStringLiteral("caret"));
+    QVERIFY(mark["replaces"].toBool());
+    QVERIFY(mark["text"].toString().contains(QStringLiteral("page 3")));
+    QCOMPARE(mark["contents"].toString(), QStringLiteral("Seite 3"));
+    const QVariantMap inserted = list[0].toMap()["items"].toList().value(0).toMap();
+    QCOMPARE(inserted["kind"].toString(), QStringLiteral("caret"));
+    QVERIFY(!inserted["replaces"].toBool());
 }
 
 void AnnotationsTest::savesAndReopens()

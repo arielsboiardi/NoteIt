@@ -36,7 +36,7 @@ final class PDFFileDocument: ReferenceFileDocument {
     }
 
     func snapshot(contentType: UTType) throws -> Data {
-        guard let data = pdf.dataRepresentation() else {
+        guard let data = ReplaceLinks.standardData(of: pdf) else {
             throw CocoaError(.fileWriteUnknown)
         }
         return data

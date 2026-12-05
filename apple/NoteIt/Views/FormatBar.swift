@@ -4,7 +4,8 @@ import SwiftUI
 /// The format bar: under the toolbar, the settings of a line, an area or a text box
 /// beyond its colour (which is the toolbar's dot), for the selected one or for the
 /// active tool when nothing is selected. A change to a selected annotation also becomes
-/// its tool's style, for the next one. Simpler tools need none: their colour is all.
+/// its tool's style, for the next one. The Underline and Proofreading tools show how they
+/// mark text (Squiggly, Replace Text...). Simpler tools need none: their colour is all.
 struct FormatBar: View {
     @ObservedObject var editor: EditorState
 
@@ -37,14 +38,16 @@ struct FormatBar: View {
 struct FormatTarget {
     let annotation: PDFAnnotation?
     let tool: AnnotationTool
+    /// Whose style changes: the tool's, but Insert Text's own for an Insert caret or the
+    /// Proofreading tool set to insert.
+    let styleTool: AnnotationTool
     let kind: FormatKind?
-    /// The Pen's title follows how it draws: "Line" for lines.
-    private let penStroke: PenStroke
+    /// A tool's title follows how it's set: "Line" for the Pen drawing lines, "Squiggly"...
+    private let toolTitle: String
 
     enum FormatKind { case markup, note, ink, area, text }
 
     init(editor: EditorState) {
-        penStroke = editor.penStroke
         if let annotation = editor.styledTextBox ?? editor.selectedAnnotation {
             self.annotation = annotation
             tool = Self.tool(for: annotation) ?? .select
@@ -55,14 +58,23 @@ struct FormatTarget {
             tool = editor.tool.isViewTool ? .highlight : editor.tool
             kind = Self.kind(of: tool)
         }
+        let inserts = annotation.map { $0.isCaret && !$0.isReplaceCaret } ?? (tool == .strikeOut && editor.textEdit == .insert)
+        styleTool = tool == .strikeOut && inserts ? .insertText : tool
+        // With its ways to work in the bar, the tool goes by its own name.
+        toolTitle = annotation == nil && Self.hasModes(tool) ? tool.title : editor.title(for: tool)
     }
 
     /// Lines, areas and text boxes have settings beyond their colour.
-    var hasFormatBar: Bool { kind == .ink || kind == .area || kind == .text }
+    var hasFormatBar: Bool { kind == .ink || kind == .area || kind == .text || showsModes }
+
+    /// The Underline or Proofreading tool, with nothing selected: the bar picks how it works.
+    var showsModes: Bool { annotation == nil && Self.hasModes(tool) }
+
+    private static func hasModes(_ tool: AnnotationTool) -> Bool { tool == .underline || tool == .strikeOut }
 
     var title: String {
         if let annotation { return kind == nil ? annotation.displayName : "Selected \(annotation.displayName)" }
-        return tool == .ink && penStroke == .line ? PenStroke.line.title : tool.title
+        return toolTitle
     }
 
     private static func tool(for annotation: PDFAnnotation) -> AnnotationTool? {
@@ -70,8 +82,8 @@ struct FormatTarget {
         if annotation.isArea { return .area }
         switch annotation.subtypeName {
         case "Highlight": return .highlight
-        case "Underline": return .underline
-        case "StrikeOut": return .strikeOut
+        case "Underline", "Squiggly": return .underline
+        case "StrikeOut", "Caret": return .strikeOut
         case "Ink", "Line": return .ink
         case "Text": return .note
         default: return nil
@@ -95,11 +107,17 @@ private struct FormatControls: View {
     let target: FormatTarget
     let kind: FormatTarget.FormatKind
 
-    private var style: ToolStyle { editor.style(for: target.tool) }
+    private var style: ToolStyle { editor.style(for: target.styleTool) }
     private var annotation: PDFAnnotation? { target.annotation }
 
     var body: some View {
         switch kind {
+        case .markup where target.tool == .underline && target.showsModes:
+            ModeButtons(choices: UnderlineStyle.allCases.map { ($0, $0.title, $0.systemImage) },
+                        selection: $editor.underlineStyle)
+        case .markup where target.tool == .strikeOut && target.showsModes:
+            ModeButtons(choices: TextEdit.allCases.map { ($0, $0.title, $0.systemImage, $0.help) },
+                        selection: $editor.textEdit)
         case .markup, .note:
             EmptyView()
         case .ink:
@@ -242,25 +260,56 @@ extension EditorState {
     /// step): for the format bar and the toolbar's colour.
     func applyStyle(to target: FormatTarget, actionName: String, annotation update: (PDFAnnotation) -> Void,
                     tool updateStyle: (inout ToolStyle) -> Void) {
-        var updated = style(for: target.tool)
+        var updated = style(for: target.styleTool)
         updateStyle(&updated)
         // An area keeps an outline or a fill.
         if target.tool != .area || updated.outline || updated.fill {
-            setStyle(updated, for: target.tool)
+            setStyle(updated, for: target.styleTool)
         }
         guard let annotation = target.annotation else { return }
         if annotation.isTextBox {
             styleTextBox(annotation, actionName: actionName, change: update)
         } else {
-            edit(annotation, actionName: actionName) {
-                update($0)
-                $0.applyStoredStyle()
+            // Both halves of a Replace mark change together.
+            for member in [annotation, annotation.textEditPartner].compactMap({ $0 }) {
+                edit(member, actionName: actionName) {
+                    update($0)
+                    $0.applyStoredStyle()
+                }
             }
         }
     }
 }
 
 // MARK: - Small controls
+
+/// The ways a tool works, side by side, the one in use highlighted.
+private struct ModeButtons<Choice: Hashable>: View {
+    let choices: [(Choice, String, String, String?)]
+    @Binding var selection: Choice
+
+    init(choices: [(Choice, String, String, String?)], selection: Binding<Choice>) {
+        self.choices = choices
+        _selection = selection
+    }
+
+    init(choices: [(Choice, String, String)], selection: Binding<Choice>) {
+        self.init(choices: choices.map { ($0.0, $0.1, $0.2, nil) }, selection: selection)
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(choices, id: \.0) { choice, title, systemImage, help in
+                Button { selection = choice } label: {
+                    Label { Text(title) } icon: { Image(symbol: systemImage) }
+                        .labelStyle(.titleAndIcon)
+                }
+                .buttonStyle(ChromeButtonStyle(isActive: selection == choice, horizontalPadding: 6))
+                .help(help ?? title)
+            }
+        }
+    }
+}
 
 /// A colour swatch that opens a row of colours. With `sameAs` (a fill), the row starts
 /// with "same as the outline" (picked: nil).

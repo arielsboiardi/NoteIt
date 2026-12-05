@@ -36,7 +36,8 @@ corrections are welcome.
 | Feature                                   |        NoteIt         | Preview | Acrobat Reader | PDF Expert | Skim |     Okular     |      Xournal++      |
 | ----------------------------------------- | :-------------------: | :-----: | :------------: | :--------: | :--: | :------------: | :-----------------: |
 | Highlight, underline, strikethrough       |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Squiggly underline                        | ◐ shows, can't create |    —    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
+| Squiggly underline                        |           ✅           |    —    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
+| Insert and replace text (proofreading)    |           ✅           |    —    |       ✅        |     —      |  —   |       —        |          —          |
 | Change a mark's text afterwards (handles) |           ✅           |    —    |       —        |     —      |  —   |       —        |          —          |
 | Sticky notes                              |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
 | A note on any annotation                  |           ✅           |    —    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |

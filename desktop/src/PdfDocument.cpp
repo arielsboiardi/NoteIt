@@ -437,7 +437,9 @@ QString kindName(Kind kind)
     switch (kind) {
     case Kind::Highlight: return QStringLiteral("highlight");
     case Kind::Underline: return QStringLiteral("underline");
+    case Kind::Squiggly: return QStringLiteral("squiggly");
     case Kind::StrikeOut: return QStringLiteral("strikeout");
+    case Kind::Caret: return QStringLiteral("caret");
     case Kind::Note: return QStringLiteral("note");
     case Kind::Ink: return QStringLiteral("ink");
     case Kind::Area: return QStringLiteral("area");
@@ -497,7 +499,9 @@ QString markupName(Kind kind)
     switch (kind) {
     case Kind::Highlight: return QStringLiteral("Highlight");
     case Kind::Underline: return QStringLiteral("Underline");
+    case Kind::Squiggly: return QStringLiteral("Squiggly");
     case Kind::StrikeOut: return QStringLiteral("Strikethrough");
+    case Kind::Caret: return QStringLiteral("Insert Text");
     case Kind::Note: return QStringLiteral("Note");
     case Kind::Ink: return QStringLiteral("Drawing");
     case Kind::Area: return QStringLiteral("Area");
@@ -653,6 +657,8 @@ QVariantList PdfDocument::annotations(int page) const
                 || std::abs(a.fillColor.blueF() - a.color.blueF()) > 0.004);
         item.insert(QStringLiteral("fillColor"), ownFill ? QVariant(a.fillColor) : QVariant());
         item.insert(QStringLiteral("hidden"), a.hidden);
+        item.insert(QStringLiteral("partner"), a.partner);
+        item.insert(QStringLiteral("replaces"), a.replaces);
         QVariantList linePoints;
         for (const QPointF &p : a.linePoints)
             linePoints.append(p);
@@ -668,6 +674,28 @@ QVariantList PdfDocument::annotations(int page) const
             item.insert(QStringLiteral("modified"), a.modified);
         result.append(item);
     }
+    // A Replace caret: the text it replaces, for its marker's tip.
+    for (QVariant &item : result) {
+        QVariantMap map = item.toMap();
+        const int partner = map.value(QStringLiteral("partner")).toInt();
+        if (!partner || map.value(QStringLiteral("kind")) != QLatin1String("caret"))
+            continue;
+        for (const QVariant &other : std::as_const(result)) {
+            const QVariantMap struck = other.toMap();
+            if (struck.value(QStringLiteral("id")).toInt() != partner)
+                continue;
+            QStringList text;
+            for (const QVariant &line : struck.value(QStringLiteral("lines")).toList()) {
+                const QRectF r = toRect(line);
+                const QString part = m_doc->textInRect(page, QRectF(r.x(), r.y() + r.height() * 0.3,
+                                                                    r.width(), r.height() * 0.4)).simplified();
+                if (!part.isEmpty())
+                    text.append(part);
+            }
+            map.insert(QStringLiteral("replacedText"), text.join(QLatin1Char(' ')));
+        }
+        item = map;
+    }
     return result;
 }
 
@@ -681,11 +709,24 @@ QVariantList PdfDocument::annotationList() const
         const QString revision = pageRevision(page);
         auto cached = m_annotationLists.find(page);
         if (cached == m_annotationLists.end() || cached->first != revision) {
-            QVariantList items = annotations(page);
-            for (QVariant &item : items) {
+            const QVariantList all = annotations(page);
+            QVariantList items;
+            for (const QVariant &item : all) {
                 QVariantMap map = item.toMap();
+                // A Replace mark is listed once, as its caret.
+                if (map.value(QStringLiteral("kind")) == QLatin1String("strikeout")
+                    && map.value(QStringLiteral("partner")).toInt() > 0)
+                    continue;
+                // A Replace caret's text is the text it replaces (the new text is its note).
+                QVariantList marked = map.value(QStringLiteral("lines")).toList();
+                if (const int partner = map.value(QStringLiteral("partner")).toInt()) {
+                    for (const QVariant &other : all) {
+                        if (other.toMap().value(QStringLiteral("id")).toInt() == partner)
+                            marked = other.toMap().value(QStringLiteral("lines")).toList();
+                    }
+                }
                 QStringList text;
-                for (const QVariant &line : map.value(QStringLiteral("lines")).toList()) {
+                for (const QVariant &line : std::as_const(marked)) {
                     // The middle of the line only: its box may reach into the next line.
                     const QRectF r = toRect(line);
                     const QRectF middle(r.x(), r.y() + r.height() * 0.3, r.width(), r.height() * 0.4);
@@ -694,7 +735,7 @@ QVariantList PdfDocument::annotationList() const
                         text.append(part);
                 }
                 map.insert(QStringLiteral("text"), text.join(QLatin1Char(' ')));
-                item = map;
+                items.append(map);
             }
             // Top to bottom, then left to right.
             std::stable_sort(items.begin(), items.end(), [](const QVariant &a, const QVariant &b) {
@@ -722,6 +763,8 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
         k = Kind::Highlight;
     else if (kind == QLatin1String("underline"))
         k = Kind::Underline;
+    else if (kind == QLatin1String("squiggly"))
+        k = Kind::Squiggly;
     else if (kind == QLatin1String("strikeout"))
         k = Kind::StrikeOut;
     else
@@ -778,6 +821,29 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
     edited(page);
     endChanges();
     return ok ? keeper.id : 0;
+}
+
+int PdfDocument::insertText(int page, qreal x, qreal y, const QColor &color, qreal opacity)
+{
+    qreal at = 0;
+    QRectF character;
+    if (!engine() || !m_doc->insertionPoint(page, QPointF(x, y), &at, &character))
+        return 0;
+    const int id = m_doc->addCaret(page, MuDocument::caretRect(at, character), color, opacity);
+    if (id)
+        edited(page);
+    return id;
+}
+
+int PdfDocument::replaceText(int page, const QVariantList &lines, const QColor &color, qreal opacity)
+{
+    QList<QRectF> rects;
+    for (const QVariant &line : lines)
+        rects.append(toRect(line));
+    const int id = engine() ? m_doc->replaceText(page, rects, color, opacity) : 0;
+    if (id)
+        edited(page);
+    return id;
 }
 
 int PdfDocument::addNote(int page, QPointF centre, const QColor &color, const QString &text, qreal opacity)

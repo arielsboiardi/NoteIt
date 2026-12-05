@@ -78,6 +78,17 @@ extension PlatformColor {
     }
 }
 
+extension Image {
+    /// An SF Symbol, or one of the app's own (Assets.xcassets).
+    init(symbol name: String) {
+        if name == UnderlineStyle.squigglySymbol {
+            self.init(name)
+        } else {
+            self.init(systemName: name)
+        }
+    }
+}
+
 extension PDFAnnotation {
     /// The subtype without the leading slash, e.g. "Highlight", "Ink".
     var subtypeName: String {
@@ -88,7 +99,7 @@ extension PDFAnnotation {
     /// Annotation kinds the user creates and manages (as opposed to links and form fields).
     static let userEditableSubtypes: Set<String> = [
         "Highlight", "Underline", "StrikeOut", "Squiggly",
-        "Text", "FreeText", "Ink", "Square", "Circle", "Line",
+        "Text", "FreeText", "Ink", "Square", "Circle", "Line", "Caret",
     ]
 
     var isUserAnnotation: Bool { Self.userEditableSubtypes.contains(subtypeName) }
@@ -133,8 +144,8 @@ extension PDFAnnotation {
         return bounds.insetBy(dx: inset, dy: inset)
     }
 
-    /// Free-standing annotations can be dragged; text markup stays on its text.
-    var isMovable: Bool { isUserAnnotation && !isTextMarkup }
+    /// Free-standing annotations can be dragged; text markup and carets stay on their text.
+    var isMovable: Bool { isUserAnnotation && !isTextMarkup && !isCaret }
 
     var supportsWidth: Bool { ["Ink", "Square", "Circle", "Line"].contains(subtypeName) }
 
@@ -152,7 +163,8 @@ extension PDFAnnotation {
         // the old range after its quads change. So do drawings: a Line whose points were
         // moved kept its old curve, stretched to the new bounds, and a straight one its old ends.
         // A text box's saved picture would keep its old text and font.
-        guard isArea || isTextMarkup || isTextBox || subtypeName == "Ink" || subtypeName == "Line" else { return }
+        guard isArea || isTextMarkup || isTextBox || isCaret || subtypeName == "Ink" || subtypeName == "Line"
+        else { return }
         removeValue(forAnnotationKey: .appearanceDictionary)
     }
 
@@ -342,8 +354,9 @@ extension PDFAnnotation {
         switch subtypeName {
         case "Highlight": "Highlight"
         case "Underline": "Underline"
-        case "StrikeOut": "Strikethrough"
+        case "StrikeOut": replacingCaret != nil ? TextEdit.replace.title : TextEdit.strikeOut.title
         case "Squiggly": "Squiggly"
+        case "Caret": isReplaceCaret ? TextEdit.replace.title : TextEdit.insert.title
         case "Text": "Note"
         case "FreeText": "Text Box"
         case "Ink": isSpline ? "Line" : "Drawing"
@@ -358,7 +371,9 @@ extension PDFAnnotation {
         switch subtypeName {
         case "Highlight": "highlighter"
         case "Underline": "underline"
-        case "StrikeOut": "strikethrough"
+        case "StrikeOut": replacingCaret != nil ? TextEdit.replace.systemImage : TextEdit.strikeOut.systemImage
+        case "Squiggly": UnderlineStyle.squigglySymbol
+        case "Caret": isReplaceCaret ? TextEdit.replace.systemImage : TextEdit.insert.systemImage
         case "Text": "note.text"
         case "FreeText": "textformat"
         case "Ink": isSpline ? PenStroke.line.systemImage : "scribble"

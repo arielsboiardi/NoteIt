@@ -218,7 +218,9 @@ struct AnnotatePalette: View {
         HStack(spacing: 6) {
             HStack(spacing: 2) {
                 ForEach(AnnotationTool.annotateTools) { tool in
-                    ToolButton(tool: tool, isActive: editor.tool == tool) { editor.toggle(tool) }
+                    ToolButton(tool: tool, systemImage: systemImage(for: tool), isActive: editor.tool == tool) {
+                        editor.toggle(tool)
+                    }
                 }
             }
 
@@ -259,26 +261,34 @@ struct AnnotatePalette: View {
 
             if styledTool == .ink {
                 PaletteDivider()
-                HStack(spacing: 2) {
-                    ForEach(PenStroke.allCases) { stroke in
-                        Button { editor.penStroke = stroke } label: {
-                            Image(systemName: stroke.systemImage)
-                                .font(.system(size: 17))
-                                .frame(width: 40, height: 40)
-                                .background(Circle().fill(editor.penStroke == stroke ? Theme.pressed : Color.clear))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(PressableStyle())
-                        .accessibilityLabel(stroke.title)
-                        .accessibilityAddTraits(editor.penStroke == stroke ? .isSelected : [])
-                    }
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                ChoiceButtons(choices: PenStroke.allCases.map { ($0, $0.title, $0.systemImage) },
+                              selection: $editor.penStroke)
+            }
+
+            if styledTool == .underline {
+                PaletteDivider()
+                ChoiceButtons(choices: UnderlineStyle.allCases.map { ($0, $0.title, $0.systemImage) },
+                              selection: $editor.underlineStyle)
+            }
+
+            if styledTool == .strikeOut {
+                PaletteDivider()
+                ChoiceButtons(choices: TextEdit.allCases.map { ($0, $0.title, $0.systemImage) },
+                              selection: $editor.textEdit)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .animation(.snappy(duration: 0.25), value: styledTool.usesWidth)
+    }
+
+    /// The Underline and Proofreading buttons show how the tool is set.
+    private func systemImage(for tool: AnnotationTool) -> String {
+        switch tool {
+        case .underline: editor.underlineStyle.systemImage
+        case .strikeOut: editor.textEdit.systemImage
+        default: tool.systemImage
+        }
     }
 
     /// With no tool picked, the colours show (and set) the highlighter's colour.
@@ -317,14 +327,39 @@ private struct PaletteDivider: View {
     }
 }
 
+/// Ways a tool can work (the Pen's strokes, the underline's styles...), one picked.
+private struct ChoiceButtons<Choice: Hashable>: View {
+    let choices: [(Choice, String, String)]
+    @Binding var selection: Choice
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(choices, id: \.0) { choice, title, systemImage in
+                Button { selection = choice } label: {
+                    Image(symbol: systemImage)
+                        .font(.system(size: 17))
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(selection == choice ? Theme.pressed : Color.clear))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(selection == choice ? .isSelected : [])
+            }
+        }
+        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+    }
+}
+
 private struct ToolButton: View {
     let tool: AnnotationTool
+    let systemImage: String
     let isActive: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: tool.systemImage)
+            Image(symbol: systemImage)
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(isActive ? Color.white : Color.primary)
                 .frame(width: 44, height: 44)

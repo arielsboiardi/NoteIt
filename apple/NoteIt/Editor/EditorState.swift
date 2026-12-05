@@ -140,6 +140,31 @@ final class EditorState: ObservableObject {
         didSet { if penStroke != oldValue { pdfView?.finishLine() } }
     }
 
+    /// Whether the Underline tool draws a straight line or a squiggly one.
+    @Published var underlineStyle: UnderlineStyle = .straight
+    /// What the Proofreading tool does: strike out, replace or insert text.
+    @Published var textEdit: TextEdit = .strikeOut {
+        didSet { if textEdit != oldValue { pdfView?.toolDidChange() } }
+    }
+
+    /// The kind of markup a text-markup tool makes now (the Underline tool's style).
+    func markupSubtype(for tool: AnnotationTool) -> PDFAnnotationSubtype? {
+        tool == .underline ? underlineStyle.subtype : tool.markupSubtype
+    }
+
+    /// The tool's title as it is set now: "Squiggly", "Replace Text"...
+    func title(for tool: AnnotationTool) -> String {
+        switch tool {
+        case .ink: penStroke == .line ? PenStroke.line.title : tool.title
+        case .underline: underlineStyle.title
+        case .strikeOut: textEdit.title
+        default: tool.title
+        }
+    }
+
+    /// The Proofreading tool placing carets: a click between two characters inserts text.
+    var insertsText: Bool { tool == .strikeOut && textEdit == .insert }
+
     @Published private var styles: [AnnotationTool: ToolStyle] =
         Dictionary(uniqueKeysWithValues: AnnotationTool.allCases.map { ($0, $0.defaultStyle) })
 
@@ -199,6 +224,9 @@ final class EditorState: ObservableObject {
 
     init(document: PDFDocument) {
         self.document = document
+        // Replace marks as one mark each: PDFKit doesn't read their /IRT link. (Not an
+        // edit: nothing is saved for it.)
+        ReplaceLinks.linkPairs(in: document)
         // Opacity, fills and missing outlines, as stored in NoteIt's keys (PDFKit doesn't
         // read them back on its own).
         for index in 0..<document.pageCount {
@@ -297,6 +325,13 @@ final class EditorState: ObservableObject {
         }
         mode = .annotate
         tool = (tool == newTool) ? .select : newTool
+    }
+
+    /// Picks an annotation tool, leaving it picked if it already is (choosing how it
+    /// works from its menu).
+    func pick(_ newTool: AnnotationTool) {
+        mode = .annotate
+        tool = newTool
     }
 
     // MARK: - Navigation
@@ -548,12 +583,14 @@ final class EditorState: ObservableObject {
         return edges
     }
 
-    /// Applies a markup to the current text selection (floating bar, menus).
-    func markupSelection(_ markupTool: AnnotationTool, color: MarkupColor? = nil) {
+    /// Applies a markup to the current text selection (floating bar, menus): `subtype`,
+    /// or the one the tool makes now.
+    func markupSelection(_ markupTool: AnnotationTool, subtype: PDFAnnotationSubtype? = nil,
+                         color: MarkupColor? = nil) {
         guard let selection = pdfView?.currentSelection,
               let text = selection.string,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        applyMarkup(markupTool, to: selection, color: color)
+        applyMarkup(markupTool, subtype: subtype ?? markupSubtype(for: markupTool), to: selection, color: color)
         pdfView?.clearSelection()
         hideTextBar()
     }
@@ -566,8 +603,16 @@ final class EditorState: ObservableObject {
 
     // MARK: - Creating annotations
 
-    func applyMarkup(_ markupTool: AnnotationTool, to selection: PDFSelection, color: MarkupColor? = nil) {
-        guard let subtype = markupTool.markupSubtype else { return }
+    /// Marks a selection with a markup tool: `subtype`, or as the tool is set now (the Text
+    /// Edits tool set to Replace strikes the text out and asks for the new text).
+    func applyMarkup(_ markupTool: AnnotationTool, subtype: PDFAnnotationSubtype? = nil, to selection: PDFSelection,
+                     color: MarkupColor? = nil) {
+        if subtype == nil, markupTool == .strikeOut, textEdit != .strikeOut {
+            if textEdit == .replace { replaceText(selection) }
+            return
+        }
+        guard let subtype = subtype ?? markupSubtype(for: markupTool) else { return }
+        let actionName = Self.markupTitle(subtype)
         var style = style(for: markupTool)
         if let color { style.color = color.platformColor }
         let items = AnnotationFactory.markup(subtype, for: selection, color: style.platformColor)
@@ -594,16 +639,57 @@ final class EditorState: ObservableObject {
             }
             let rects = TextLineGeometry.lineRects(for: combined, on: page)
             let notes = joining.map { note(of: $0) }.filter { !$0.isEmpty }
-            edit(keeper, actionName: markupTool.title) {
+            edit(keeper, actionName: actionName) {
                 AnnotationFactory.setLines(rects, of: $0)
                 $0.contents = notes.isEmpty ? nil : notes.joined(separator: "\n\n")
             }
             let others = joining.dropFirst().map { (page, $0) }
-            if !others.isEmpty { remove(others, actionName: markupTool.title) }
+            if !others.isEmpty { remove(others, actionName: actionName) }
             if let view = pdfView { view.annotationsChanged(on: page) }
         }
-        add(added, actionName: markupTool.title)
+        add(added, actionName: actionName)
         refreshOverlays()
+    }
+
+    private static func markupTitle(_ subtype: PDFAnnotationSubtype) -> String {
+        switch subtype {
+        case .underline: UnderlineStyle.straight.title
+        case .squiggly: UnderlineStyle.squiggly.title
+        case .strikeOut: TextEdit.strikeOut.title
+        default: AnnotationTool.highlight.title
+        }
+    }
+
+    /// Replace Text: strikes the selection out and opens the note of a caret at its end,
+    /// for the text that replaces it.
+    func replaceText(_ selection: PDFSelection) {
+        let style = style(for: .strikeOut)
+        let strikes = AnnotationFactory.markup(.strikeOut, for: selection, color: style.platformColor)
+        guard let (page, last) = strikes.last, let bounds = AnnotationFactory.replaceCaretBounds(after: last, on: page)
+        else { return }
+        strikes.forEach { style.apply(to: $0.1) }
+        let caret = AnnotationFactory.caret(bounds: bounds, replace: true, color: style.platformColor)
+        style.apply(to: caret)
+        // A selection over several pages: the strikeout beside the caret is its partner.
+        AnnotationFactory.link(last, to: caret)
+        add(strikes + [(page, caret)], actionName: TextEdit.replace.title)
+        selectedAnnotation = caret
+        noteEditingAnnotation = caret
+    }
+
+    /// Insert Text: a caret between the characters nearest `point` (page space), its note
+    /// open for the text to insert. False if there's no text there.
+    @discardableResult
+    func insertText(at point: CGPoint, on page: PDFPage) -> Bool {
+        guard let spot = AnnotationFactory.insertionPoint(near: point, on: page) else { return false }
+        let style = style(for: .insertText)
+        let caret = AnnotationFactory.caret(bounds: AnnotationFactory.caretBounds(at: spot.x, line: spot.line),
+                                            replace: false, color: style.platformColor)
+        style.apply(to: caret)
+        add([(page, caret)], actionName: TextEdit.insert.title)
+        selectedAnnotation = caret
+        noteEditingAnnotation = caret
+        return true
     }
 
     func addNote(at point: CGPoint, on page: PDFPage) {
@@ -794,22 +880,35 @@ final class EditorState: ObservableObject {
         }
     }
 
-    /// A sticky note left empty when its editor closes (e.g. placed, then cancelled) is removed.
+    /// A sticky note or a caret left empty when its editor closes (e.g. placed, then
+    /// cancelled) is removed; so is the strikeout of an empty Replace.
     func noteEditorClosed(for annotation: PDFAnnotation) {
-        if annotation.subtypeName == "Text", note(of: annotation).isEmpty, annotation.page != nil {
+        if annotation.subtypeName == "Text" || annotation.isCaret, note(of: annotation).isEmpty, annotation.page != nil {
             delete(annotation)
         }
     }
 
+    /// Deletes an annotation; both halves of a Replace mark go together.
     func delete(_ annotation: PDFAnnotation) {
         guard let page = annotation.page else { return }
-        remove([(page, annotation)], actionName: "Delete \(annotation.displayName)")
+        var items = [(page, annotation)]
+        if let partner = annotation.textEditPartner, let partnerPage = partner.page {
+            items.append((partnerPage, partner))
+        }
+        remove(items, actionName: "Delete \(annotation.displayName)")
     }
 
     /// A one-shot, undoable property change.
     func edit(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
         let before = AnnotationSnapshot(annotation)
         change(annotation)
+        // Another app's caret takes the size, place and colour it's shown with, so the
+        // drawing PDFKit saves for it is the one on screen.
+        if annotation.isCaret, let page = annotation.page {
+            annotation.bounds = AnnotationFactory.displayBounds(of: annotation, on: page)
+            // A recolour gives both halves the new colour itself.
+            if annotation.color == before.color { annotation.color = annotation.caretColor }
+        }
         annotation.refreshAppearance()
         annotation.modificationDate = Date()
         guard before != AnnotationSnapshot(annotation) else { return }
@@ -975,6 +1074,7 @@ final class EditorState: ObservableObject {
     func insertPages(fromData data: Data, at index: Int) throws -> Range<Int> {
         guard let source = PDFDocument(data: data) else { throw PageInsertError.notPDF }
         guard !source.isLocked else { throw PageInsertError.lockedData }
+        ReplaceLinks.linkPairs(in: source)
         return insertPages(from: [source], pages: nil, at: index, actionName: "Paste")
     }
 
@@ -1005,6 +1105,7 @@ final class EditorState: ObservableObject {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let source = PDFDocument(url: url) else { throw PageInsertError.unreadable(url) }
         guard !source.isLocked else { throw PageInsertError.locked(url) }
+        ReplaceLinks.linkPairs(in: source)
         return source
     }
 
@@ -1015,7 +1116,7 @@ final class EditorState: ObservableObject {
             guard let page = document.page(at: index)?.copy() as? PDFPage else { continue }
             copy.insert(page, at: copy.pageCount)
         }
-        return copy.pageCount > 0 ? copy.dataRepresentation() : nil
+        return copy.pageCount > 0 ? ReplaceLinks.standardData(of: copy) : nil
     }
 
     /// These pages, with their annotations, as a new document of their own.
@@ -1073,7 +1174,7 @@ final class EditorState: ObservableObject {
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
             let items = page.annotations
-                .filter(\.isUserAnnotation)
+                .filter(\.isListed)
                 .sorted { $0.bounds.maxY > $1.bounds.maxY }
                 .map { annotation in
                     AnnotationItem(annotation: annotation, pageIndex: index, text: Self.text(for: annotation, on: page))
@@ -1085,11 +1186,13 @@ final class EditorState: ObservableObject {
 
     var annotationCount: Int {
         (0..<document.pageCount).reduce(0) { count, index in
-            count + (document.page(at: index)?.annotations.filter(\.isUserAnnotation).count ?? 0)
+            count + (document.page(at: index)?.annotations.filter(\.isListed).count ?? 0)
         }
     }
 
     static func text(for annotation: PDFAnnotation, on page: PDFPage) -> String {
+        // A Replace: the text it replaces (the new text is its note).
+        if let struck = annotation.replacedText { return text(for: struck, on: page) }
         if annotation.isTextMarkup {
             // Read each marked line separately, so text outside the marked
             // part of the first and last lines isn't included.

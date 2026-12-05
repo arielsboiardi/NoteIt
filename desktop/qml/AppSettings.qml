@@ -35,6 +35,24 @@ QtObject {
     /// How the Pen draws: "freehand", or "line" (a smooth line through points placed one
     /// by one, which can be bent and reshaped later).
     property string penStroke: "freehand"
+    /// How the Underline tool marks text: "straight", or "squiggly" (a PDF Squiggly).
+    property string underlineStyle: "straight"
+    readonly property var underlineStyles: [
+        { id: "straight", title: qsTr("Underline"), icon: "underline" },
+        { id: "squiggly", title: qsTr("Squiggly"), icon: "underline-squiggly" }
+    ]
+    /// What the Proofreading tool does: proofreading marks, as Acrobat makes them.
+    /// "strikeOut" marks text for deletion; "replace" strikes it out and adds a caret with
+    /// the new text; "insert" puts a caret between two characters with the text to add.
+    property string textEdit: "strikeOut"
+    readonly property var textEdits: [
+        { id: "strikeOut", title: qsTr("Strikethrough"), icon: "strikethrough",
+          help: qsTr("select text to strike it out") },
+        { id: "replace", title: qsTr("Replace Text"), icon: "replace",
+          help: qsTr("select text, then type what replaces it") },
+        { id: "insert", title: qsTr("Insert Text"), icon: "caret",
+          help: qsTr("click between two characters, then type what to insert") }
+    ]
 
     readonly property var pageAppearances: [
         { id: "normal", title: qsTr("Normal"), paper: "#ffffff", ink: "#000000", canvas: "" },
@@ -82,6 +100,9 @@ QtObject {
         highlight: { color: "#ffd11a", width: 1, opacity: 1 },
         underline: { color: "#3385fa", width: 1, opacity: 1 },
         strikeOut: { color: "#eb3833", width: 1, opacity: 1 },
+        // The Proofreading tool's Insert Text has a colour of its own (Strikethrough and
+        // Replace Text share strikeOut's), as in the Apple app.
+        insertText: { color: "#3385fa", width: 1, opacity: 1 },
         ink: { color: "#3385fa", width: 2, opacity: 1, dash: "solid", arrows: "none" },
         note: { color: "#ffd11a", width: 1, opacity: 1 },
         area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5,
@@ -114,6 +135,8 @@ QtObject {
         property alias pageLayout: settings.pageLayout
         property alias showsMenuBar: settings.showsMenuBar
         property alias penStroke: settings.penStroke
+        property alias underlineStyle: settings.underlineStyle
+        property alias textEdit: settings.textEdit
         property alias autosave: settings.autosave
         property alias autoReload: settings.autoReload
         property alias loupeShape: settings.loupeShape

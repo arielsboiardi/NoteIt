@@ -470,7 +470,10 @@ ListView {
             width: pointer.areaRect.width * view.zoom + border.width
             height: pointer.areaRect.height * view.zoom + border.width
             // The fill at its own opacity, the outline at the opacity.
-            color: pointer.drawStyle.fill ? Qt.alpha(pointer.drawStyle.color, pointer.drawStyle.fillOpacity) : "transparent"
+            color: pointer.drawStyle.fill
+                   ? Qt.alpha(pointer.drawStyle.outline !== false && pointer.drawStyle.fillColor
+                              ? pointer.drawStyle.fillColor : pointer.drawStyle.color, pointer.drawStyle.fillOpacity)
+                   : "transparent"
             border.color: Qt.alpha(pointer.drawStyle.color, pointer.drawStyle.opacity)
             border.width: pointer.drawStyle.outline === false && pointer.drawStyle.fill ? 0
                           : Math.max(1, pointer.drawStyle.width * view.zoom)
@@ -492,11 +495,11 @@ ListView {
                        : Qt.ArrowCursor
 
             property bool overText: false
+            /// With the hand, over an annotation it can select.
+            property bool overAnnotation: false
             property bool selecting: false
             property int overLink: -1
             /// The link a press started on: released over it, it's followed.
-            /// With the hand, over an annotation it can select.
-            property bool overAnnotation: false
             property int pressedLink: -1
             /// The stroke being drawn with the pen, in page points.
             property var inkPoints: []
@@ -801,10 +804,10 @@ ListView {
             onExited: {
                 view.loupeAt = null
                 overText = false
+                overAnnotation = false
                 overLink = -1
                 view.linkHovered(-1, -1)
             }
-                overAnnotation = false
 
             onPositionChanged: mouse => {
                 const x = mouse.x / view.zoom
@@ -1043,7 +1046,8 @@ ListView {
                     view.select(pageView.page, view.document.addArea(pageView.page, areaRect, drawStyle.color,
                                                                   drawStyle.outline !== false || !drawStyle.fill ? drawStyle.width : 0,
                                                                   drawStyle.opacity, !!drawStyle.fill, drawStyle.fillOpacity,
-                                                                  drawStyle.dash || "solid"))
+                                                                  drawStyle.dash || "solid",
+                                                                  drawStyle.fillColor || ""))
                 inkPoints = []
                 drawingArea = false
                 areaRect = Qt.rect(0, 0, 0, 0)
@@ -1590,7 +1594,11 @@ ListView {
                     view.document.setAnnotationDash(s.page, s.id, tool.dash || "solid")
                     view.document.endChanges()
                 })
-                onFillChosen: filled => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, filled, tool.fillOpacity))
+                onFillChosen: filled => view.styleSelected(s => view.document.setAreaFill(s.page, s.id, filled, tool.fillOpacity,
+                                                                                            tool.fillColor || ""))
+                fillColor: item && item.fillColor ? String(item.fillColor) : ""
+                outlineColor: item ? item.color : "black"
+                onFillColorChosen: fill => view.styleSelected(s => view.document.setAreaFillColor(s.page, s.id, fill))
                 onWidthChosen: width => view.styleSelected(s => view.document.setAnnotationLineWidth(s.page, s.id, width))
                 onDashChosen: dash => view.styleSelected(s => view.document.setAnnotationDash(s.page, s.id, dash))
                 onOpacityChosen: opacity => view.styleSelected(s => view.document.setAnnotationOpacity(s.page, s.id, opacity))

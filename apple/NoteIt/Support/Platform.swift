@@ -147,6 +147,21 @@ extension PDFAnnotation {
     /// The annotation's (an area's outline), 0–1.
     var opacity: CGFloat { storedNumber(.noteItOpacity) ?? 1 }
     var isFilled: Bool { isArea && interiorColor != nil }
+    /// A filled area's fill colour, opaque (its opacity is `fillOpacity`).
+    var fillColor: PlatformColor? { isFilled ? interiorColor?.withAlphaComponent(1) : nil }
+    /// Whether the fill has the outline's colour, and so changes with it.
+    var fillFollowsOutline: Bool {
+        guard let fill = fillColor else { return true }
+        return Self.sameColor(fill, color)
+    }
+
+    static func sameColor(_ a: PlatformColor, _ b: PlatformColor) -> Bool {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ca = a.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+              let cb = b.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+              ca.count >= 3, cb.count >= 3 else { return false }
+        return (0..<3).allSatisfy { abs(ca[$0] - cb[$0]) < 0.004 }
+    }
     /// An area fill's own, 0–1. A fill made elsewhere is opaque.
     var fillOpacity: CGFloat { storedNumber(.noteItFillOpacity) ?? 1 }
     /// An area without an outline is filled only, with a line width of 0.
@@ -165,7 +180,10 @@ extension PDFAnnotation {
     func applyStoredStyle() {
         let base = color.withAlphaComponent(1)
         if abs(color.alphaValue - opacity) > 0.001 { color = base.withAlphaComponent(opacity) }
-        if isFilled { interiorColor = base.withAlphaComponent(fillOpacity) }
+        // The fill keeps its own colour (the file keeps that); only its opacity is put back.
+        if let fill = fillColor, abs((interiorColor?.alphaValue ?? 1) - fillOpacity) > 0.001 {
+            interiorColor = fill.withAlphaComponent(fillOpacity)
+        }
         if !hasOutline, border?.style != .dashed || border?.lineWidth != 0 { border = Self.noOutline }
     }
 
@@ -178,6 +196,22 @@ extension PDFAnnotation {
         return border
     }
 
+    /// The colour (an area's outline), opaque; a fill that had the old colour takes the new
+    /// one too, a fill of its own keeps it.
+    func setColor(_ newColor: PlatformColor) {
+        // Without an outline, the fill is all there is to colour.
+        let follows = fillFollowsOutline || !hasOutline
+        color = newColor.withAlphaComponent(color.alphaValue)
+        if follows, isFilled { interiorColor = newColor.withAlphaComponent(fillOpacity) }
+        applyStoredStyle()
+    }
+
+    /// An area's fill colour; nil: the outline's.
+    func setFillColor(_ fill: PlatformColor?) {
+        guard isFilled else { return }
+        interiorColor = (fill ?? color).withAlphaComponent(1).withAlphaComponent(fillOpacity)
+    }
+
     func setOpacity(_ value: CGFloat) {
         if value >= 0.999 {
             removeValue(forAnnotationKey: .noteItOpacity)
@@ -187,12 +221,12 @@ extension PDFAnnotation {
         applyStoredStyle()
     }
 
-    /// Fills an area with its colour at `fillOpacity`, or takes the
+    /// Fills an area at `fillOpacity` (in `fillColor`, or its own colour), or takes the
     /// fill away. An area keeps an outline or a fill: without an outline, it keeps its fill.
-    func setFill(_ filled: Bool, opacity fillOpacity: CGFloat) {
+    func setFill(_ filled: Bool, opacity fillOpacity: CGFloat, color fillColor: PlatformColor? = nil) {
         guard isArea, filled || hasOutline else { return }
         if filled {
-            interiorColor = color
+            interiorColor = (fillColor ?? self.fillColor ?? color).withAlphaComponent(1)
             setValue(NSNumber(value: Double(min(max(fillOpacity, 0), 1))), forAnnotationKey: .noteItFillOpacity)
         } else {
             interiorColor = nil
@@ -217,7 +251,8 @@ extension PDFAnnotation {
     }
 
     /// Puts back stored values as they were (for undo): applyStoredStyle() then draws them.
-    func restoreStyle(opacity: CGFloat, filled: Bool, fillOpacity: CGFloat, outlined: Bool) {
+    func restoreStyle(opacity: CGFloat, filled: Bool, fillOpacity: CGFloat, outlined: Bool,
+                      fillColor: PlatformColor? = nil) {
         if opacity >= 0.999 {
             removeValue(forAnnotationKey: .noteItOpacity)
         } else {
@@ -225,7 +260,7 @@ extension PDFAnnotation {
         }
         guard isArea else { return }
         if filled {
-            if interiorColor == nil { interiorColor = color }
+            interiorColor = (fillColor ?? interiorColor ?? color).withAlphaComponent(1)
             setValue(NSNumber(value: Double(fillOpacity)), forAnnotationKey: .noteItFillOpacity)
         } else {
             interiorColor = nil

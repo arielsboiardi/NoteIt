@@ -150,8 +150,9 @@ public:
         qreal width = 0;               ///< border or pen width, in points
         LineDash dash = LineDash::Solid;
         qreal opacity = 1;             ///< the annotation's (an area's outline), 0–1
-        bool filled = false;           ///< an area with a fill (in its colour)
+        bool filled = false;           ///< an area with a fill
         qreal fillOpacity = 1;         ///< the fill's own, 0–1
+        QColor fillColor;              ///< a filled area's fill colour (often its colour)
         QString contents;              ///< a note's text, or a comment on any annotation
         QDateTime modified;
         bool hidden = false;           ///< left out of the page's drawing
@@ -172,9 +173,10 @@ public:
     int addInk(int index, const QList<QList<QPointF>> &strokes, const QColor &color, qreal width,
                qreal opacity = 1, LineDash dash = LineDash::Solid);
     /// An outlined rectangle; the line is centred on `rect`. A filled one is filled with
-    /// its colour at `fillOpacity`.
+    /// `fillColor` (invalid: its colour) at `fillOpacity`.
     int addArea(int index, QRectF rect, const QColor &color, qreal width, qreal opacity = 1,
-                bool filled = false, qreal fillOpacity = 0.5, LineDash dash = LineDash::Solid);
+                bool filled = false, qreal fillOpacity = 0.5, LineDash dash = LineDash::Solid,
+                const QColor &fillColor = {});
     /// A Line: a smooth curve through `points` (two or more), closed into a loop or not.
     int addLine(int index, const QList<QPointF> &points, bool closed, const QColor &color, qreal width,
                 qreal opacity = 1, LineDash dash = LineDash::Solid);
@@ -185,8 +187,11 @@ public:
     bool setAnnotationWidth(int index, int id, qreal width);
     bool setAnnotationOpacity(int index, int id, qreal opacity);
     bool setAnnotationDash(int index, int id, LineDash dash);
-    /// Fills an area with its colour at `fillOpacity`, or takes the fill away.
-    bool setAreaFill(int index, int id, bool filled, qreal fillOpacity);
+    /// Fills an area at `fillOpacity`, or takes the fill away. A new fill is `fillColor`
+    /// (invalid: the area's colour); an existing one keeps its colour.
+    bool setAreaFill(int index, int id, bool filled, qreal fillOpacity, const QColor &fillColor = {});
+    /// A filled area's fill colour; invalid: the same as its outline.
+    bool setAreaFillColor(int index, int id, const QColor &fillColor);
     bool setAnnotationContents(int index, int id, const QString &text);
     /// Moves a note, ink or area annotation.
     bool moveAnnotation(int index, int id, QPointF delta);

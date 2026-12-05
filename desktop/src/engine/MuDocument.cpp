@@ -1022,15 +1022,20 @@ float fillOpacityOf(fz_context *ctx, pdf_annot *annot)
     return pdf_is_number(ctx, value) ? clampUnit(pdf_to_real(ctx, value)) : 1.f;
 }
 
-/// Fills an area with its colour, or takes the fill away.
-void putFill(fz_context *ctx, pdf_annot *annot, bool filled, float fillOpacity)
+/// Fills an area in `rgb` (or, when null, the fill it has, or its colour), or takes the
+/// fill away.
+void putFill(fz_context *ctx, pdf_annot *annot, bool filled, float fillOpacity, const float *rgb = nullptr)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
     if (filled) {
-        int n = 0;
-        float c[4] = {};
-        pdf_annot_color(ctx, annot, &n, c);
-        pdf_set_annot_interior_color(ctx, annot, n, c);
+        if (rgb) {
+            pdf_set_annot_interior_color(ctx, annot, 3, rgb);
+        } else if (!isFilled(ctx, annot)) {
+            int n = 0;
+            float c[4] = {};
+            pdf_annot_color(ctx, annot, &n, c);
+            pdf_set_annot_interior_color(ctx, annot, n, c);
+        }
         pdf_dict_puts_drop(ctx, obj, kFillOpacity, pdf_new_real(ctx, clampUnit(fillOpacity)));
     } else {
         pdf_dict_del(ctx, obj, PDF_NAME(IC));
@@ -1067,11 +1072,8 @@ bool appearanceStartsWith(fz_context *ctx, pdf_obj *obj, const char *mark)
 }
 
 /// The annotation's colour as RGB (black if it has none).
-void annotRgb(fz_context *ctx, pdf_annot *annot, float rgb[3], const float fallback[3])
+void toRgb(int n, const float c[4], float rgb[3], const float fallback[3])
 {
-    int n = 0;
-    float c[4] = {};
-    pdf_annot_color(ctx, annot, &n, c);
     if (n == 1)
         rgb[0] = rgb[1] = rgb[2] = c[0];
     else if (n == 3)
@@ -1081,6 +1083,39 @@ void annotRgb(fz_context *ctx, pdf_annot *annot, float rgb[3], const float fallb
             rgb[i] = (1 - c[i]) * (1 - c[3]);
     else
         rgb[0] = fallback[0], rgb[1] = fallback[1], rgb[2] = fallback[2];
+}
+
+void annotRgb(fz_context *ctx, pdf_annot *annot, float rgb[3], const float fallback[3])
+{
+    int n = 0;
+    float c[4] = {};
+    pdf_annot_color(ctx, annot, &n, c);
+    toRgb(n, c, rgb, fallback);
+}
+
+/// An area's fill colour (/IC), or `fallback`.
+void interiorRgb(fz_context *ctx, pdf_annot *annot, float rgb[3], const float fallback[3])
+{
+    int n = 0;
+    float c[4] = {};
+    pdf_annot_interior_color(ctx, annot, &n, c);
+    toRgb(n, c, rgb, fallback);
+}
+
+/// Whether a filled area's fill has its outline's colour, and so changes with it (as it
+/// does when there is no outline to see).
+bool fillFollowsOutline(fz_context *ctx, pdf_annot *annot)
+{
+    if (!isFilled(ctx, annot) || pdf_annot_border_width(ctx, annot) <= 0)
+        return true;
+    const float black[3] = {0, 0, 0};
+    float line[3], fill[3];
+    annotRgb(ctx, annot, line, black);
+    interiorRgb(ctx, annot, fill, line);
+    for (int i = 0; i < 3; ++i)
+        if (std::abs(line[i] - fill[i]) > 0.004f)
+            return false;
+    return true;
 }
 
 // ---- Areas: the same geometry as the Apple app --------------------------------------
@@ -1181,8 +1216,9 @@ void fixAreaFill(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
     const float opacity = opacityOf(ctx, annot);
     const float fill = fillOpacityOf(ctx, annot);
     const float black[3] = {0, 0, 0};
-    float c[3];
+    float c[3], f[3];
     annotRgb(ctx, annot, c, black);
+    interiorRgb(ctx, annot, f, c);
     const float width = pdf_annot_border_width(ctx, annot);
     const fz_rect rect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
     const fz_rect box = areaBox(ctx, annot);
@@ -1196,7 +1232,7 @@ void fixAreaFill(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
     {
         fz_append_string(ctx, buffer, kFilledAreaMark);
         fz_append_printf(ctx, buffer, "/Fill gs %g %g %g rg %g %g %g %g re f\n",
-                         c[0], c[1], c[2], box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+                         f[0], f[1], f[2], box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
         if (width > 0) {
             const std::vector<float> pattern = dashPattern(dashOf(ctx, annot), width);
             if (!pattern.empty())
@@ -1415,6 +1451,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         fz_rect rect = fz_empty_rect;
         float color[4] = {};
         int colorCount = 0;
+        float fillColor[4] = {};
+        int fillCount = 0;
         float width = 0;
         float opacity = 1, fillOpacity = 1;
         bool filled = false;
@@ -1444,6 +1482,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 }
                 opacity = opacityOf(ctx, annot);
                 filled = isArea(ctx, annot) && isFilled(ctx, annot);
+                if (filled)
+                    pdf_annot_interior_color(ctx, annot, &fillCount, fillColor);
                 fillOpacity = fillOpacityOf(ctx, annot);
                 modified = pdf_annot_modification_date(ctx, annot);
                 contents = pdf_annot_contents(ctx, annot);
@@ -1476,6 +1516,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             item.opacity = opacity;
             item.filled = filled;
             item.fillOpacity = fillOpacity;
+            if (filled)
+                item.fillColor = colorFrom(fillCount, fillColor);
             item.contents = QString::fromUtf8(contents);
             item.hidden = flags & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE);
             if (modified > 0)
@@ -1763,13 +1805,14 @@ int MuDocument::addInk(int index, const QList<QList<QPointF>> &strokes, const QC
 }
 
 int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width, qreal opacity,
-                        bool filled, qreal fillOpacity, LineDash dash)
+                        bool filled, qreal fillOpacity, LineDash dash, const QColor &fillColor)
 {
     if (rect.isEmpty())
         return 0;
     // The line is centred on `rect` (see "Areas" above).
     const fz_rect box = fzRect(rect, origin(index));
     const Rgb rgb = rgbOf(color);
+    const Rgb fill = rgbOf(fillColor.isValid() ? fillColor : color);
 
     int id = 0;
     editPage(index, "Mark Area", [&](fz_context *ctx, pdf_page *page) {
@@ -1781,7 +1824,7 @@ int MuDocument::addArea(int index, QRectF rect, const QColor &color, qreal width
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         putOpacity(ctx, annot, float(opacity));
         if (filled)
-            putFill(ctx, annot, true, float(fillOpacity));
+            putFill(ctx, annot, true, float(fillOpacity), fill.c);
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
         pdf_drop_annot(ctx, annot);
@@ -1853,10 +1896,11 @@ bool MuDocument::setAnnotationColor(int index, int id, const QColor &color)
 {
     const Rgb rgb = rgbOf(color);
     return editAnnotation(index, id, "Change Colour", [&](fz_context *ctx, pdf_annot *annot) {
+        // A fill in the old colour takes the new one too; a fill of its own keeps it.
+        const bool fillFollows = isArea(ctx, annot) && isFilled(ctx, annot) && fillFollowsOutline(ctx, annot);
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
-        // A fill takes the new colour too.
-        if (isArea(ctx, annot) && isFilled(ctx, annot))
-            putFill(ctx, annot, true, fillOpacityOf(ctx, annot));
+        if (fillFollows)
+            putFill(ctx, annot, true, fillOpacityOf(ctx, annot), rgb.c);
     });
 }
 
@@ -1875,11 +1919,31 @@ bool MuDocument::setAnnotationDash(int index, int id, LineDash dash)
     });
 }
 
-bool MuDocument::setAreaFill(int index, int id, bool filled, qreal fillOpacity)
+bool MuDocument::setAreaFill(int index, int id, bool filled, qreal fillOpacity, const QColor &fillColor)
 {
+    const Rgb rgb = rgbOf(fillColor);
     return editAnnotation(index, id, filled ? "Change Fill" : "Remove Fill", [&](fz_context *ctx, pdf_annot *annot) {
-        if (isArea(ctx, annot))
-            putFill(ctx, annot, filled, float(fillOpacity));
+        if (!isArea(ctx, annot))
+            return;
+        const bool adds = filled && !isFilled(ctx, annot) && fillColor.isValid();
+        putFill(ctx, annot, filled, float(fillOpacity), adds ? rgb.c : nullptr);
+    });
+}
+
+bool MuDocument::setAreaFillColor(int index, int id, const QColor &fillColor)
+{
+    return editAnnotation(index, id, "Change Fill Colour", [&](fz_context *ctx, pdf_annot *annot) {
+        if (!isArea(ctx, annot) || !isFilled(ctx, annot))
+            return;
+        float rgb[3];
+        if (fillColor.isValid()) {
+            const Rgb own = rgbOf(fillColor);
+            std::copy(own.c, own.c + 3, rgb);
+        } else {
+            const float black[3] = {0, 0, 0};
+            annotRgb(ctx, annot, rgb, black);
+        }
+        putFill(ctx, annot, true, fillOpacityOf(ctx, annot), rgb);
     });
 }
 

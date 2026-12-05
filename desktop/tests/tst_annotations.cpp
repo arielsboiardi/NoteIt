@@ -204,6 +204,7 @@ private slots:
     void readsOpacityFromTheAppleApp();
     void fillsWithoutOutline();
     void undoesFilledAreas();
+    void fillHasItsOwnColour();
 
     // The document as QML sees it
     void documentSavesByItself();
@@ -671,6 +672,54 @@ void AnnotationsTest::undoesFilledAreas()
     QCOMPARE(doc->annotations(0).size(), before + 1);
     QVERIFY(doc->undo());
     QCOMPARE(doc->annotations(0).size(), before);
+}
+
+void AnnotationsTest::fillHasItsOwnColour()
+{
+    auto doc = openCopy();
+    const QColor red(Qt::red), green(Qt::green);
+    // Drawn with a blue fill under a red outline.
+    const int id = doc->addArea(0, QRectF(100, 300, 100, 60), red, 2, 1, true, 0.5, MuDocument::LineDash::Solid, kBlue);
+    QVERIFY(id);
+    auto area = [&] {
+        for (const auto &a : doc->annotations(0))
+            if (a.id == id)
+                return a;
+        return MuDocument::Annotation{};
+    };
+    QVERIFY(near(area().color, red));
+    QVERIFY(near(area().fillColor, kBlue));
+
+    // A new outline colour leaves a fill of its own alone.
+    QVERIFY(doc->setAnnotationColor(0, id, green));
+    QVERIFY(near(area().fillColor, kBlue));
+
+    // Linked to the outline again, it follows the next colour change.
+    QVERIFY(doc->setAreaFillColor(0, id, QColor()));
+    QCOMPARE(doc->undoName(), QStringLiteral("Change Fill Colour"));
+    QVERIFY(near(area().fillColor, green));
+    QVERIFY(doc->setAnnotationColor(0, id, red));
+    QVERIFY(near(area().fillColor, red));
+
+    // Its own colour again, saved and read back.
+    QVERIFY(doc->setAreaFillColor(0, id, kBlue));
+    QString error;
+    QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    bool found = false;
+    for (const auto &a : reopen()->annotations(0)) {
+        if (a.id != id)
+            continue;
+        found = true;
+        QVERIFY(near(a.color, red));
+        QVERIFY(near(a.fillColor, kBlue));
+        QVERIFY(qAbs(a.fillOpacity - 0.5) < 0.01);
+    }
+    QVERIFY(found);
+
+    // The fill is drawn in its own colour: the middle of the area is a blue tint.
+    const QImage page = doc->render(0, 1, &error);
+    const QColor middle = page.pixelColor(150, 330);
+    QVERIFY2(middle.blue() > middle.red() + 40, qPrintable(middle.name()));
 }
 
 void AnnotationsTest::undoesAndRedoes()

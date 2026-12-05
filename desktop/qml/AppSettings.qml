@@ -82,7 +82,8 @@ QtObject {
         strikeOut: { color: "#eb3833", width: 1, opacity: 1 },
         ink: { color: "#3385fa", width: 2, opacity: 1, dash: "solid" },
         note: { color: "#ffd11a", width: 1, opacity: 1 },
-        area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5 }
+        area: { color: "#eb3833", width: 2, opacity: 1, dash: "solid", outline: true, fill: false, fillOpacity: 0.5,
+                fillColor: "" }
     })
 
     function toolStyle(tool) {
@@ -102,8 +103,8 @@ QtObject {
     property Settings store: Settings {
         property alias sidebarWidth: settings.sidebarWidth
         property alias handSelectsText: settings.handSelectsText
-        property alias toolStyles: settings.toolStylesJson
         property alias handSelectsAnnotations: settings.handSelectsAnnotations
+        property alias toolStyles: settings.toolStylesJson
         property alias pageAppearance: settings.pageAppearance
         property alias lastPageAppearance: settings.lastPageAppearance
         property alias pageLayout: settings.pageLayout

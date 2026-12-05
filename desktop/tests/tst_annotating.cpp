@@ -74,6 +74,7 @@ private slots:
     void barRecolours();
     void markColourCarriesOpacity();
     void barStylesArea();
+    void barColoursFill();
     void areaToolFills();
     void deleteKeyDeletes();
     void touchingHighlightsJoin();
@@ -369,7 +370,6 @@ void AnnotatingTest::selectToolSelects()
     QVERIFY(!bar->isVisible());
 }
 
-void AnnotatingTest::dragMovesDrawing()
 void AnnotatingTest::handSelectsAnnotations()
 {
     selectTool(QStringLiteral("hand"));
@@ -393,6 +393,7 @@ void AnnotatingTest::handSelectsAnnotations()
     QCOMPARE(selectedId(), 0);
 }
 
+void AnnotatingTest::dragMovesDrawing()
 {
     const int ink = annotations(0)[2].toMap()["id"].toInt();
     const QVariantMap before = annotation(ink);
@@ -569,6 +570,48 @@ void AnnotatingTest::barStylesArea()
     QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 1) < 0.01);
     QCOMPARE(annotation(area)["dash"].toString(), QStringLiteral("solid"));
     QCOMPARE(annotation(area)["lineWidth"].toReal(), 2.0);
+}
+
+void AnnotatingTest::barColoursFill()
+{
+    const int area = selectedId();
+    QVERIFY(area > 0);
+    auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
+    QTRY_VERIFY(bar->isVisible());
+    QQuickItem *styleButton = findItem(bar, QStringLiteral("annotationAreaStyle"));
+    QQuickItem *parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
+    QVERIFY(parts);
+
+    // Filled: the fill's colour row, linked to the outline.
+    click(findItem(parts, QStringLiteral("fill")));
+    QTRY_VERIFY(annotation(area)["filled"].toBool());
+    QVERIFY(!annotation(area)["fillColor"].isValid());
+    QQuickItem *same = findItem(parts, QStringLiteral("fillSameAsOutline"));
+    QTRY_VERIFY(same->isVisible());
+    QVERIFY(same->property("active").toBool());
+
+    // A fill of its own colour, kept when the outline's changes.
+    // Below the window's bottom edge here (the panel opens downwards): pressed directly.
+    QMetaObject::invokeMethod(findItem(parts, QStringLiteral("fill-yellow")), "clicked");
+    QCOMPARE(m_document->undoName(), QStringLiteral("Change Fill Colour"));
+    QCOMPARE(annotation(area)["fillColor"].value<QColor>().name(), QStringLiteral("#ffd11a"));
+    QVERIFY(!same->property("active").toBool());
+    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
+    click(findItem(bar, QStringLiteral("annotationColor-green")));
+    QVERIFY(qAbs(annotation(area)["color"].value<QColor>().greenF() - QColor(QStringLiteral("#4dcc59")).greenF()) < 0.01);
+    QCOMPARE(annotation(area)["fillColor"].value<QColor>().name(), QStringLiteral("#ffd11a"));
+
+    // Linked again.
+    parts = openPanel(styleButton, QStringLiteral("annotationAreaPanel"), [this](QQuickItem *item) { click(item); });
+    // Below the window's bottom edge here (the panel opens downwards): pressed directly.
+    QMetaObject::invokeMethod(findItem(parts, QStringLiteral("fillSameAsOutline")), "clicked");
+    QVERIFY(!annotation(area)["fillColor"].isValid());
+    closePanel(styleButton, QStringLiteral("annotationAreaPanel"));
+
+    m_pages->forceActiveFocus();
+    for (int i = 0; i < 4; ++i)
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+    QVERIFY(!annotation(area)["filled"].toBool());
 }
 
 void AnnotatingTest::areaToolFills()

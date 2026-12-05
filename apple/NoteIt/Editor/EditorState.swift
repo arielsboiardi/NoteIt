@@ -848,6 +848,7 @@ struct AnnotationSnapshot: Equatable {
     let opacity: CGFloat
     let filled: Bool
     let fillOpacity: CGFloat
+    let fillColor: PlatformColor?
     let outlined: Bool
     let dash: LineDash
 
@@ -862,6 +863,7 @@ struct AnnotationSnapshot: Equatable {
         opacity = annotation.opacity
         filled = annotation.isFilled
         fillOpacity = annotation.fillOpacity
+        fillColor = annotation.fillColor
         outlined = annotation.hasOutline
         dash = annotation.lineDash
     }
@@ -871,7 +873,8 @@ struct AnnotationSnapshot: Equatable {
         if let quadPoints { annotation.quadrilateralPoints = quadPoints.map { NSValue(pdfPoint: $0) } }
         annotation.color = color
         annotation.contents = contents
-        annotation.restoreStyle(opacity: opacity, filled: filled, fillOpacity: fillOpacity, outlined: outlined)
+        annotation.restoreStyle(opacity: opacity, filled: filled, fillOpacity: fillOpacity, outlined: outlined,
+                                fillColor: fillColor)
         if annotation.supportsWidth && outlined { annotation.setLineWidth(lineWidth, dash: dash) }
         if let splinePoints { AnnotationFactory.setSpline(splinePoints, closed: splineClosed, of: annotation) }
         annotation.applyStoredStyle()

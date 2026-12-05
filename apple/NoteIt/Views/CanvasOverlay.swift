@@ -325,7 +325,7 @@ private struct AnnotationBar: View {
             ColorDots(selection: annotation.supportsWidth ? annotation.color.withAlphaComponent(1) : annotation.color,
                       size: 15, allowsOpacity: !annotation.supportsWidth) { color in
                 editor.edit(annotation, actionName: "Change Color") {
-                    $0.color = color.withAlphaComponent(1)
+                    $0.setColor(color.withAlphaComponent(1))
                     if !$0.supportsWidth { $0.setOpacity(color.alphaValue) }
                     $0.applyStoredStyle()
                 }
@@ -499,6 +499,8 @@ private struct AnnotationAreaParts: View {
             opacity: Double(annotation.opacity),
             // Not filled yet: the Area tool's fill opacity.
             fillOpacity: annotation.isFilled ? Double(annotation.fillOpacity) : tool.fillOpacity,
+            fillColor: annotation.fillFollowsOutline ? nil : annotation.fillColor,
+            outlineColor: annotation.color.withAlphaComponent(1),
             onOutline: { outlined in
                 editor.edit(annotation, actionName: outlined ? "Add Outline" : "Remove Outline") {
                     $0.setOutline(outlined, width: tool.width, dash: tool.dash)
@@ -506,7 +508,7 @@ private struct AnnotationAreaParts: View {
             },
             onFill: { filled in
                 editor.edit(annotation, actionName: filled ? "Add Fill" : "Remove Fill") {
-                    $0.setFill(filled, opacity: tool.fillOpacity)
+                    $0.setFill(filled, opacity: tool.fillOpacity, color: tool.fillColor)
                 }
             },
             onWidth: { width in
@@ -520,6 +522,9 @@ private struct AnnotationAreaParts: View {
             },
             onFillOpacity: { opacity in
                 editor.edit(annotation, actionName: "Change Fill") { $0.setFill(true, opacity: opacity) }
+            },
+            onFillColor: { fill in
+                editor.edit(annotation, actionName: "Change Fill Colour") { $0.setFillColor(fill) }
             })
     }
 }

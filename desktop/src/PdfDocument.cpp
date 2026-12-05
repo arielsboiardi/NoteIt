@@ -531,6 +531,12 @@ QVariantList PdfDocument::annotations(int page) const
         item.insert(QStringLiteral("opacity"), a.opacity);
         item.insert(QStringLiteral("filled"), a.filled);
         item.insert(QStringLiteral("fillOpacity"), a.fillOpacity);
+        // Only a fill of its own colour: otherwise it's the area's colour.
+        const bool ownFill = a.filled && a.fillColor.isValid() && a.width > 0
+            && (std::abs(a.fillColor.redF() - a.color.redF()) > 0.004
+                || std::abs(a.fillColor.greenF() - a.color.greenF()) > 0.004
+                || std::abs(a.fillColor.blueF() - a.color.blueF()) > 0.004);
+        item.insert(QStringLiteral("fillColor"), ownFill ? QVariant(a.fillColor) : QVariant());
         item.insert(QStringLiteral("hidden"), a.hidden);
         QVariantList linePoints;
         for (const QPointF &p : a.linePoints)
@@ -730,10 +736,10 @@ QVariantList PdfDocument::splineMidpoints(const QVariantList &points, bool close
 }
 
 int PdfDocument::addArea(int page, QRectF rect, const QColor &color, qreal lineWidth, qreal opacity,
-                         bool filled, qreal fillOpacity, const QString &dash)
+                         bool filled, qreal fillOpacity, const QString &dash, const QColor &fillColor)
 {
     const int id = engine() ? m_doc->addArea(page, rect.normalized(), color, lineWidth, opacity, filled, fillOpacity,
-                                             dashFrom(dash))
+                                             dashFrom(dash), fillColor)
                             : 0;
     if (id)
         edited(page);
@@ -772,9 +778,17 @@ bool PdfDocument::setAnnotationDash(int page, int id, const QString &dash)
     return ok;
 }
 
-bool PdfDocument::setAreaFill(int page, int id, bool filled, qreal fillOpacity)
+bool PdfDocument::setAreaFill(int page, int id, bool filled, qreal fillOpacity, const QColor &fillColor)
 {
-    const bool ok = engine() && m_doc->setAreaFill(page, id, filled, fillOpacity);
+    const bool ok = engine() && m_doc->setAreaFill(page, id, filled, fillOpacity, fillColor);
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+bool PdfDocument::setAreaFillColor(int page, int id, const QColor &fillColor)
+{
+    const bool ok = engine() && m_doc->setAreaFillColor(page, id, fillColor);
     if (ok)
         edited(page);
     return ok;

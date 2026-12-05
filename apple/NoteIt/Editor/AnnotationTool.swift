@@ -131,6 +131,8 @@ struct ToolStyle: Equatable {
     var outline = true
     var fill = false
     var fillOpacity: Double = 0.5
+    /// The fill's own colour; nil: the same as `color`, and changing with it.
+    var fillColor: PlatformColor?
     var dash = LineDash.solid
 
     init(_ preset: MarkupColor, width: CGFloat) {
@@ -150,7 +152,7 @@ struct ToolStyle: Equatable {
         annotation.setOpacity(opacity)
         if dash != .solid { annotation.setLineDash(dash) }
         guard annotation.isArea else { return }
-        if fill { annotation.setFill(true, opacity: fillOpacity) }
+        if fill { annotation.setFill(true, opacity: fillOpacity, color: fillColor) }
         if fill && !outline { annotation.setOutline(false, width: width) }
     }
 }

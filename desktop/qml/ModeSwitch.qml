@@ -211,6 +211,9 @@ Item {
                                     onDashChosen: dash => modeSwitch.chooseAreaStyle({ dash: dash })
                                     onOpacityChosen: opacity => modeSwitch.chooseAreaStyle({ opacity: opacity })
                                     onFillOpacityChosen: opacity => modeSwitch.chooseAreaStyle({ fillOpacity: opacity })
+                                    fillColor: areaSplit.style.fillColor || ""
+                                    outlineColor: areaSplit.style.color
+                                    onFillColorChosen: fill => modeSwitch.chooseAreaStyle({ fillColor: fill })
                                 }
                             }
                         }

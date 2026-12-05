@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 
 /// A line's thickness (presets or any value), dashes and opacity: for a drawing, a Line or
@@ -86,12 +87,16 @@ struct AreaParts: View {
     var dash: LineDash
     var opacity: Double
     var fillOpacity: Double
+    /// The fill's own colour; nil: the outline's.
+    var fillColor: PlatformColor?
+    var outlineColor: PlatformColor
     var onOutline: (Bool) -> Void
     var onFill: (Bool) -> Void
     var onWidth: (CGFloat) -> Void
     var onDash: (LineDash) -> Void
     var onOpacity: (Double) -> Void
     var onFillOpacity: (Double) -> Void
+    var onFillColor: (PlatformColor?) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -114,6 +119,19 @@ struct AreaParts: View {
             }
             if filled {
                 Text("Fill").font(.system(size: 12, weight: .semibold))
+                // Its own colour only beside an outline; alone, the main colour is its colour.
+                if outlined {
+                    SectionLabel("Colour")
+                    HStack(spacing: 6) {
+                        Button { onFillColor(nil) } label: { Image(systemName: "link").frame(width: 20) }
+                            .buttonStyle(.chrome(active: fillColor == nil))
+                            .help("Same as the outline")
+                        ColorDots(selection: fillColor ?? outlineColor, size: 15) { picked in
+                            let opaque = picked.withAlphaComponent(1)
+                            onFillColor(PDFAnnotation.sameColor(opaque, outlineColor) ? nil : opaque)
+                        }
+                    }
+                }
                 SectionLabel("Opacity")
                 PercentSlider(value: fillOpacity, onCommit: onFillOpacity)
             }

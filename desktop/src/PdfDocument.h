@@ -156,9 +156,11 @@ public:
     /// `dash`: "solid", "dashed" or "dotted".
     Q_INVOKABLE int addInk(int page, const QVariantList &strokes, const QColor &color, qreal lineWidth,
                            qreal opacity = 1, const QString &dash = {});
-    /// A filled area is filled with its colour at `fillOpacity`; `opacity` is the outline's.
+    /// A filled area is filled with `fillColor` (invalid: its colour) at `fillOpacity`;
+    /// `opacity` is the outline's.
     Q_INVOKABLE int addArea(int page, QRectF rect, const QColor &color, qreal lineWidth, qreal opacity = 1,
-                            bool filled = false, qreal fillOpacity = 0.5, const QString &dash = {});
+                            bool filled = false, qreal fillOpacity = 0.5, const QString &dash = {},
+                            const QColor &fillColor = {});
     /// A Line: a smooth curve through `points` (two or more), closed into a loop or not.
     Q_INVOKABLE int addLine(int page, const QVariantList &points, bool closed, const QColor &color, qreal lineWidth,
                             qreal opacity = 1, const QString &dash = {});
@@ -173,8 +175,11 @@ public:
     Q_INVOKABLE bool setAnnotationLineWidth(int page, int id, qreal lineWidth);
     Q_INVOKABLE bool setAnnotationOpacity(int page, int id, qreal opacity);
     Q_INVOKABLE bool setAnnotationDash(int page, int id, const QString &dash);
-    /// Fills an area with its colour at `fillOpacity`, or takes the fill away.
-    Q_INVOKABLE bool setAreaFill(int page, int id, bool filled, qreal fillOpacity);
+    /// Fills an area at `fillOpacity`, or takes the fill away. A new fill is `fillColor`
+    /// (invalid: the area's colour); an existing one keeps its colour.
+    Q_INVOKABLE bool setAreaFill(int page, int id, bool filled, qreal fillOpacity, const QColor &fillColor = {});
+    /// A filled area's fill colour; invalid: the same as its outline.
+    Q_INVOKABLE bool setAreaFillColor(int page, int id, const QColor &fillColor);
     Q_INVOKABLE bool setAnnotationContents(int page, int id, const QString &text);
     Q_INVOKABLE bool moveAnnotation(int page, int id, qreal dx, qreal dy);
     Q_INVOKABLE bool setAreaRect(int page, int id, QRectF rect);

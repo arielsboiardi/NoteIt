@@ -327,6 +327,8 @@ private struct StylePopover: View {
                 var updated = style
                 updated.color = color.withAlphaComponent(1)
                 if allowsOpacity { updated.opacity = Double(color.alphaValue) }
+                // Without an outline, the fill is all there is to colour.
+                if tool == .area && !updated.outline { updated.fillColor = nil }
                 editor.setStyle(updated, for: tool)
             }
         }
@@ -360,12 +362,14 @@ private struct AreaToolButton: View {
                     outlined: style.outline, filled: style.fill,
                     width: style.width, dash: style.dash,
                     opacity: style.opacity, fillOpacity: style.fillOpacity,
+                    fillColor: style.fillColor, outlineColor: style.color,
                     onOutline: { on in change { $0.outline = on } },
                     onFill: { on in change { $0.fill = on } },
                     onWidth: { width in change { $0.width = width } },
                     onDash: { dash in change { $0.dash = dash } },
                     onOpacity: { opacity in change { $0.opacity = opacity } },
-                    onFillOpacity: { opacity in change { $0.fillOpacity = opacity } })
+                    onFillOpacity: { opacity in change { $0.fillOpacity = opacity } },
+                    onFillColor: { fill in change { $0.fillColor = fill } })
                     .padding(14)
             }
         }

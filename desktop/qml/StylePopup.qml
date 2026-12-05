@@ -68,7 +68,7 @@ Popup {
                     }
                     background: null
                     onClicked: AppSettings.setToolStyle(popup.tool, popup.allowsOpacity
-                        ? { color: modelData.color, opacity: 1 } : { color: modelData.color })
+                        ? { color: modelData.color, opacity: 1 } : popup.unlinkedFill({ color: modelData.color }))
                 }
             }
             ColorWell {
@@ -82,8 +82,15 @@ Popup {
                 }
                 onChosen: color => AppSettings.setToolStyle(popup.tool, popup.allowsOpacity
                     ? { color: Qt.rgba(color.r, color.g, color.b, 1).toString(), opacity: color.a }
-                    : { color: Qt.rgba(color.r, color.g, color.b, 1).toString() })
+                    : popup.unlinkedFill({ color: Qt.rgba(color.r, color.g, color.b, 1).toString() }))
             }
         }
+    }
+
+    /// An area without an outline: the colour is its fill's too.
+    function unlinkedFill(changes) {
+        if (tool === "area" && style.outline === false)
+            changes.fillColor = ""
+        return changes
     }
 }

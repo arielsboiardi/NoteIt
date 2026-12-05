@@ -240,7 +240,7 @@ private struct AnnotationRow: View {
                 .frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 if item.annotation.isArea {
-                    AreaPreview(annotation: item.annotation)
+                    AreaPreview(annotation: item.annotation, revision: editor.revision)
                 } else {
                     Label(item.annotation.displayName, systemImage: item.annotation.systemImage)
                         .font(.system(size: 12))
@@ -318,6 +318,9 @@ private struct CommentField: View {
 /// What an area annotation outlines, rendered from the page (without its outline).
 private struct AreaPreview: View {
     let annotation: PDFAnnotation
+    /// The document's revision: the annotation itself is the same object after a move or
+    /// a style change, so this is what tells the preview to render again.
+    let revision: Int
     @State private var image: CGImage?
 
     private static let maxSize = CGSize(width: 260, height: 180)
@@ -340,8 +343,8 @@ private struct AreaPreview: View {
         .clipShape(RoundedRectangle(cornerRadius: 3))
         .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.separator))
         .accessibilityLabel(annotation.displayName)
-        // Re-render when the area moves or the page changes underneath it.
-        .task(id: "\(region)-\(annotation.page.map { ObjectIdentifier($0).hashValue } ?? 0)") {
+        // Re-render after any change: the area moved or restyled, or the page under it.
+        .task(id: "\(revision)-\(region)-\(annotation.page.map { ObjectIdentifier($0).hashValue } ?? 0)") {
             guard let page = annotation.page else { return }
             let scale: CGFloat = 3 // pixels per point: sharp on Retina, room to spare
             image = PageRenderer.image(of: page, region: region,

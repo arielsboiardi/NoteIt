@@ -678,6 +678,7 @@ final class AnnotatingPDFView: PDFView {
         let style = editor.style(for: .area)
         if let preview = areaPreview { page.removeAnnotation(preview) }
         let preview = AnnotationFactory.area(rect, color: style.platformColor, width: style.width)
+        style.apply(to: preview) // its fill, dashes and opacity, as it will be drawn
         page.addAnnotation(preview)
         areaPreview = preview
     }

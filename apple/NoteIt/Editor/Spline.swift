@@ -124,14 +124,16 @@ enum Spline {
         let distance = hypot(dx, dy)
         guard distance > 0.001 else { return [] }
         let ux = dx / distance, uy = dy / distance
-        let back = length, side = length * tan(.pi / 6)
+        let back = length, side = length * arrowSpread
         return [CGPoint(x: tip.x - back * ux - side * uy, y: tip.y - back * uy + side * ux),
                 tip,
                 CGPoint(x: tip.x - back * ux + side * uy, y: tip.y - back * uy - side * ux)]
     }
 
-    /// How far an arrowhead reaches back along a line `width` wide.
+    /// How far an arrowhead reaches back along a line `width` wide: three times the width,
+    /// as PDFKit draws a Line's /OpenArrow. Each wing spreads `arrowSpread` of that to the side.
     static func arrowLength(width: CGFloat) -> CGFloat { max(3 * width, 3) }
+    static let arrowSpread: CGFloat = 0.5
 
     /// The strokes that draw a Line: the curve, then an arrowhead at each end that has one
     /// (an open Line only).

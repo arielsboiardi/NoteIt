@@ -33,12 +33,14 @@ enum ReplaceLinks {
         var names = Set<String>()
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
-            let pairs = document.documentRef?.page(at: index + 1).map { filePairs(on: page, in: $0) } ?? []
+            // Paired before carets are renamed: the match reads their /NM.
+            let pairs = document.documentRef?.page(at: index + 1).map { filePairs(among: page.annotations, in: $0) } ?? []
             for caret in page.annotations where caret.isCaret {
                 name(caret, avoiding: &names)
             }
             for (strike, caret) in pairs {
-                strike.setValue(caret.annotationName, forAnnotationKey: .noteItReplacedBy)
+                guard let id = caret.annotationName else { continue }
+                strike.setValue(id, forAnnotationKey: .noteItReplacedBy)
             }
         }
     }
@@ -77,15 +79,19 @@ enum ReplaceLinks {
         return id
     }
 
-    /// The Replace pairs on `page`, as `filePage` (the same page, read by Core Graphics)
-    /// links them: the strikeout whose /IRT is the caret object itself.
+    /// The Replace pairs among `annotations` (PDFKit's for a page), as `filePage` (the
+    /// same page, read by Core Graphics) links them: the strikeout whose /IRT is the caret
+    /// object itself.
     ///
-    /// PDFKit doesn't say which file object an annotation came from, so they're matched by
-    /// place: the file's k-th annotation of a subtype in /Annots is PDFKit's k-th of that
-    /// subtype on the page, and must have the same /Rect. Anything that doesn't line up
-    /// that way (PDFKit left an annotation out, or a strikeout points elsewhere) is left
-    /// unpaired rather than risk pairing the wrong marks. A caret pairs with one strikeout.
-    private static func filePairs(on page: PDFPage, in filePage: CGPDFPage) -> [(PDFAnnotation, PDFAnnotation)] {
+    /// PDFKit doesn't say which file object an annotation came from, so each object is
+    /// matched to the annotation that agrees with it on what PDFKit reads of both: subtype,
+    /// /Rect, /Contents and /NM. Only annotations alike in all of those are told apart by
+    /// their order (the k-th such object in /Annots is PDFKit's k-th), and those are
+    /// interchangeable in everything the app shows or saves of a pair. If PDFKit's
+    /// /Contents reads differently, an object is matched by /Rect alone, and only when no
+    /// other object of its subtype has that rect. Anything else is left unpaired rather
+    /// than risk pairing the wrong marks. A caret pairs with one strikeout.
+    static func filePairs(among annotations: [PDFAnnotation], in filePage: CGPDFPage) -> [(PDFAnnotation, PDFAnnotation)] {
         guard let pageDictionary = filePage.dictionary else { return [] }
         var array: CGPDFArrayRef?
         guard CGPDFDictionaryGetArray(pageDictionary, "Annots", &array), let annots = array else { return [] }
@@ -97,17 +103,32 @@ enum ReplaceLinks {
             guard CGPDFArrayGetDictionary(annots, i, &entry), let entry, let subtype = name(entry, "Subtype") else { continue }
             fileBySubtype[subtype, default: []].append(entry)
         }
+
+        func close(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5 && abs(a.maxX - b.maxX) < 0.5 && abs(a.maxY - b.maxY) < 0.5
+        }
+        func normalized(_ text: String?) -> String {
+            (text ?? "").replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        }
         func annotation(for object: CGPDFDictionaryRef) -> PDFAnnotation? {
             guard let subtype = name(object, "Subtype"), let objects = fileBySubtype[subtype],
-                  let k = objects.firstIndex(of: object), let rect = rect(object) else { return nil }
-            let kit = page.annotations.filter { $0.subtypeName == subtype }
-            guard kit.count == objects.count else { return nil }
-            let candidate = kit[k]
-            let b = candidate.bounds
-            guard abs(b.minX - rect.minX) < 0.5, abs(b.minY - rect.minY) < 0.5,
-                  abs(b.maxX - rect.maxX) < 0.5, abs(b.maxY - rect.maxY) < 0.5 else { return nil }
-            return candidate
+                  let bounds = rect(object) else { return nil }
+            let kit = annotations.filter { $0.subtypeName == subtype }
+            let contents = normalized(text(object, "Contents")), nm = text(object, "NM")
+            // Alike in subtype, /Rect, /Contents and /NM: matched in order.
+            let alike = objects.filter {
+                rect($0).map { close($0, bounds) } == true && normalized(text($0, "Contents")) == contents && text($0, "NM") == nm
+            }
+            let agreeing = kit.filter {
+                close($0.bounds, bounds) && normalized($0.contents) == contents && $0.annotationName == nm
+            }
+            if agreeing.count == alike.count, let k = alike.firstIndex(of: object) { return agreeing[k] }
+            // By /Rect alone, if it's the only one with that rect.
+            let sameRect = objects.filter { rect($0).map { close($0, bounds) } == true }
+            let kitSameRect = kit.filter { close($0.bounds, bounds) }
+            return sameRect.count == 1 && kitSameRect.count == 1 ? kitSameRect[0] : nil
         }
+
         var pairs: [(PDFAnnotation, PDFAnnotation)] = []
         var paired = Set<ObjectIdentifier>()
         for strike in fileBySubtype["StrikeOut"] ?? [] where name(strike, "RT") == "Group" {
@@ -115,7 +136,9 @@ enum ReplaceLinks {
             guard CGPDFDictionaryGetDictionary(strike, "IRT", &target), let caret = target,
                   name(caret, "Subtype") == "Caret",
                   let strikeAnnotation = annotation(for: strike), let caretAnnotation = annotation(for: caret),
+                  !paired.contains(ObjectIdentifier(strikeAnnotation)),
                   !paired.contains(ObjectIdentifier(caretAnnotation)) else { continue }
+            paired.insert(ObjectIdentifier(strikeAnnotation))
             paired.insert(ObjectIdentifier(caretAnnotation))
             pairs.append((strikeAnnotation, caretAnnotation))
         }
@@ -126,6 +149,12 @@ enum ReplaceLinks {
         var value: UnsafePointer<CChar>?
         guard CGPDFDictionaryGetName(dictionary, key, &value), let value else { return nil }
         return String(cString: value)
+    }
+
+    private static func text(_ dictionary: CGPDFDictionaryRef, _ key: String) -> String? {
+        var value: CGPDFStringRef?
+        guard CGPDFDictionaryGetString(dictionary, key, &value), let value else { return nil }
+        return CGPDFStringCopyTextString(value) as String?
     }
 
     private static func rect(_ dictionary: CGPDFDictionaryRef) -> CGRect? {

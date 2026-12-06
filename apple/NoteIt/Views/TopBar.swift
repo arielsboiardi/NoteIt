@@ -52,7 +52,14 @@ struct TopBar: View {
                         .padding(.leading, 8)
                         .padding(.trailing, 4)
                 }
+
+                // After a jump, until reading goes on (⌘[ and ⌘] work all the time).
+                if editor.showsHistoryButtons {
+                    HistoryButtons(editor: editor)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: editor.showsHistoryButtons)
             .padding(.horizontal, Self.islandInset)
             .frame(height: Self.islandHeight)
             .fixedSize()
@@ -340,6 +347,24 @@ private struct ColourPopover: View {
         }
         let style = editor.style(for: target.tool)
         return allowsOpacity ? style.platformColor : style.color
+    }
+}
+
+/// Back and Forward: to the pages left by jumps (links, outline, thumbnails, search).
+private struct HistoryButtons: View {
+    @ObservedObject var editor: EditorState
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { editor.goBack() } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(.chrome)
+                .disabled(!editor.canGoBack)
+                .help("Back (⌘[)")
+            Button { editor.goForward() } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(.chrome)
+                .disabled(!editor.canGoForward)
+                .help("Forward (⌘])")
+        }
     }
 }
 

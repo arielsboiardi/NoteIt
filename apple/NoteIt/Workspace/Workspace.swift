@@ -105,7 +105,7 @@ final class Workspace: ObservableObject {
             document.onReloadRequest = { [weak self] in self?.reload($0) }
             document.onMoved = { [weak self] in self?.documentMoved($0) }
             // Its view is created when shown: go to the page once it is.
-            DispatchQueue.main.async { document.editor.go(toPage: page) }
+            DispatchQueue.main.async { document.editor.go(toPage: page, recordsHistory: false) }
             documents[index] = document
             if wasSelected { selection = .document(document.id) }
         } catch {

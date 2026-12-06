@@ -14,6 +14,9 @@ pages.
   where it was last read, drag and drop.
 - **Toolbar islands:** sidebar and page overview buttons, page number; View/Annotate
   switch with the tools; page layout and zoom. They drop details as the window narrows.
+- **Back and Forward** through page jumps (links, outline, thumbnails, search, the page
+  number): buttons beside the page number after a jump, until you read on; always
+  Alt+Left / Alt+Right (⌘[ / ⌘] on macOS), the View menu and a mouse's side buttons.
 - **Sidebar:** page thumbnails, outline, annotations (by page; click one to go to it,
   edit its note in place, right-click to delete), search (Ctrl+F; results with context).
   Drag its edge to resize, narrow it to close.

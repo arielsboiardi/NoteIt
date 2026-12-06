@@ -54,6 +54,7 @@ private slots:
     void interfaceShowsHomeThenDocument();
     void outlineClickJumps();
     void reopensWhereItWasRead();
+    void backAndForward();
     void searchFromKeyboard();
     void modeAndToolSwitching();
     void pageColours();
@@ -369,6 +370,53 @@ void WorkspaceTest::reopensWhereItWasRead()
     const QVariantMap map = position.toMap();
     QCOMPARE(map.value(QStringLiteral("page")).toInt(), 5);
     QVERIFY2(qAbs(map.value(QStringLiteral("y")).toDouble() - 300) < 2, qPrintable(map.value(QStringLiteral("y")).toString()));
+}
+
+void WorkspaceTest::backAndForward()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("positionShown").toBool());
+    QQuickItem *pages = view();
+    // Laid out by a Repeater: search the item tree, not the window's object children.
+    const std::function<QQuickItem *(QQuickItem *)> find = [&find](QQuickItem *item) -> QQuickItem * {
+        if (item->objectName() == QLatin1String("backButton"))
+            return item;
+        for (QQuickItem *child : item->childItems()) {
+            if (QQuickItem *found = find(child))
+                return found;
+        }
+        return nullptr;
+    };
+    QQuickItem *back = find(m_window->contentItem());
+    QVERIFY(back);
+    QVERIFY(!pages->property("canGoBack").toBool());
+    QVERIFY(!back->isVisible());
+
+    // Jumps are steps; Back and Forward walk them, and the buttons show.
+    QMetaObject::invokeMethod(pages, "jumpTo", Q_ARG(QVariant, 7), Q_ARG(QVariant, QVariant()));
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 7);
+    QVERIFY(pages->property("canGoBack").toBool());
+    QTRY_VERIFY(back->isVisible());
+    QMetaObject::invokeMethod(pages, "jumpTo", Q_ARG(QVariant, 3), Q_ARG(QVariant, QVariant()));
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 3);
+    QMetaObject::invokeMethod(pages, "goBack");
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 7);
+    QVERIFY(pages->property("canGoForward").toBool());
+    QMetaObject::invokeMethod(pages, "goForward");
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 3);
+
+    // Plain scrolling isn't a step: Back goes to the page before the last jump.
+    pages->setProperty("contentY", pages->property("contentY").toReal() + 30);
+    QVERIFY(back->isVisible()); // just after the jump
+    pages->setProperty("lastHistoryStep", 0); // as if a while ago
+    pages->setProperty("contentY", pages->property("contentY").toReal() + 30);
+    QTRY_VERIFY(!back->isVisible());
+
+    // The shortcut still works with the buttons hidden.
+    pages->forceActiveFocus();
+    QTest::keyClick(m_window, Platform::isMac() ? Qt::Key_BracketLeft : Qt::Key_Left,
+                    Platform::isMac() ? Qt::ControlModifier : Qt::AltModifier);
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 7);
 }
 
 void WorkspaceTest::searchFromKeyboard()

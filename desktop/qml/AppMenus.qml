@@ -72,6 +72,9 @@ QtObject {
             MenuItem { action: appMenus.actions.sidebar }
             MenuItem { action: appMenus.actions.overview }
             MenuSeparator {}
+            MenuItem { action: appMenus.actions.back }
+            MenuItem { action: appMenus.actions.forward }
+            MenuSeparator {}
             MenuItem { action: appMenus.actions.hand }
             MenuItem { action: appMenus.actions.loupe }
             MenuItem { action: appMenus.actions.pageColours }

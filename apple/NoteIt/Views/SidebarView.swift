@@ -171,7 +171,7 @@ private struct OutlineRow: View {
             .onHover { hovering = $0 }
             .onTapGesture {
                 if let destination = node.destination {
-                    editor.pdfView?.go(to: destination)
+                    editor.go(to: destination)
                     didNavigate()
                 }
             }

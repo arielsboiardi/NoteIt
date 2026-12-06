@@ -137,7 +137,7 @@ Item {
                 thumbWidth: thumbnails.thumbWidth
                 selected: thumbnails.current === cell.index
             }
-            TapHandler { onTapped: thumbnails.view.goTo(cell.index) }
+            TapHandler { onTapped: thumbnails.view.jumpTo(cell.index) }
         }
     }
 
@@ -219,7 +219,7 @@ Item {
                 TapHandler {
                     onTapped: {
                         if (row.page >= 0)
-                            outlinePanel.view.goTo(row.page, row.targetY)
+                            outlinePanel.view.jumpTo(row.page, row.targetY)
                         else if (row.hasChildren)
                             outlinePanel.document.outline.toggle(row.index)
                     }
@@ -256,7 +256,7 @@ Item {
         }
 
         function reveal(page, item) {
-            view.goTo(page, Math.max(0, item.y - 80))
+            view.jumpTo(page, Math.max(0, item.y - 80))
             view.select(page, item.id)
         }
 
@@ -571,7 +571,7 @@ Item {
             if (index < 0)
                 return
             const where = search.location(index)
-            view.goTo(where.page, Math.max(0, where.top - 60))
+            view.jumpTo(where.page, Math.max(0, where.top - 60))
             results.positionViewAtIndex(index, ListView.Contain)
         }
 

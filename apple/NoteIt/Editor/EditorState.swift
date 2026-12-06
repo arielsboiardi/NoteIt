@@ -311,13 +311,23 @@ final class EditorState: ObservableObject {
 
     var pageCount: Int { document.pageCount }
 
-    func go(toPage index: Int) {
+    /// Goes to a page. A jump the user asked for is a step Back can undo; going back to
+    /// where a document was (reloading it) isn't.
+    func go(toPage index: Int, recordsHistory: Bool = true) {
         guard let page = document.page(at: index) else { return }
+        if recordsHistory { recordJump(to: page) }
         pdfView?.go(to: page)
+    }
+
+    /// Goes to an outline entry or a link's destination.
+    func go(to destination: PDFDestination) {
+        recordJump(to: destination.page)
+        pdfView?.go(to: destination)
     }
 
     func reveal(_ annotation: PDFAnnotation) {
         guard let page = annotation.page else { return }
+        recordJump(to: page)
         pdfView?.go(to: annotation.bounds.insetBy(dx: -40, dy: -80), on: page)
         selectedAnnotation = annotation
     }
@@ -354,6 +364,7 @@ final class EditorState: ObservableObject {
     }
 
     func show(_ result: PDFSelection) {
+        recordJump(to: result.pages.first)
         pdfView?.setCurrentSelection(result, animate: true)
         pdfView?.go(to: result)
     }
@@ -414,6 +425,84 @@ final class EditorState: ObservableObject {
         refreshOverlays()
     }
 
+    // MARK: - Back and Forward
+    // Jumps (links, outline, thumbnails, search, the page number, the annotation list)
+    // are kept as pages to go back to; scrolling and zooming aren't. The bar's Back and
+    // Forward buttons show after a jump and hide once reading goes on (a scroll a little
+    // later, or a while without one); ⌘[ and ⌘] work all the same.
+
+    private var backPages: [PDFPage] = []
+    private var forwardPages: [PDFPage] = []
+    @Published private(set) var canGoBack = false
+    @Published private(set) var canGoForward = false
+    @Published private(set) var showsHistoryButtons = false
+    private var lastHistoryStep = Date.distantPast
+    private var hideHistoryButtonsWork: DispatchWorkItem?
+    private static let historyLimit = 100
+    /// Scrolling within this long of a jump is the jump's own (or settling after it).
+    private static let historyScrollGrace: TimeInterval = 2
+    private static let historyButtonsTimeout: TimeInterval = 20
+
+    /// Called before a jump to `target`: the page being left becomes a step back.
+    func recordJump(to target: PDFPage?) {
+        guard let target, let from = pdfView?.currentPage, from != target else { return }
+        if backPages.last != from { backPages.append(from) }
+        if backPages.count > Self.historyLimit { backPages.removeFirst(backPages.count - Self.historyLimit) }
+        forwardPages.removeAll()
+        historyDidStep()
+    }
+
+    func goBack() {
+        guard let page = Self.popPage(of: document, from: &backPages) else { return refreshHistoryState() }
+        if let current = pdfView?.currentPage, current != page { forwardPages.append(current) }
+        pdfView?.go(to: page)
+        historyDidStep()
+    }
+
+    func goForward() {
+        guard let page = Self.popPage(of: document, from: &forwardPages) else { return refreshHistoryState() }
+        if let current = pdfView?.currentPage, current != page { backPages.append(current) }
+        pdfView?.go(to: page)
+        historyDidStep()
+    }
+
+    /// The last page of `pages` still in `document` (deleted pages are skipped).
+    private static func popPage(of document: PDFDocument, from pages: inout [PDFPage]) -> PDFPage? {
+        while let page = pages.popLast() {
+            if page.document === document, document.index(for: page) < document.pageCount { return page }
+        }
+        return nil
+    }
+
+    private func refreshHistoryState() {
+        let isInDocument: (PDFPage) -> Bool = { [document] in $0.document === document }
+        backPages.removeAll { !isInDocument($0) }
+        forwardPages.removeAll { !isInDocument($0) }
+        if canGoBack != !backPages.isEmpty { canGoBack = !backPages.isEmpty }
+        if canGoForward != !forwardPages.isEmpty { canGoForward = !forwardPages.isEmpty }
+        if !canGoBack && !canGoForward { setShowsHistoryButtons(false) }
+    }
+
+    private func historyDidStep() {
+        refreshHistoryState()
+        lastHistoryStep = Date()
+        setShowsHistoryButtons(canGoBack || canGoForward)
+        hideHistoryButtonsWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.setShowsHistoryButtons(false) }
+        hideHistoryButtonsWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.historyButtonsTimeout, execute: work)
+    }
+
+    /// Reading goes on after a jump: the buttons step aside.
+    private func historyNoteScroll() {
+        guard showsHistoryButtons, Date().timeIntervalSince(lastHistoryStep) > Self.historyScrollGrace else { return }
+        setShowsHistoryButtons(false)
+    }
+
+    private func setShowsHistoryButtons(_ shows: Bool) {
+        if showsHistoryButtons != shows { showsHistoryButtons = shows }
+    }
+
     // MARK: - Reading position
 
     /// Called by the view as it lays out: the first time it can scroll, it goes to where
@@ -447,6 +536,7 @@ final class EditorState: ObservableObject {
 
     private func didScroll() {
         scheduleReadingPositionSave()
+        historyNoteScroll()
         pdfView?.refreshLoupe()
         if previewLink != nil {
             pdfView?.cancelLinkHover()

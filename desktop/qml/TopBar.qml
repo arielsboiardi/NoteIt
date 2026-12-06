@@ -47,6 +47,22 @@ Item {
             document: topBar.document
             showCount: topBar.density === "regular"
         }
+        // After a jump, until reading goes on (the shortcuts work all the time).
+        ChromeButton {
+            objectName: "backButton"
+            visible: topBar.view.showsHistoryButtons
+            iconName: "chevron-left"
+            enabled: topBar.view.canGoBack
+            tip: Shortcuts.tip(qsTr("Back"), Shortcuts.back)
+            onClicked: topBar.view.goBack()
+        }
+        ChromeButton {
+            visible: topBar.view.showsHistoryButtons
+            iconName: "chevron-right"
+            enabled: topBar.view.canGoForward
+            tip: Shortcuts.tip(qsTr("Forward"), Shortcuts.forward)
+            onClicked: topBar.view.goForward()
+        }
     }
 
     // ---- Middle -----------------------------------------------------------------
@@ -220,7 +236,7 @@ Item {
             onAccepted: {
                 const page = parseInt(text) - 1
                 if (page >= 0 && page < field.document.pageCount)
-                    field.view.goTo(page)
+                    field.view.jumpTo(page)
                 text = Qt.binding(() => String(field.view.currentPage + 1))
                 field.view.forceActiveFocus()
             }

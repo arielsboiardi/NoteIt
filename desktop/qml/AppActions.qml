@@ -167,6 +167,18 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.pane.overviewVisible = !actions.pane.overviewVisible
     }
+    property Action back: Action {
+        text: qsTr("Back")
+        shortcut: Shortcuts.back
+        enabled: actions.hasDocument && actions.view.canGoBack
+        onTriggered: actions.view.goBack()
+    }
+    property Action forward: Action {
+        text: qsTr("Forward")
+        shortcut: Shortcuts.forward
+        enabled: actions.hasDocument && actions.view.canGoForward
+        onTriggered: actions.view.goForward()
+    }
     property Action hand: Action {
         text: qsTr("Hand Tool")
         checkable: true

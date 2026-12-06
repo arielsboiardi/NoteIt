@@ -1226,7 +1226,7 @@ ListView {
         if (link.uri !== "")
             Qt.openUrlExternally(link.uri)
         else
-            goTo(link.page, link.targetY)
+            jumpTo(link.page, link.targetY)
     }
 
     /// The link being hovered ({ page, index }), shown in a preview after a short pause.
@@ -1279,7 +1279,11 @@ ListView {
             ? view.linkAnchor.y + view.linkAnchor.height + 6
             : Math.max(view.chromeInset, view.linkAnchor.y - height - 6)
     }
-    onContentYChanged: if (hoveredLink) linkHovered(-1, -1)
+    onContentYChanged: {
+        if (hoveredLink)
+            linkHovered(-1, -1)
+        historyNoteScroll()
+    }
 
     // ---- Loupe --------------------------------------------------------------------
     // A magnified view of the page centred on the pointer. The page is drawn once at the
@@ -2322,6 +2326,92 @@ ListView {
         const maxY = Math.max(minY, originY + contentHeight + bottomMargin - height)
         contentY = Math.max(minY, Math.min(maxY, item.y + offset - chromeInset - 8))
         currentPageFallback = page
+    }
+
+    // ---- Back and Forward ---------------------------------------------------------
+    // Jumps (links, outline, thumbnails, search, the page number, the annotation list,
+    // the page overview) are kept as pages to go back to; scrolling and zooming aren't.
+    // The bar's Back and Forward buttons show after a jump and hide once reading goes on
+    // (a scroll a little later, or a while without one); the shortcuts work all the same.
+
+    property var backPages: []
+    property var forwardPages: []
+    readonly property bool canGoBack: backPages.length > 0
+    readonly property bool canGoForward: forwardPages.length > 0
+    property bool showsHistoryButtons: false
+    property real lastHistoryStep: 0
+    readonly property int historyLimit: 100
+    /// Scrolling within this long of a jump (ms) is the jump's own, or settling after it.
+    readonly property int historyScrollGrace: 2000
+
+    /// A jump the user asked for: the page left becomes a step back.
+    function jumpTo(page, y) {
+        if (page < 0 || page >= pageCount)
+            return
+        const from = currentPage
+        if (page !== from) {
+            const back = backPages.slice()
+            if (back[back.length - 1] !== from)
+                back.push(from)
+            backPages = back.slice(-historyLimit)
+            forwardPages = []
+        }
+        goTo(page, y)
+        historyDidStep()
+    }
+
+    function goBack() { stepHistory(true) }
+    function goForward() { stepHistory(false) }
+
+    function stepHistory(back) {
+        const from = (back ? backPages : forwardPages).slice()
+        const to = (back ? forwardPages : backPages).slice()
+        let page = -1
+        while (from.length > 0 && (page < 0 || page >= pageCount))
+            page = from.pop()
+        if (page < 0 || page >= pageCount) {
+            if (back) backPages = from; else forwardPages = from
+            return
+        }
+        if (currentPage !== page)
+            to.push(currentPage)
+        if (back) { backPages = from; forwardPages = to } else { forwardPages = from; backPages = to }
+        goTo(page)
+        historyDidStep()
+    }
+
+    function historyDidStep() {
+        lastHistoryStep = Date.now()
+        showsHistoryButtons = canGoBack || canGoForward
+        historyButtonsTimer.restart()
+    }
+
+    Timer {
+        id: historyButtonsTimer
+        interval: 20000
+        onTriggered: view.showsHistoryButtons = false
+    }
+    /// Reading goes on after a jump: the buttons step aside.
+    function historyNoteScroll() {
+        if (showsHistoryButtons && Date.now() - lastHistoryStep > historyScrollGrace)
+            showsHistoryButtons = false
+    }
+
+    // Pages moved, added or removed: the numbers kept no longer name the same pages.
+    Connections {
+        target: view.document
+        function onLayoutChanged() { view.clearHistory() }
+    }
+    function clearHistory() {
+        backPages = []
+        forwardPages = []
+        showsHistoryButtons = false
+    }
+
+    // A mouse's back and forward buttons, as in a browser.
+    TapHandler {
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton
+        onTapped: (eventPoint, button) => button === Qt.BackButton ? view.goBack() : view.goForward()
     }
 
     /// Where the reading is: the page and the point on it just below the toolbar, as

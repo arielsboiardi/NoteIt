@@ -35,6 +35,13 @@ struct AnnotationCommands: Commands {
                 #endif
             Button("Page Overview") { editor?.showsPageOverview.toggle() }
                 .keyboardShortcut("g", modifiers: [.command, .option])
+            Divider()
+            Button("Back") { editor?.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!(editor?.canGoBack ?? false))
+            Button("Forward") { editor?.goForward() }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(!(editor?.canGoForward ?? false))
             #if os(macOS)
             Divider()
             Button("Hand Tool") { editor?.toggle(.hand) }

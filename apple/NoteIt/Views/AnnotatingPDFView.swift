@@ -209,6 +209,7 @@ final class AnnotatingPDFView: PDFView {
             UIApplication.shared.open(url)
             #endif
         } else if let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination {
+            editor?.recordJump(to: destination.page)
             go(to: destination)
         } else if let action = link.action {
             perform(action)
@@ -1027,6 +1028,15 @@ final class AnnotatingPDFView: PDFView {
             editor?.hideTextBar()
         }
         window?.invalidateCursorRects(for: self)
+    }
+
+    /// A mouse's back and forward buttons step through the jumps, as in a browser.
+    override func otherMouseDown(with event: NSEvent) {
+        switch event.buttonNumber {
+        case 3: editor?.goBack()
+        case 4: editor?.goForward()
+        default: super.otherMouseDown(with: event)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

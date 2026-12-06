@@ -25,7 +25,7 @@ Built with SwiftUI and Apple's PDFKit. Annotations are saved as standard PDF ann
 - Standard PDF annotations, autosave, undo/redo, password-protected PDFs
 
 Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–6 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
-⌥⌘G page overview, ⌘+ / ⌘− / ⌘0 zoom.
+⌥⌘G page overview, ⌘[ / ⌘] back and forward through page jumps, ⌘+ / ⌘− / ⌘0 zoom.
 
 ## How it compares
 
@@ -58,6 +58,7 @@ corrections are welcome.
 | Insert or merge pages                     |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
 | Reloads when the file changes on disk     |           ✅           |    —    |       —        |     —      |  ✅   |       ✅        |          —          |
 | Reopens a file where you left off         |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
+| Back and forward through page jumps       |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
 | macOS, iPadOS, Windows and Linux          |           ✅           |   Mac   |  Mac, Windows  | Mac, iPad  | Mac  | Linux, Windows | Mac, Windows, Linux |
 
 ## Build

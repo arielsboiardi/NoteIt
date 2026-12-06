@@ -23,6 +23,10 @@ final class Workspace: ObservableObject {
 
     private let sessionKey = "openTabs"
     private let activeKey = "activeTab"
+    /// False until the last session's tabs are back. A file opened from the Finder at
+    /// launch arrives before that, and saving the session then would replace the saved
+    /// tabs with that one file.
+    private var sessionRestored = false
 
     var activeDocument: OpenDocument? {
         guard case .document(let id) = selection else { return nil }
@@ -217,6 +221,7 @@ final class Workspace: ObservableObject {
 
     /// Remembers the open tabs so they come back at the next launch.
     func persistSession() {
+        guard sessionRestored else { return }
         // Untitled tabs have no file to come back to.
         let bookmarks = documents.compactMap { $0.url.flatMap { RecentStore.bookmark(for: $0) } }
         UserDefaults.standard.set(bookmarks, forKey: sessionKey)
@@ -224,9 +229,14 @@ final class Workspace: ObservableObject {
     }
 
     func restoreSession() {
+        guard !sessionRestored else { return }
         let bookmarks = UserDefaults.standard.array(forKey: sessionKey) as? [Data] ?? []
         let activePath = UserDefaults.standard.string(forKey: activeKey)
         let earlierAlert = alertMessage
+        // Files opened from the Finder at launch: they go after the restored tabs, and
+        // the last one stays in front.
+        let openedAtLaunch = documents
+        let selectedAtLaunch = selection
         for bookmark in bookmarks {
             var stale = false
             guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope],
@@ -235,11 +245,16 @@ final class Workspace: ObservableObject {
         }
         // Files that vanished since last time aren't worth an alert at launch.
         alertMessage = earlierAlert
-        if let activePath, let active = documents.first(where: { $0.url?.path == activePath }) {
+        documents = documents.filter { document in !openedAtLaunch.contains { $0 === document } } + openedAtLaunch
+        if !openedAtLaunch.isEmpty {
+            selection = selectedAtLaunch
+        } else if let activePath, let active = documents.first(where: { $0.url?.path == activePath }) {
             selection = .document(active.id)
         } else {
             selection = .home
         }
+        sessionRestored = true
+        persistSession()
     }
 }
 #endif

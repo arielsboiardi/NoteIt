@@ -87,6 +87,55 @@ final class ReplaceLinksTests: XCTestCase {
         XCTAssertTrue(second.isListed)
     }
 
+    // MARK: Edge cases
+
+    /// The repo's file of Replace marks that are easy to read wrongly, which the desktop
+    /// app's tests read too (desktop/tests/data/make-fixtures.sh says what each page has).
+    private static let edgeCases = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("desktop/tests/data/replace-edge-cases.pdf")
+
+    /// Each page's marks by note, with their partner's note ("" for none), as read.
+    private static let edgeCasePairs: [[String: String]] = [
+        ["Strike A": "REPLACE ALPHA", "REPLACE ALPHA": "Strike A",
+         "Strike B": "REPLACE BETA", "REPLACE BETA": "Strike B"],
+        ["Strike C": "REPLACE CHARLIE", "REPLACE CHARLIE": "Strike C",
+         "Strike D": "REPLACE DELTA", "REPLACE DELTA": "Strike D"],
+        ["Strike E": "REPLACE ECHO", "REPLACE ECHO": "Strike E"],
+        ["Strike F": "REPLACE FOXTROT", "REPLACE FOXTROT": "Strike F"],
+        ["Strike G1": "REPLACE GOLF", "Strike G2": "", "REPLACE GOLF": "Strike G1"],
+        ["ORPHAN INSERT": "", "Ordinary strikeout": "", "Wrong target type": "",
+         "Cross-page target": "", "Not a caret": ""],
+    ]
+
+    /// Every case read as the desktop app reads it; carets given names unique in the
+    /// document; and after saving, each pair's strikeout linked to its caret on its page.
+    func testEdgeCasesReadAndSaveAsExpected() throws {
+        let document = try XCTUnwrap(PDFDocument(url: Self.edgeCases), "missing \(Self.edgeCases.path)")
+        ReplaceLinks.linkPairs(in: document)
+        XCTAssertEqual(document.pageCount, Self.edgeCasePairs.count)
+        var names: [String] = []
+        for index in 0..<document.pageCount {
+            let annotations = try XCTUnwrap(document.page(at: index)?.annotations)
+            var found: [String: String] = [:]
+            for annotation in annotations {
+                found[annotation.contents ?? ""] = annotation.textEditPartner?.contents ?? ""
+                if annotation.isCaret, let name = annotation.annotationName { names.append(name) }
+            }
+            XCTAssertEqual(found, Self.edgeCasePairs[index], "page \(index + 1)")
+        }
+        XCTAssertEqual(Set(names).count, names.count, "caret names unique in the document")
+
+        let links = try Self.savedLinks(in: XCTUnwrap(ReplaceLinks.standardData(of: document)))
+        for (index, pairs) in Self.edgeCasePairs.enumerated() {
+            for (strike, caret) in pairs where strike.hasPrefix("Strike") && !caret.isEmpty {
+                XCTAssertTrue(links.contains {
+                    $0.page == index + 1 && $0.strikeNote == strike && $0.caretPage == index + 1 && $0.caretNote == caret
+                }, "saved: \(strike) → \(caret) on page \(index + 1)")
+            }
+        }
+    }
+
     // MARK: Copying pages
 
     /// A page duplicated within its document (as Duplicate or Paste does) brings its

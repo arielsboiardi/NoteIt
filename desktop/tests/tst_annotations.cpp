@@ -37,6 +37,9 @@ const QString kAppleOpacity = QStringLiteral(NOTEIT_TEST_DATA "/apple-opacity.pd
 // Six text boxes as the Apple app saves them (see make-fixtures.sh), their top-left
 // corners at x = 100 and y = 100, 160, 300, 380, 440 and 500.
 const QString kAppleTextBoxes = QStringLiteral(NOTEIT_TEST_DATA "/apple-textboxes.pdf");
+// Replace marks that are easy to read wrongly (see make-fixtures.sh), shared with the
+// Apple app's tests.
+const QString kReplaceEdgeCases = QStringLiteral(NOTEIT_TEST_DATA "/replace-edge-cases.pdf");
 const QColor kYellow = QColor::fromRgbF(1, 0.82f, 0.10f);
 const QColor kBlue = QColor::fromRgbF(0.20f, 0.52f, 0.98f);
 
@@ -257,6 +260,7 @@ private slots:
     void readsReplaceFromOtherApps();
     void othersCaretsTakeOurSize();
     void caretPairsWithOneStrikeout();
+    void readsReplaceEdgeCases();
     void documentMakesTextEdits();
     void savesAndReopens();
     void savedFileHasNoAuthor();
@@ -716,6 +720,38 @@ void AnnotationsTest::caretPairsWithOneStrikeout()
     QCOMPARE(list[0].partner, list[2].id);
     QCOMPARE(list[1].partner, 0);
     QCOMPARE(list[2].partner, list[0].id);
+}
+
+void AnnotationsTest::readsReplaceEdgeCases()
+{
+    QString error;
+    auto doc = MuDocument::open(kReplaceEdgeCases, &error);
+    QVERIFY2(doc, qPrintable(error));
+    QCOMPARE(doc->pageCount(), 6);
+    // Each page's marks by note, with their partner's note ("" for none).
+    const QList<QMap<QString, QString>> expected = {
+        {{"Strike A", "REPLACE ALPHA"}, {"REPLACE ALPHA", "Strike A"},
+         {"Strike B", "REPLACE BETA"}, {"REPLACE BETA", "Strike B"}},
+        {{"Strike C", "REPLACE CHARLIE"}, {"REPLACE CHARLIE", "Strike C"},
+         {"Strike D", "REPLACE DELTA"}, {"REPLACE DELTA", "Strike D"}},
+        {{"Strike E", "REPLACE ECHO"}, {"REPLACE ECHO", "Strike E"}},
+        {{"Strike F", "REPLACE FOXTROT"}, {"REPLACE FOXTROT", "Strike F"}},
+        {{"Strike G1", "REPLACE GOLF"}, {"Strike G2", ""}, {"REPLACE GOLF", "Strike G1"}},
+        {{"ORPHAN INSERT", ""}, {"Ordinary strikeout", ""}, {"Wrong target type", ""},
+         {"Cross-page target", ""}, {"Not a caret", ""}},
+    };
+    for (int page = 0; page < 6; ++page) {
+        const auto list = doc->annotations(page);
+        QMap<QString, QString> found;
+        for (const auto &a : list) {
+            QString partner;
+            for (const auto &b : list)
+                if (a.partner && b.id == a.partner)
+                    partner = b.contents;
+            found.insert(a.contents, partner);
+        }
+        QCOMPARE(found, expected[page]);
+    }
 }
 
 void AnnotationsTest::documentMakesTextEdits()

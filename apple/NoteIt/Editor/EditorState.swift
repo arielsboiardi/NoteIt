@@ -1094,6 +1094,8 @@ final class EditorState: ObservableObject {
         }
         let at = max(0, min(index, document.pageCount))
         guard !copies.isEmpty else { return at..<at }
+        // Pages copied within the document bring their carets' names along.
+        ReplaceLinks.renameCarets(on: copies, joining: document)
         let items = copies.enumerated().map { (at + $0.offset, $0.element) }
         insertPages(items, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages")
         return at..<at + copies.count

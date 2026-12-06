@@ -2342,7 +2342,7 @@ ListView {
     property real lastHistoryStep: 0
     readonly property int historyLimit: 100
     /// Scrolling within this long of a jump (ms) is the jump's own, or settling after it.
-    readonly property int historyScrollGrace: 2000
+    readonly property int historyScrollGrace: 5000
 
     /// A jump the user asked for: the page left becomes a step back.
     function jumpTo(page, y) {
@@ -2388,7 +2388,7 @@ ListView {
 
     Timer {
         id: historyButtonsTimer
-        interval: 20000
+        interval: 45000
         onTriggered: view.showsHistoryButtons = false
     }
     /// Reading goes on after a jump: the buttons step aside.

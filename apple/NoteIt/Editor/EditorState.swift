@@ -440,8 +440,8 @@ final class EditorState: ObservableObject {
     private var hideHistoryButtonsWork: DispatchWorkItem?
     private static let historyLimit = 100
     /// Scrolling within this long of a jump is the jump's own (or settling after it).
-    private static let historyScrollGrace: TimeInterval = 2
-    private static let historyButtonsTimeout: TimeInterval = 20
+    private static let historyScrollGrace: TimeInterval = 5
+    private static let historyButtonsTimeout: TimeInterval = 45
 
     /// Called before a jump to `target`: the page being left becomes a step back.
     func recordJump(to target: PDFPage?) {
@@ -500,7 +500,9 @@ final class EditorState: ObservableObject {
     }
 
     private func setShowsHistoryButtons(_ shows: Bool) {
-        if showsHistoryButtons != shows { showsHistoryButtons = shows }
+        guard showsHistoryButtons != shows else { return }
+        // They fade in and out rather than pop.
+        withAnimation(.easeInOut(duration: shows ? 0.25 : 0.8)) { showsHistoryButtons = shows }
     }
 
     // MARK: - Reading position

@@ -48,16 +48,21 @@ Item {
             showCount: topBar.density === "regular"
         }
         // After a jump, until reading goes on (the shortcuts work all the time).
+        // They fade in and out rather than pop.
         ChromeButton {
             objectName: "backButton"
-            visible: topBar.view.showsHistoryButtons
+            opacity: topBar.view.showsHistoryButtons ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: topBar.view.showsHistoryButtons ? 250 : 800; easing.type: Easing.InOutQuad } }
             iconName: "chevron-left"
             enabled: topBar.view.canGoBack
             tip: Shortcuts.tip(qsTr("Back"), Shortcuts.back)
             onClicked: topBar.view.goBack()
         }
         ChromeButton {
-            visible: topBar.view.showsHistoryButtons
+            opacity: topBar.view.showsHistoryButtons ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: topBar.view.showsHistoryButtons ? 250 : 800; easing.type: Easing.InOutQuad } }
             iconName: "chevron-right"
             enabled: topBar.view.canGoForward
             tip: Shortcuts.tip(qsTr("Forward"), Shortcuts.forward)

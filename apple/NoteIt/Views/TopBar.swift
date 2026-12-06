@@ -59,7 +59,6 @@ struct TopBar: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: editor.showsHistoryButtons)
             .padding(.horizontal, Self.islandInset)
             .frame(height: Self.islandHeight)
             .fixedSize()

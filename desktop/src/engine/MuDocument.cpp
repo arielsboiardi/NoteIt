@@ -1273,15 +1273,29 @@ bool replaces(fz_context *ctx, pdf_annot *strike, pdf_annot *caret)
         && pdf_name_eq(ctx, pdf_dict_get(ctx, s, PDF_NAME(RT)), PDF_NAME(Group));
 }
 
+/// The strikeout grouped with `caret` on `page`: the first one whose /IRT is it, should
+/// several be (a caret pairs with one strikeout, as in the Apple app), or nullptr.
+pdf_annot *strikeOf(fz_context *ctx, pdf_page *page, pdf_annot *caret)
+{
+    for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+        if (a != caret && replaces(ctx, a, caret))
+            return a;
+    }
+    return nullptr;
+}
+
 /// The other half of `annot`'s Replace mark on `page`, or nullptr (borrowed).
 pdf_annot *partnerOf(fz_context *ctx, pdf_page *page, pdf_annot *annot)
 {
     const enum pdf_annot_type type = pdf_annot_type(ctx, annot);
-    if (type != PDF_ANNOT_STRIKE_OUT && type != PDF_ANNOT_CARET)
+    if (type == PDF_ANNOT_CARET)
+        return strikeOf(ctx, page, annot);
+    if (type != PDF_ANNOT_STRIKE_OUT)
         return nullptr;
+    // Its caret, unless an earlier strikeout is grouped with that caret already.
     for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
-        if (a != annot && (type == PDF_ANNOT_STRIKE_OUT ? replaces(ctx, annot, a) : replaces(ctx, a, annot)))
-            return a;
+        if (a != annot && replaces(ctx, annot, a))
+            return strikeOf(ctx, page, a) == annot ? a : nullptr;
     }
     return nullptr;
 }

@@ -256,6 +256,7 @@ private slots:
     void replacesText();
     void readsReplaceFromOtherApps();
     void othersCaretsTakeOurSize();
+    void caretPairsWithOneStrikeout();
     void documentMakesTextEdits();
     void savesAndReopens();
     void savedFileHasNoAuthor();
@@ -661,6 +662,60 @@ void AnnotationsTest::othersCaretsTakeOurSize()
     QVERIFY(qAbs(other.center().x() - own.center().x()) < 0.01);
     QVERIFY(qAbs(other.height() - own.height()) <= own.height() * 0.25);
     QVERIFY(qAbs(other.top() - own.top()) <= own.height() * 0.5);
+}
+
+void AnnotationsTest::caretPairsWithOneStrikeout()
+{
+    // Two strikeouts grouped with one caret (another app's file): the caret pairs with the
+    // first; the second is an ordinary strikeout.
+    {
+        auto doc = openCopy();
+        doc->addMarkup(0, MuDocument::AnnotationKind::StrikeOut, {kLine1}, Qt::red);
+        doc->addMarkup(0, MuDocument::AnnotationKind::StrikeOut, {kLine1}, Qt::red);
+        doc->addCaret(0, MuDocument::caretRect(kLine1.right(), kLine1), Qt::red);
+        QString error;
+        QVERIFY(doc->save(m_path, &error));
+    }
+    {
+        fz_context *ctx = MuContext::forThisThread();
+        pdf_document *pdf = nullptr;
+        pdf_page *page = nullptr;
+        bool ok = false;
+        fz_var(pdf);
+        fz_var(page);
+        fz_var(ok);
+        fz_try(ctx)
+        {
+            pdf = pdf_open_document(ctx, m_path.toUtf8().constData());
+            page = pdf_load_page(ctx, pdf, 0);
+            pdf_annot *caret = nullptr;
+            for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a))
+                if (pdf_annot_type(ctx, a) == PDF_ANNOT_CARET)
+                    caret = a;
+            for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+                if (pdf_annot_type(ctx, a) != PDF_ANNOT_STRIKE_OUT)
+                    continue;
+                pdf_dict_put(ctx, pdf_annot_obj(ctx, a), PDF_NAME(IRT), pdf_annot_obj(ctx, caret));
+                pdf_dict_put(ctx, pdf_annot_obj(ctx, a), PDF_NAME(RT), PDF_NAME(Group));
+            }
+            pdf_save_document(ctx, pdf, m_path.toUtf8().constData(), nullptr);
+            ok = true;
+        }
+        fz_always(ctx)
+        {
+            fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+            pdf_drop_document(ctx, pdf);
+        }
+        fz_catch(ctx)
+            ok = false;
+        QVERIFY(ok);
+    }
+    auto doc = reopen();
+    const auto list = doc->annotations(0);
+    QCOMPARE(list.size(), 3);
+    QCOMPARE(list[0].partner, list[2].id);
+    QCOMPARE(list[1].partner, 0);
+    QCOMPARE(list[2].partner, list[0].id);
 }
 
 void AnnotationsTest::documentMakesTextEdits()

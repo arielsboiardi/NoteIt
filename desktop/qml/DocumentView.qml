@@ -1999,7 +1999,10 @@ ListView {
     function noteMarkers(page, annotations) {
         const markers = []
         for (const a of annotations) {
-            if (a.kind !== "note" && a.kind !== "text" && a.contents.trim() !== "") {
+            // A Replace mark's note is its caret's: its strikeout's own (another app may
+            // write one) isn't shown, as the standard has a group show only its caret's.
+            const replaceStrike = a.partner && a.kind !== "caret"
+            if (a.kind !== "note" && a.kind !== "text" && !replaceStrike && a.contents.trim() !== "") {
                 const centre = markerCentre(page, a)
                 markers.push({ id: a.id, x: centre.x, y: centre.y, color: a.color, contents: a.contents,
                                kind: a.kind, replaces: !!a.replaces, replacedText: a.replacedText || "" })

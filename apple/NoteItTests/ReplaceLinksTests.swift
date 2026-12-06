@@ -65,6 +65,28 @@ final class ReplaceLinksTests: XCTestCase {
         }
     }
 
+    /// Two strikeouts grouped with one caret (another app's file): the caret pairs with
+    /// the first; the second is an ordinary strikeout. And a paired strikeout's own note
+    /// (other apps write one) isn't listed or given a post-it: the group's note is its caret's.
+    func testCaretPairsWithOneStrikeout() throws {
+        let data = Self.pdf(pages: [[4, 5, 6]], objects: [
+            4: Self.strike(irt: 6, note: "first"),
+            5: Self.strike(irt: 6, note: "second"),
+            6: "<< /Type /Annot /Subtype /Caret /Rect \(Self.caretRect) /C [1 0 0] /F 4 /IT /Replace /Contents (new) >>",
+        ])
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        ReplaceLinks.linkPairs(in: document)
+        let annotations = try XCTUnwrap(document.page(at: 0)?.annotations)
+        let first = try XCTUnwrap(annotations.first { $0.contents == "first" })
+        let second = try XCTUnwrap(annotations.first { $0.contents == "second" })
+        let caret = try XCTUnwrap(annotations.first(where: \.isCaret))
+        XCTAssertTrue(first.replacingCaret === caret)
+        XCTAssertTrue(caret.replacedText === first)
+        XCTAssertNil(second.replacingCaret)
+        XCTAssertFalse(first.isListed)
+        XCTAssertTrue(second.isListed)
+    }
+
     // MARK: Copying pages
 
     /// A page duplicated within its document (as Duplicate or Paste does) brings its

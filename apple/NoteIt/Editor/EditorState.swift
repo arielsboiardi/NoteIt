@@ -520,7 +520,9 @@ final class EditorState: ObservableObject {
         var markers: [NoteMarker] = []
         for page in view.visiblePages {
             let noted = page.annotations
-                .filter { $0.isUserAnnotation && $0.subtypeName != "Text" && !$0.isTextBox && !note(of: $0).isEmpty }
+                // A Replace mark's note is its caret's: its strikeout's own (another app may
+                // write one) isn't shown, as the standard has a group show only its caret's.
+                .filter { $0.isListed && $0.subtypeName != "Text" && !$0.isTextBox && !note(of: $0).isEmpty }
                 .map { (annotation: $0, center: markerCenter(for: $0, on: page, in: view)) }
                 .sorted { $0.center.y < $1.center.y }
             // Each side stacks markers that would overlap (several notes on one line).

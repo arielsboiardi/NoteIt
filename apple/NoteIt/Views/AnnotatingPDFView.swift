@@ -71,10 +71,11 @@ final class AnnotatingPDFView: PDFView {
     }
 
     /// Space left between the bar and a page or target that is scrolled to.
-    private let gapBelowBar: CGFloat = 8
+    let gapBelowBar: CGFloat = 8
 
     override func layout() {
         super.layout()
+        editor?.viewDidLayout()
         // PDFKit may reset its scroll view's insets when it lays out.
         applyContentInsets()
         // PDFKit's own scrolling (on load, after a zoom) ignores the insets and can

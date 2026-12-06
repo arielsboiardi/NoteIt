@@ -141,6 +141,7 @@ qt_add_qml_module(noteit_core
         src/engine/TextLayout.h src/engine/TextLayout.cpp
         src/Workspace.h src/Workspace.cpp
         src/RecentFiles.h src/RecentFiles.cpp
+        src/ReadingPositions.h src/ReadingPositions.cpp
         src/OutlineModel.h src/OutlineModel.cpp
         src/SearchModel.h src/SearchModel.cpp
         src/IconProvider.h src/IconProvider.cpp

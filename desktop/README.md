@@ -10,7 +10,8 @@ pages.
 - **Tabs** in the title bar: beside the system's window buttons on macOS; on Windows and
   Linux with the app's own window buttons in each system's style (via QWindowKit, which
   keeps Windows' snap layouts, shadow and resizing). A **Home** tab with recent files
-  (search, thumbnails, Open…), the open tabs restored at launch, drag and drop.
+  (search, thumbnails, Open…), the open tabs restored at launch, each file reopening
+  where it was last read, drag and drop.
 - **Toolbar islands:** sidebar and page overview buttons, page number; View/Annotate
   switch with the tools; page layout and zoom. They drop details as the window narrows.
 - **Sidebar:** page thumbnails, outline, annotations (by page; click one to go to it,
@@ -99,6 +100,7 @@ system's window buttons in a frameless window, which also helps to try them by h
 | `src/PageAppearance.*` | Page colours (recolours rendered pages) |
 | `src/TextSelection.*` | The text selection, across pages; copying |
 | `src/Workspace.*`, `src/RecentFiles.*` | Tabs and the session; recent files |
+| `src/ReadingPositions.*` | Where each file was last read |
 | `src/OutlineModel.*`, `src/SearchModel.*` | Sidebar outline and search |
 | `src/LinkPreviewer.*` | What a link preview shows (port of `LinkPreviewer.swift`) |
 | `src/WindowFrame.*`, `qml/WindowButtons.qml` | The tab bar as the title bar on Windows and Linux (QWindowKit) |

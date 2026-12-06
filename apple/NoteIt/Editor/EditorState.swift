@@ -192,6 +192,14 @@ final class EditorState: ObservableObject {
     var onChange: (() -> Void)?
 
     private var cancellables: Set<AnyCancellable> = []
+
+    /// The file this document is read from, to reopen it where it was last read
+    /// (ReadingPositions). nil for untitled documents.
+    var readingURL: URL?
+    /// Set once the view has been taken to the kept position, so the scrolling that
+    /// does it isn't taken for reading.
+    private var positionShown = false
+    private var pendingPositionSave: DispatchWorkItem?
     private var liveEdit: (annotation: PDFAnnotation, before: AnnotationSnapshot)?
 
     private lazy var linkPreviewer = LinkPreviewer(document: document)
@@ -406,7 +414,39 @@ final class EditorState: ObservableObject {
         refreshOverlays()
     }
 
+    // MARK: - Reading position
+
+    /// Called by the view as it lays out: the first time it can scroll, it goes to where
+    /// the file was last read.
+    func viewDidLayout() {
+        guard !positionShown, let view = pdfView, view.window != nil,
+              view.bounds.width > 0, view.bounds.height > 0 else { return }
+        positionShown = true
+        guard let url = readingURL, let position = ReadingPositions.position(for: url),
+              position.page > 0 || position.fromTop > 0 else { return }
+        // After PDFKit's own scroll to the top on load.
+        DispatchQueue.main.async { [weak self] in self?.pdfView?.show(position) }
+    }
+
+    /// Keeps where the reading is, once scrolling has settled.
+    private func scheduleReadingPositionSave() {
+        guard positionShown, readingURL != nil else { return }
+        pendingPositionSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveReadingPosition() }
+        pendingPositionSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+    }
+
+    /// Writes the reading position now (also when the document is closed).
+    func saveReadingPosition() {
+        pendingPositionSave?.cancel()
+        pendingPositionSave = nil
+        guard positionShown, let url = readingURL, let position = pdfView?.readingPosition else { return }
+        ReadingPositions.set(position, for: url)
+    }
+
     private func didScroll() {
+        scheduleReadingPositionSave()
         pdfView?.refreshLoupe()
         if previewLink != nil {
             pdfView?.cancelLinkHover()

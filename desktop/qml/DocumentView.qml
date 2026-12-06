@@ -2324,6 +2324,13 @@ ListView {
         currentPageFallback = page
     }
 
+    /// Where the reading is: the page and the point on it just below the toolbar, as
+    /// goTo takes them.
+    function readingPosition() {
+        const point = pagePoint(Qt.point(width / 2, chromeInset + 8))
+        return point ? { page: point.page, y: Math.max(0, point.y) } : { page: currentPage, y: 0 }
+    }
+
     function fitWidthZoom() {
         const room = width - leftInset - 2 * Theme.islandMargin - (columns - 1) * gutter
         return Math.max(minZoom, Math.min(maxZoom, room / (columns * document.maxPageWidth)))

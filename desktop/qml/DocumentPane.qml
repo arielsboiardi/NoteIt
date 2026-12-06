@@ -316,8 +316,43 @@ Item {
         }
         function onStatusChanged() {
             if (pane.document.status === PdfDocument.Ready)
-                Qt.callLater(pages.showFromStart)
+                Qt.callLater(pane.showFromLastPosition)
         }
     }
-    Component.onCompleted: if (ready) Qt.callLater(pages.showFromStart)
+    Component.onCompleted: if (ready) Qt.callLater(pane.showFromLastPosition)
+
+    // ---- Reading position -----------------------------------------------------
+    // A file opens where it was last being read (see ReadingPositions).
+
+    readonly property bool keepsPosition: ready && !document.untitled
+    /// False until the document has been shown at its kept position, so the scrolling
+    /// that does it isn't taken for reading.
+    property bool positionShown: false
+
+    function showFromLastPosition() {
+        pages.showFromStart()
+        const position = keepsPosition ? ReadingPositions.position(document.source) : null
+        if (position && (position.page > 0 || position.y > 0))
+            pages.goTo(Math.min(position.page, pages.pageCount - 1), position.y)
+        positionShown = true
+    }
+
+    function keepPosition() {
+        if (keepsPosition && positionShown && pages.pageCount > 0) {
+            const position = pages.readingPosition()
+            ReadingPositions.setPosition(document.source, position.page, position.y)
+        }
+    }
+
+    Timer {
+        id: keepPositionTimer
+        interval: 800
+        onTriggered: pane.keepPosition()
+    }
+    Connections {
+        target: pages
+        function onContentYChanged() { if (pane.positionShown) keepPositionTimer.restart() }
+    }
+    // Closing the tab: the last scroll may still be waiting on the timer.
+    Component.onDestruction: if (keepPositionTimer.running) keepPosition()
 }

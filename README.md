@@ -57,6 +57,7 @@ corrections are welcome.
 | Rotate, delete and rearrange pages        |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
 | Insert or merge pages                     |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
 | Reloads when the file changes on disk     |           ✅           |    —    |       —        |     —      |  ✅   |       ✅        |          —          |
+| Reopens a file where you left off         |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
 | macOS, iPadOS, Windows and Linux          |           ✅           |   Mac   |  Mac, Windows  | Mac, iPad  | Mac  | Linux, Windows | Mac, Windows, Linux |
 
 ## Build

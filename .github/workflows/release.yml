@@ -1,0 +1,57 @@
+# A release for a version tag: builds and tests the Mac, Windows and Linux apps, then
+# publishes them as a GitHub release named after the tag. Versions below 1.0 are marked
+# as pre-releases. Start it with:
+#   git tag v0.2.0 && git push origin v0.2.0
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  mac:
+    uses: ./.github/workflows/apple.yml
+
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+
+  release:
+    needs: [mac, desktop]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Name the files
+        run: |
+          mkdir dist
+          cp artifacts/NoteIt-macOS/NoteIt-macOS.zip "dist/NoteIt-$TAG-macOS.zip"
+          cp artifacts/NoteIt-x86_64.flatpak/NoteIt.flatpak "dist/NoteIt-$TAG-Linux-x86_64.flatpak"
+          mv artifacts/NoteIt-Windows artifacts/NoteIt
+          (cd artifacts && zip -qr "../dist/NoteIt-$TAG-Windows-x64.zip" NoteIt)
+          ls -l dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Downloads
+
+          - **macOS 15 or later:** `NoteIt-…-macOS.zip`. The app is not notarized yet: the first
+            time, open it, then allow it in System Settings ▸ Privacy & Security ▸ Open Anyway.
+          - **Windows 10 or later (x64):** `NoteIt-…-Windows-x64.zip`. Unzip it and run
+            `NoteIt\NoteIt.exe`. Not signed yet, so SmartScreen may ask: More info ▸ Run anyway.
+          - **Linux (x86_64):** `NoteIt-…-Linux-x86_64.flatpak`. Install it with
+            `flatpak install --user NoteIt-…-Linux-x86_64.flatpak` (it fetches the KDE
+            runtime from Flathub).
+          NOTES
+          prerelease=
+          [[ "$TAG" == v0.* ]] && prerelease=--prerelease
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "NoteIt ${TAG#v}" --notes-file notes.md --generate-notes $prerelease

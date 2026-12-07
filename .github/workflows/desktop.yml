@@ -7,9 +7,12 @@ name: Windows and Linux
 #     paths: ['desktop/**', '.github/workflows/desktop.yml']
 on:
   workflow_dispatch:
+  # Run by release.yml for a version tag.
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Named here: when called, github.workflow is the caller's, which both builds share.
+  group: desktop-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

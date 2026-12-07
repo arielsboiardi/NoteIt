@@ -82,7 +82,7 @@ of December 2026, free versions; corrections are welcome.
 | Replies, author, review status            |   —    |    —    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
 | Rotate, delete and rearrange pages        |   ✅   |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
 | Insert or merge pages                     |   ✅   |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
-| Edit the PDF's own text                   |   —    |    —    |      paid      |    paid    |       paid       |  —   |   —    |     —     |
+| Edit the PDF's own text²                  |   —    |    —    |      paid      |    paid    |       paid       |  —   |   —    |     —     |
 | Reloads when the file changes on disk     |   ✅   |    —    |       —        |     —      |        —         |  ✅  |   ✅   |     —     |
 | Reopens a file where you left off         |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
 | Back and forward through page jumps       |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
@@ -95,6 +95,12 @@ services); it writes them into the PDF only on export, after which Skim can't ed
 them into the page. **Okular** saves standard annotations into the PDF; older versions kept
 them in a file of their own. **PDF Expert** is free only for reading: every tool
 that changes a PDF needs its subscription.
+
+² PDF is a final-form format, made to show a page exactly as it was laid out rather than to
+be edited: text is stored as glyphs placed one by one, with no paragraphs to reflow and
+often only the letters already used in its fonts. Editors work around this, and the result
+can shift or break the layout. NoteIt annotates instead and leaves the page as it is;
+editing text may come later.
 
 ## Build
 

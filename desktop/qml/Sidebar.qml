@@ -10,7 +10,7 @@ import NoteIt
 Item {
     id: sidebar
 
-    required property DocumentPane pane
+    required property Item pane // a DocumentPane, which contains this: Qt 6.10 refuses the cycle
     readonly property PdfDocument document: pane.document
     readonly property DocumentView view: pane.view
 

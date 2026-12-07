@@ -14,7 +14,7 @@ import NoteIt
 Island {
     id: bar
 
-    required property DocumentPane pane
+    required property Item pane // a DocumentPane, which contains this: Qt 6.10 refuses the cycle
     readonly property DocumentView view: pane.view
 
     /// The text box being typed in, or the selected annotation, if any.

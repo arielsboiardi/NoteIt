@@ -1018,6 +1018,7 @@ void AnnotatingTest::textToolPlacesAndTypes()
             font.setBold(styled == 1);
             font.setItalic(styled == 1);
             font.setKerning(false);
+            font.setHintingPreference(QFont::PreferNoHinting);
             const qreal expected = m_document->textBoxSize(sample, style, 0).width() - 6;
             const qreal shown = QFontMetricsF(font).horizontalAdvance(sample);
             QVERIFY2(qAbs(shown - expected) <= 3,

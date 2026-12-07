@@ -272,7 +272,7 @@ QtObject {
             onTriggered: actions.pane.selectTool("underline")
         },
         Action {
-            text: qsTr("Strikethrough")
+            text: qsTr("Proofreading")
             shortcut: Shortcuts.tool(3)
             checkable: true
             checked: actions.pane !== null && actions.pane.tool === "strikeOut"

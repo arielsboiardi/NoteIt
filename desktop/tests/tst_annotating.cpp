@@ -97,6 +97,8 @@ private slots:
     void textBoxResizesAndRecolours();
     void savesToFile();
     void annotationsPanelLists();
+    void underlineToolDrawsSquiggly();
+    void textEditsReplaceAndInsert();
     void overviewRotatesAndDeletes();
     void overviewMovesAndInsertsPages();
     void readsFileChangedOnDisk();
@@ -116,6 +118,7 @@ private:
     void clickAt(qreal x, qreal y);
     QList<QPointF> linePoints(int id);
     void setPenStroke(const QString &stroke);
+    void setSetting(const char *name, const QString &value);
     QQuickItem *formatBar() { return findItem(m_window->contentItem(), QStringLiteral("formatBar")); }
     /// Back to the tools' standard styles (the format bar changes them with a selected annotation).
     void resetToolStyles();
@@ -845,6 +848,13 @@ void AnnotatingTest::setPenStroke(const QString &stroke)
     settings->setProperty("penStroke", stroke);
 }
 
+void AnnotatingTest::setSetting(const char *name, const QString &value)
+{
+    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QVERIFY(settings);
+    settings->setProperty(name, value);
+}
+
 void AnnotatingTest::resetToolStyles()
 {
     QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
@@ -1349,6 +1359,91 @@ void AnnotatingTest::savesToFile()
         QTest::qWait(800);
         m_window->grabWindow().save(path);
     }
+}
+
+/// The Underline tool set to Squiggly marks dragged text with a PDF Squiggly.
+void AnnotatingTest::underlineToolDrawsSquiggly()
+{
+    setSetting("underlineStyle", QStringLiteral("squiggly"));
+    selectTool(QStringLiteral("underline"));
+    // The format bar shows the tool's ways of working, the one in use active.
+    QTRY_VERIFY(formatBar()->isVisible());
+    QQuickItem *straight = findItem(formatBar(), QStringLiteral("formatMode-straight"));
+    QQuickItem *squiggly = findItem(formatBar(), QStringLiteral("formatMode-squiggly"));
+    QVERIFY(straight && squiggly);
+    QVERIFY(squiggly->property("active").toBool());
+    QVERIFY(!findItem(formatBar(), QStringLiteral("formatWidth"))->isVisible());
+    QMetaObject::invokeMethod(straight, "clicked");
+    QTRY_VERIFY(straight->property("active").toBool());
+    QMetaObject::invokeMethod(squiggly, "clicked");
+    QTRY_VERIFY(squiggly->property("active").toBool());
+    const int before = annotations(0).size();
+    drag({{kLeft + 1, lineY(22)}, {200, lineY(22)}, {250, lineY(22)}});
+    const QVariantList list = annotations(0);
+    QCOMPARE(list.size(), before + 1);
+    QCOMPARE(list.last().toMap()["kind"].toString(), QStringLiteral("squiggly"));
+    QCOMPARE(m_document->undoName(), QStringLiteral("Squiggly"));
+    setSetting("underlineStyle", QStringLiteral("straight"));
+}
+
+/// Proofreading: Replace strikes out dragged text and asks for the new text; Insert puts a
+/// caret where it's clicked and asks for the text to insert; either, left empty, goes.
+void AnnotatingTest::textEditsReplaceAndInsert()
+{
+    auto *card = m_pages->findChild<QQuickItem *>(QStringLiteral("noteCard"));
+    setSetting("textEdit", QStringLiteral("replace"));
+    selectTool(QStringLiteral("strikeOut"));
+    const int before = annotations(0).size();
+    waitBetweenClicks();
+    drag({{kLeft + 1, lineY(15)}, {200, lineY(15)}, {250, lineY(15)}});
+    QCOMPARE(annotations(0).size(), before + 2);
+    QTRY_VERIFY(card->isVisible());
+    QTRY_VERIFY(card->findChild<QQuickItem *>(QStringLiteral("noteText"))->hasActiveFocus());
+    type(QStringLiteral("new"));
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QVERIFY(!card->isVisible());
+    QVariantMap caret, strike;
+    for (const QVariant &item : annotations(0)) {
+        const QVariantMap a = item.toMap();
+        if (a["kind"] == QLatin1String("caret"))
+            caret = a;
+    }
+    QVERIFY(caret["replaces"].toBool());
+    QCOMPARE(caret["contents"].toString(), QStringLiteral("new"));
+    strike = annotation(caret["partner"].toInt());
+    QCOMPARE(strike["kind"].toString(), QStringLiteral("strikeout"));
+
+    // Insert: placed with a click; left empty, it's taken back.
+    setSetting("textEdit", QStringLiteral("insert"));
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, windowPoint(0, 150, lineY(5)).toPoint());
+    QCOMPARE(annotations(0).size(), before + 3);
+    QTRY_VERIFY(card->isVisible());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QCOMPARE(annotations(0).size(), before + 2);
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, windowPoint(0, 150, lineY(5)).toPoint());
+    QTRY_VERIFY(card->isVisible());
+    QTRY_VERIFY(card->findChild<QQuickItem *>(QStringLiteral("noteText"))->hasActiveFocus());
+    type(QStringLiteral("more"));
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    const QVariantMap inserted = annotations(0).last().toMap();
+    QCOMPARE(inserted["kind"].toString(), QStringLiteral("caret"));
+    QVERIFY(!inserted["replaces"].toBool());
+    QCOMPARE(inserted["contents"].toString(), QStringLiteral("more"));
+    // In Insert Text's own colour (blue), not the strikeout's red.
+    QCOMPARE(inserted["color"].value<QColor>().name(), QStringLiteral("#3385fa"));
+    QVERIFY(caret["color"].value<QColor>().red() > 200);
+    // Its marker is a tile with a caret, its tip the text to insert.
+    QTRY_VERIFY(findItem(m_pages, QStringLiteral("noteMarker")));
+
+    // The Replace mark goes as one.
+    QVERIFY(m_document->removeAnnotation(0, caret["id"].toInt()));
+    QCOMPARE(annotations(0).size(), before + 1);
+    QVERIFY(m_document->undo());
+    QCOMPARE(annotations(0).size(), before + 3);
+    setSetting("textEdit", QStringLiteral("strikeOut"));
+    selectTool(QStringLiteral("select"));
 }
 
 void AnnotatingTest::annotationsPanelLists()

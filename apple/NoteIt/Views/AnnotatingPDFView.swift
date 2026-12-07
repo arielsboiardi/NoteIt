@@ -41,6 +41,9 @@ final class AnnotatingPDFView: PDFView {
 
     /// Dragging one end of selected text markup: the other end stays at `anchor` (page space).
     private var rangeEdit: (annotation: PDFAnnotation, page: PDFPage, end: MarkupEnd, anchor: CGPoint)?
+    /// A Replace's caret, following the end of its strikeout while the range changes, and
+    /// where it was before.
+    private var rangeCaret: (caret: PDFAnnotation, bounds: CGRect)?
 
     var tool: AnnotationTool { editor?.tool ?? .select }
 
@@ -243,6 +246,17 @@ final class AnnotatingPDFView: PDFView {
             guard let page = page(for: viewPoint, nearest: false) else { return false }
             editor.addNote(at: convert(viewPoint, to: page), on: page)
             return true
+        case .strikeOut where editor.insertsText:
+            clearSelection()
+            // Clicking a caret opens its text instead of adding another.
+            if let caret = userAnnotation(at: viewPoint), caret.isCaret {
+                editor.selectedAnnotation = caret
+                editor.noteEditingAnnotation = caret
+                return true
+            }
+            editor.selectedAnnotation = nil
+            guard let page = page(for: viewPoint, nearest: false) else { return false }
+            return editor.insertText(at: convert(viewPoint, to: page), on: page)
         case .select:
             if beginResize(at: viewPoint) || beginLinePointEdit(at: viewPoint) { return true }
             // Links win over annotations drawn on top of them: let PDFView follow the link.
@@ -256,8 +270,8 @@ final class AnnotatingPDFView: PDFView {
             }
             editor.selectedAnnotation = annotation
             clearSelection()
-            // A sticky note opens straight away.
-            if annotation.subtypeName == "Text" { editor.noteEditingAnnotation = annotation }
+            // A sticky note opens straight away; so does a caret's text.
+            if annotation.subtypeName == "Text" || annotation.isCaret { editor.noteEditingAnnotation = annotation }
             if annotation.isMovable, let page = annotation.page {
                 move = (annotation, page, convert(viewPoint, to: page), annotation.bounds)
                 editor.beginLiveEdit(annotation)
@@ -270,7 +284,7 @@ final class AnnotatingPDFView: PDFView {
                let annotation = userAnnotation(at: viewPoint) {
                 editor.selectedAnnotation = annotation
                 clearSelection()
-                if annotation.subtypeName == "Text" { editor.noteEditingAnnotation = annotation }
+                if annotation.subtypeName == "Text" || annotation.isCaret { editor.noteEditingAnnotation = annotation }
             } else {
                 editor.selectedAnnotation = nil
             }
@@ -668,6 +682,7 @@ final class AnnotatingPDFView: PDFView {
             ? CGPoint(x: last.maxX - 0.5, y: last.midY)
             : CGPoint(x: first.minX + 0.5, y: first.midY)
         rangeEdit = (annotation, page, end, anchor)
+        rangeCaret = annotation.replacingCaret.map { ($0, $0.bounds) }
         editor.beginLiveEdit(annotation)
         return true
     }
@@ -688,6 +703,12 @@ final class AnnotatingPDFView: PDFView {
         let rects = TextLineGeometry.lineRects(for: selection, on: edit.page)
         guard !rects.isEmpty else { return true }
         editor.liveEdit(edit.annotation) { AnnotationFactory.setLines(rects, of: $0) }
+        if let caret = rangeCaret?.caret,
+           let bounds = AnnotationFactory.replaceCaretBounds(after: edit.annotation, on: edit.page) {
+            caret.bounds = bounds
+            caret.refreshAppearance()
+            annotationsChanged(on: edit.page)
+        }
         return true
     }
 
@@ -696,6 +717,13 @@ final class AnnotatingPDFView: PDFView {
         guard rangeEdit != nil else { return false }
         rangeEdit = nil
         editor?.endLiveEdit(actionName: "Change Range")
+        // The caret's move, undone with the range: put it back, then move it as an edit.
+        if let (caret, before) = rangeCaret {
+            rangeCaret = nil
+            let after = caret.bounds
+            caret.bounds = before
+            editor?.edit(caret, actionName: "Change Range") { $0.bounds = after }
+        }
         return true
     }
 
@@ -811,6 +839,19 @@ final class AnnotatingPDFView: PDFView {
             editor.addTextBox(topLeft: topLeft, width: nil, on: press.page)
         }
         return true
+    }
+
+    /// A markup from a context menu, for the selected text.
+    private func markUpSelection(_ markup: SelectionMarkup) {
+        switch markup.subtype {
+        case let subtype?:
+            editor?.markupSelection(markup.tool, subtype: subtype)
+        case nil:
+            guard let selection = currentSelection else { return }
+            editor?.replaceText(selection)
+            clearSelection()
+            editor?.hideTextBar()
+        }
     }
 
     func applyMarkupToSelection(_ markupTool: AnnotationTool) {
@@ -1218,7 +1259,7 @@ final class AnnotatingPDFView: PDFView {
             (overNote ? NSCursor.pointingHand : NSCursor.crosshair).set()
         case .text:
             (resizeHandle(at: point)?.cursor ?? NSCursor.iBeam).set()
-        case .highlight, .underline, .strikeOut:
+        case .highlight, .underline, .strikeOut, .insertText:
             (markupEnd(at: point) != nil ? NSCursor.resizeLeftRight : NSCursor.iBeam).set()
         case .select:
             if let handle = resizeHandle(at: point) {
@@ -1362,9 +1403,9 @@ final class AnnotatingPDFView: PDFView {
         }
 
         if let text = currentSelection?.string, !text.isEmpty {
-            for markup in [AnnotationTool.highlight, .underline, .strikeOut] {
+            for markup in SelectionMarkup.allCases {
                 extra.append(MenuAction.item(markup.title) { [weak self] in
-                    self?.editor?.markupSelection(markup)
+                    self?.markUpSelection(markup)
                 })
             }
         }
@@ -1418,11 +1459,12 @@ final class AnnotatingPDFView: PDFView {
     }
 
     func toolDidChange() {
+        // Also when only how the tool works changed (Insert Text doesn't sweep over text).
+        configureGestures()
         guard tool != lastTool else { return }
         lastTool = tool
         finishLine()
         if tool != .select { clearSelection() }
-        configureGestures()
     }
 
     /// Hover previews and the loupe are Mac-only for now.
@@ -1436,7 +1478,7 @@ final class AnnotatingPDFView: PDFView {
 
     /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
     private func configureGestures() {
-        let drawing = tool.drawsByDragging || tool.isTextMarkup || tool == .text
+        let drawing = tool.drawsByDragging || (tool.isTextMarkup && editor?.insertsText != true) || tool == .text
         drawPan.isEnabled = drawing
         internalScrollView?.panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
     }
@@ -1463,6 +1505,11 @@ final class AnnotatingPDFView: PDFView {
         // With the Pen or Area tool, tapping one of its own kind selects it.
         if let annotation = ownAnnotation(at: location) {
             select(annotation)
+            return
+        }
+        // Inserting text: a tap places a caret, or opens the one there.
+        if editor?.insertsText == true {
+            handlePress(at: location)
             return
         }
         // With a text-markup tool, tapping an existing annotation selects it.
@@ -1571,9 +1618,9 @@ final class AnnotatingPDFView: PDFView {
     override func buildMenu(with builder: UIMenuBuilder) {
         super.buildMenu(with: builder)
         guard let text = currentSelection?.string, !text.isEmpty else { return }
-        let actions = [AnnotationTool.highlight, .underline, .strikeOut].map { markup in
-            UIAction(title: markup.title, image: UIImage(systemName: markup.systemImage)) { [weak self] _ in
-                self?.editor?.markupSelection(markup)
+        let actions = SelectionMarkup.allCases.map { markup in
+            UIAction(title: markup.title, image: markup.image) { [weak self] _ in
+                self?.markUpSelection(markup)
             }
         }
         builder.insertChild(UIMenu(options: .displayInline, children: actions), atStartOfMenu: .standardEdit)
@@ -1612,6 +1659,52 @@ private final class MenuAction: NSObject {
 /// Sizes of the range handles drawn by `CanvasOverlay`, which hit-testing needs too.
 enum RangeHandleMetrics {
     static let triangleHeight: CGFloat = 7
+}
+
+/// The markups a context menu offers for selected text.
+private enum SelectionMarkup: CaseIterable {
+    case highlight, underline, squiggly, strikeOut, replace
+
+    var tool: AnnotationTool {
+        switch self {
+        case .highlight: .highlight
+        case .underline, .squiggly: .underline
+        case .strikeOut, .replace: .strikeOut
+        }
+    }
+
+    /// nil: Replace Text.
+    var subtype: PDFAnnotationSubtype? {
+        switch self {
+        case .highlight: .highlight
+        case .underline: .underline
+        case .squiggly: .squiggly
+        case .strikeOut: .strikeOut
+        case .replace: nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .highlight: AnnotationTool.highlight.title
+        case .underline: UnderlineStyle.straight.title
+        case .squiggly: UnderlineStyle.squiggly.title
+        case .strikeOut: TextEdit.strikeOut.title
+        case .replace: TextEdit.replace.title + "…"
+        }
+    }
+
+    #if os(iOS)
+    var image: UIImage? {
+        switch self {
+        case .highlight: UIImage(systemName: AnnotationTool.highlight.systemImage)
+        case .underline: UIImage(systemName: UnderlineStyle.straight.systemImage)
+        case .squiggly: UIImage(named: UnderlineStyle.squigglySymbol)
+        case .strikeOut: UIImage(systemName: TextEdit.strikeOut.systemImage)
+        case .replace: UIImage(systemName: TextEdit.replace.systemImage)
+        }
+    }
+    #endif
 }
 
 /// Which end of a text markup's range a handle moves.

@@ -245,7 +245,10 @@ Item {
             switch (kind) {
             case "highlight": return "highlighter"
             case "underline": return "underline"
+            case "squiggly": return "underline-squiggly"
             case "strikeout": return "strikethrough"
+            case "caret": return "caret"
+            case "replace": return "replace"
             case "note": return "sticky-note"
             case "ink": return "pencil"
             case "line": return "spline"
@@ -377,7 +380,9 @@ Item {
                 spacing: 5
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
-                    name: annotationRow.panel.iconFor(annotationRow.view.isLine(annotationRow.item) ? "line" : annotationRow.item.kind)
+                    name: annotationRow.panel.iconFor(annotationRow.view.isLine(annotationRow.item) ? "line"
+                                                      : annotationRow.item.kind === "caret" && annotationRow.item.replaces ? "replace"
+                                                      : annotationRow.item.kind)
                     size: 13
                     color: Theme.secondaryText
                 }

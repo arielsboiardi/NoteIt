@@ -7,8 +7,12 @@ import ObjectiveC
 ///
 /// PDFKit draws each annotation through `PDFAnnotation.draw(with:in:)` when it renders
 /// a page, so that one method is wrapped: sticky notes get the post-it, every other
-/// annotation is drawn by PDFKit as before. Only the app's drawing changes; nothing is
-/// written to the file, so other apps still show their own icon.
+/// annotation is drawn by PDFKit as before. The post-it is only the app's drawing; nothing
+/// is written to the file, so other apps still show their own icon.
+///
+/// Squiggly underlines and carets, which PDFKit doesn't draw at all, are drawn here too
+/// (`MarkupDrawing`); PDFKit saves that drawing as their appearance, so other readers
+/// show them as NoteIt does.
 enum StickyNoteDrawing {
     private typealias Original = @convention(c) (PDFAnnotation, Selector, PDFDisplayBox, CGContext) -> Void
 
@@ -25,6 +29,8 @@ enum StickyNoteDrawing {
             if annotation === TextBoxEditing.hidden { return }
             if annotation.subtypeName == "Text", annotation.shouldDisplay {
                 drawPostIt(in: annotation.bounds, color: annotation.color, context: context)
+            } else if annotation.shouldDisplay, MarkupDrawing.draw(annotation, in: context) {
+                // Squiggly underlines and carets (TextEdits.swift), which PDFKit doesn't draw.
             } else {
                 original(annotation, selector, box, context)
             }

@@ -4,6 +4,25 @@ import SwiftUI
 struct AnnotationCommands: Commands {
     @FocusedObject private var editor: EditorState?
 
+    /// One way a tool works (Squiggly, Replace Text...), ticked while the tool is in use
+    /// that way. Picking it picks the tool set that way; picking it again puts the tool
+    /// down. ⌃⌘ and the tool's key for the first way, ⌃⌥⌘ for the second.
+    private func choice(_ title: String, tool: AnnotationTool, isSet: Bool, shortcut: KeyEquivalent?,
+                        optionShortcut: KeyEquivalent?, set: @escaping () -> Void) -> some View {
+        let isActive = isSet && editor?.tool == tool && editor?.mode == .annotate
+        return Toggle(title, isOn: Binding(get: { isActive }, set: { _ in
+            guard let editor else { return }
+            if isActive {
+                editor.toggle(tool)
+            } else {
+                set()
+                editor.pick(tool)
+            }
+        }))
+        .modifier(MenuShortcut(key: shortcut ?? optionShortcut,
+                               modifiers: shortcut != nil ? [.command, .control] : [.command, .control, .option]))
+    }
+
     var body: some Commands {
         CommandMenu("Annotate") {
             Button(editor?.mode == .annotate ? "Stop Annotating" : "Start Annotating") {
@@ -16,7 +35,30 @@ struct AnnotationCommands: Commands {
             Divider()
 
             ForEach(AnnotationTool.annotateTools) { tool in
-                if let key = tool.shortcut {
+                if tool == .underline {
+                    // Each way the tool works, ticked when it's the one in use.
+                    Menu(tool.title) {
+                        ForEach(UnderlineStyle.allCases) { style in
+                            choice(style.title, tool: tool, isSet: editor?.underlineStyle == style,
+                                   shortcut: style == .straight ? tool.shortcut : nil,
+                                   optionShortcut: style == .squiggly ? tool.shortcut : nil) {
+                                editor?.underlineStyle = style
+                            }
+                        }
+                    }
+                    .disabled(editor == nil)
+                } else if tool == .strikeOut {
+                    Menu(tool.title) {
+                        ForEach(TextEdit.allCases) { edit in
+                            choice(edit.title, tool: tool, isSet: editor?.textEdit == edit,
+                                   shortcut: edit == .strikeOut ? tool.shortcut : nil,
+                                   optionShortcut: edit == .replace ? tool.shortcut : nil) {
+                                editor?.textEdit = edit
+                            }
+                        }
+                    }
+                    .disabled(editor == nil)
+                } else if let key = tool.shortcut {
                     Button(tool.title) { editor?.toggle(tool) }
                         .keyboardShortcut(key, modifiers: [.command, .control])
                         .disabled(editor == nil)
@@ -73,6 +115,20 @@ struct AnnotationCommands: Commands {
             Button("Find in Document") { editor?.beginSearch() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(editor == nil)
+        }
+    }
+}
+
+/// A keyboard shortcut, if there is one.
+private struct MenuShortcut: ViewModifier {
+    let key: KeyEquivalent?
+    let modifiers: EventModifiers
+
+    func body(content: Content) -> some View {
+        if let key {
+            content.keyboardShortcut(key, modifiers: modifiers)
+        } else {
+            content
         }
     }
 }

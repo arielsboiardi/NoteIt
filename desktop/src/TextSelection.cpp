@@ -203,7 +203,8 @@ bool TextSelection::markup(const QString &kind, const QColor &color, qreal opaci
 
     bool marked = false;
     const QString name = kind == QLatin1String("highlight") ? tr("Highlight")
-                       : kind == QLatin1String("underline") ? tr("Underline") : tr("Strikethrough");
+                       : kind == QLatin1String("underline") ? tr("Underline")
+                       : kind == QLatin1String("squiggly") ? tr("Squiggly") : tr("Strikethrough");
     m_document->beginChanges(name);
     for (int page = firstPage; page <= lastPage; ++page) {
         QPointF a, b;
@@ -221,4 +222,38 @@ bool TextSelection::markup(const QString &kind, const QColor &color, qreal opaci
     if (marked)
         clear();
     return marked;
+}
+
+QVariant TextSelection::replaceText(const QColor &color, qreal opacity)
+{
+    const auto engine = m_document ? m_document->engine() : nullptr;
+    int firstPage = 0, lastPage = 0;
+    QPointF start, end;
+    if (!engine || !range(&firstPage, &start, &lastPage, &end))
+        return {};
+
+    // Struck out on every page; the caret goes after the last line, on the last page.
+    QList<std::pair<int, QVariantList>> pages;
+    for (int page = firstPage; page <= lastPage; ++page) {
+        QPointF a, b;
+        if (!spanOnPage(page, &a, &b))
+            continue;
+        QVariantList list;
+        for (const QRectF &line : PdfDocument::joinLines(engine->selectionRects(page, a, b)))
+            list.append(line);
+        if (!list.isEmpty())
+            pages.append({page, list});
+    }
+    if (pages.isEmpty())
+        return {};
+    m_document->beginChanges(tr("Replace Text"));
+    for (qsizetype i = 0; i + 1 < pages.size(); ++i)
+        m_document->addMarkup(pages[i].first, QStringLiteral("strikeout"), pages[i].second, color, opacity);
+    const int page = pages.last().first;
+    const int id = m_document->replaceText(page, pages.last().second, color, opacity);
+    m_document->endChanges();
+    if (!id)
+        return {};
+    clear();
+    return QVariantMap{{QStringLiteral("page"), page}, {QStringLiteral("id"), id}};
 }

@@ -249,7 +249,7 @@ private struct AnnotationRow: View {
                 if item.annotation.isArea {
                     AreaPreview(annotation: item.annotation, revision: editor.revision)
                 } else {
-                    Label(item.annotation.displayName, systemImage: item.annotation.systemImage)
+                    Label { Text(item.annotation.displayName) } icon: { Image(symbol: item.annotation.systemImage) }
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }

@@ -39,7 +39,7 @@ Item {
     readonly property var annotateTools: [
         { id: "highlight", title: qsTr("Highlight"), icon: "highlighter" },
         { id: "underline", title: qsTr("Underline"), icon: "underline" },
-        { id: "strikeOut", title: qsTr("Strikethrough"), icon: "strikethrough" },
+        { id: "strikeOut", title: qsTr("Proofreading"), icon: "strikethrough" },
         { id: "ink", title: qsTr("Pen"), icon: "pencil" },
         { id: "note", title: qsTr("Note"), icon: "sticky-note" },
         { id: "area", title: qsTr("Area"), icon: "square-dashed" },
@@ -48,6 +48,8 @@ Item {
 
     function isAnnotateTool(id) { return annotateTools.some(t => t.id === id) }
     function toolTitle(id) {
+        if (id === "insertText")
+            return qsTr("Insert Text")
         const found = annotateTools.find(t => t.id === id)
         return found ? found.title : ""
     }

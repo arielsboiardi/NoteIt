@@ -12,6 +12,7 @@ extern "C" {
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <QSaveFile>
+#include <QUuid>
 
 #include <cmath>
 #include <cstring>
@@ -394,6 +395,121 @@ QString MuDocument::title() const
     return length > 0 ? QString::fromUtf8(buffer).trimmed() : QString();
 }
 
+namespace {
+
+// ---- Carets as drawn ----------------------------------------------------------------
+//
+// Other apps' carets come in all sizes and shapes. Every caret is drawn as NoteIt's: the
+// size of the line of text it points into, its point where the caret's own is (the middle
+// of its top), as the Apple app does (AnnotationFactory.displayBounds). A caret already
+// that size (NoteIt's) keeps its own rect; so does one with no text near it. Only the
+// drawing changes: the file keeps the caret until it, or its page, is edited.
+
+/// The text of a page's own contents (not its annotations), or nullptr. The caller drops it.
+fz_stext_page *contentText(fz_context *ctx, fz_page *page)
+{
+    fz_stext_page *text = nullptr;
+    fz_device *device = nullptr;
+    fz_var(text);
+    fz_var(device);
+    fz_try(ctx)
+    {
+        text = fz_new_stext_page(ctx, fz_bound_page(ctx, page));
+        fz_stext_options options;
+        fz_init_stext_options(ctx, &options);
+        device = fz_new_stext_device(ctx, text, &options);
+        fz_run_page_contents(ctx, page, device, fz_identity, nullptr);
+        fz_close_device(ctx, device);
+    }
+    fz_always(ctx)
+        fz_drop_device(ctx, device);
+    fz_catch(ctx)
+    {
+        fz_drop_stext_page(ctx, text);
+        return nullptr;
+    }
+    return text;
+}
+
+/// Where caret `rect` is drawn (both in page space, y down).
+fz_rect caretDisplayRect(fz_context *, fz_stext_page *text, fz_rect rect)
+{
+    if (!text)
+        return rect;
+    const float x = (rect.x0 + rect.x1) / 2;
+    // The point sits at about the baseline: just below it is still the line.
+    for (const float dy : {1.f, -2.f, 3.f}) {
+        const float y = rect.y0 + dy;
+        const fz_rect *found = nullptr;
+        float best = 0;
+        for (fz_stext_block *block = text->first_block; block; block = block->next) {
+            if (block->type != FZ_STEXT_BLOCK_TEXT)
+                continue;
+            for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+                const fz_rect &r = line->bbox;
+                if (y < r.y0 || y > r.y1)
+                    continue;
+                // Beside the text counts too, within 40 points, as for a click.
+                const float distance = x < r.x0 ? r.x0 - x : x > r.x1 ? x - r.x1 : 0;
+                if (distance <= 40 && (!found || distance < best)) {
+                    found = &r;
+                    best = distance;
+                }
+            }
+        }
+        if (!found)
+            continue;
+        const float lineHeight = found->y1 - found->y0;
+        const float h = std::max(4.f, lineHeight * 0.5f), w = h * 1.1f;
+        const float top = found->y1 - lineHeight * 0.22f;
+        const fz_rect ideal = fz_make_rect(x - w / 2, top, x + w / 2, top + h);
+        const float rh = rect.y1 - rect.y0, rw = rect.x1 - rect.x0;
+        const bool fits = rh > 0 && std::abs(rw / rh - 1.1f) < 0.05f && std::abs(rh - h) <= h * 0.25f
+            && std::abs(rect.y0 - ideal.y0) <= h * 0.5f;
+        return fits ? rect : ideal;
+    }
+    return rect;
+}
+
+/// Draws caret `annot` as NoteIt's, in `rect` (page space): a filled ^ with a notch below
+/// its point, 1.1 times as wide as tall, at the top of `rect`.
+void drawCaret(fz_context *ctx, fz_device *device, pdf_annot *annot, fz_rect rect)
+{
+    int n = 0;
+    float c[4] = {1, 0, 0, 0};
+    pdf_annot_color(ctx, annot, &n, c);
+    fz_colorspace *space = n == 1 ? fz_device_gray(ctx) : n == 4 ? fz_device_cmyk(ctx) : fz_device_rgb(ctx);
+    if (n != 1 && n != 3 && n != 4) {
+        c[0] = 1, c[1] = 0, c[2] = 0;
+    }
+    const float w = rect.x1 - rect.x0, h = rect.y1 - rect.y0;
+    const float ch = std::min(h, w / 1.1f), cw = ch * 1.1f;
+    const float mid = (rect.x0 + rect.x1) / 2, top = rect.y0;
+    fz_path *path = fz_new_path(ctx);
+    fz_try(ctx)
+    {
+        fz_moveto(ctx, path, mid - cw / 2, top + ch);
+        fz_lineto(ctx, path, mid, top);
+        fz_lineto(ctx, path, mid + cw / 2, top + ch);
+        fz_lineto(ctx, path, mid, top + ch * 0.55f);
+        fz_closepath(ctx, path);
+        fz_fill_path(ctx, device, path, 0, fz_identity, space, c, pdf_annot_opacity(ctx, annot),
+                     fz_default_color_params);
+    }
+    fz_always(ctx)
+        fz_drop_path(ctx, path);
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
+/// Whether a reader shows `annot` on screen (its /F flags).
+bool isShown(fz_context *ctx, pdf_annot *annot)
+{
+    return !(pdf_annot_flags(ctx, annot) & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE | PDF_ANNOT_IS_NO_VIEW));
+}
+
+} // namespace
+
 fz_display_list *MuDocument::keepDisplayList(fz_context *ctx, int index, QString *error) const
 {
     QMutexLocker lock(&m_mutex);
@@ -417,19 +533,30 @@ fz_display_list *MuDocument::keepDisplayList(fz_context *ctx, int index, QString
     fz_var(page);
     fz_var(list);
     fz_var(device);
+    fz_stext_page *text = nullptr;
+    fz_var(text);
     fz_try(ctx)
     {
         page = fz_load_page(ctx, m_doc, index);
-        pdf_page *pdfPage = hidden ? pdf_page_from_fz_page(ctx, page) : nullptr;
+        pdf_page *pdfPage = pdf_page_from_fz_page(ctx, page);
         if (!pdfPage) {
             list = fz_new_display_list_from_page(ctx, page);
         } else {
+            // Carets are drawn here (see "Carets as drawn"), from the text they sit on.
+            for (pdf_annot *a = pdf_first_annot(ctx, pdfPage); a && !text; a = pdf_next_annot(ctx, a)) {
+                if (pdf_annot_type(ctx, a) == PDF_ANNOT_CARET)
+                    text = contentText(ctx, page);
+            }
             list = fz_new_display_list(ctx, fz_bound_page(ctx, page));
             device = fz_new_list_device(ctx, list);
             fz_run_page_contents(ctx, page, device, fz_identity, nullptr);
             for (pdf_annot *a = pdf_first_annot(ctx, pdfPage); a; a = pdf_next_annot(ctx, a)) {
-                if (pdf_to_num(ctx, pdf_annot_obj(ctx, a)) != hidden)
+                if (pdf_to_num(ctx, pdf_annot_obj(ctx, a)) == hidden)
+                    continue;
+                if (pdf_annot_type(ctx, a) != PDF_ANNOT_CARET)
                     pdf_run_annot(ctx, a, device, fz_identity, nullptr);
+                else if (isShown(ctx, a))
+                    drawCaret(ctx, device, a, caretDisplayRect(ctx, text, pdf_bound_annot(ctx, a)));
             }
             fz_run_page_widgets(ctx, page, device, fz_identity, nullptr);
             fz_close_device(ctx, device);
@@ -437,6 +564,7 @@ fz_display_list *MuDocument::keepDisplayList(fz_context *ctx, int index, QString
     }
     fz_always(ctx)
     {
+        fz_drop_stext_page(ctx, text);
         fz_drop_device(ctx, device);
         fz_drop_page(ctx, page);
     }
@@ -609,6 +737,50 @@ bool MuDocument::hasTextAt(int index, QPointF point, qreal tolerance) const
         }
     }
     return false;
+}
+
+bool MuDocument::insertionPoint(int index, QPointF point, qreal *x, QRectF *character, qreal tolerance) const
+{
+    QMutexLocker lock(&m_textMutex);
+    fz_context *ctx = MuContext::forThisThread();
+    auto *text = static_cast<fz_stext_page *>(textPage(ctx, index));
+    if (!text)
+        return false;
+
+    const QPointF o = origin(index);
+    const fz_point p = toFz(point, o);
+    const float t = float(tolerance);
+    // The clicked glyph's own box (spaces too) gives the edge; its line's box the height,
+    // so a caret is the same size wherever it goes on a line.
+    fz_rect best = fz_empty_rect;
+    fz_rect bestLine = fz_empty_rect;
+    float bestDistance = 0;
+    for (fz_stext_block *block = text->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT)
+            continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+            const fz_rect r = line->bbox;
+            if (p.x < r.x0 - t || p.x > r.x1 + t || p.y < r.y0 - t || p.y > r.y1 + t)
+                continue;
+            for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
+                const fz_rect box = fz_rect_from_quad(ch->quad);
+                if (box.x1 <= box.x0)
+                    continue;
+                // Inside the glyph: distance 0; beside it, how far from its nearer edge.
+                const float distance = p.x < box.x0 ? box.x0 - p.x : p.x > box.x1 ? p.x - box.x1 : 0;
+                if (fz_is_empty_rect(best) || distance < bestDistance) {
+                    best = box;
+                    bestLine = r;
+                    bestDistance = distance;
+                }
+            }
+        }
+    }
+    if (fz_is_empty_rect(best))
+        return false;
+    *x = (p.x < (best.x0 + best.x1) / 2 ? best.x0 : best.x1) - o.x();
+    *character = QRectF(best.x0 - o.x(), bestLine.y0 - o.y(), best.x1 - best.x0, bestLine.y1 - bestLine.y0);
+    return true;
 }
 
 QPointF MuDocument::nearestTextPoint(int index, QPointF point) const
@@ -1025,7 +1197,9 @@ MuDocument::AnnotationKind kindOf(enum pdf_annot_type type)
     switch (type) {
     case PDF_ANNOT_HIGHLIGHT: return MuDocument::AnnotationKind::Highlight;
     case PDF_ANNOT_UNDERLINE: return MuDocument::AnnotationKind::Underline;
+    case PDF_ANNOT_SQUIGGLY: return MuDocument::AnnotationKind::Squiggly;
     case PDF_ANNOT_STRIKE_OUT: return MuDocument::AnnotationKind::StrikeOut;
+    case PDF_ANNOT_CARET: return MuDocument::AnnotationKind::Caret;
     case PDF_ANNOT_TEXT: return MuDocument::AnnotationKind::Note;
     case PDF_ANNOT_INK:
     case PDF_ANNOT_LINE: // a straight Line: drawn and edited like the Pen's curves
@@ -1077,6 +1251,80 @@ pdf_annot *findAnnot(fz_context *ctx, pdf_page *page, int id)
             return a;
     }
     return nullptr;
+}
+
+// ---- Proofreading -------------------------------------------------------------------
+//
+// Proofreading marks, as Acrobat makes them. Insert Text is a Caret whose /Contents is
+// the text to insert. Replace Text is a StrikeOut over the old text (/IT
+// /StrikeOutTextEdit) grouped with a Caret at its end (/IT /Replace) holding the new
+// text: the strikeout's /IRT is the caret and its /RT /Group (ISO 32000-1, 12.5.6.2 and
+// 12.5.6.10). The pair is listed, deleted and recoloured as one.
+
+/// Whether `strike` is the strikeout of the Replace mark whose caret is `caret`.
+bool replaces(fz_context *ctx, pdf_annot *strike, pdf_annot *caret)
+{
+    if (pdf_annot_type(ctx, strike) != PDF_ANNOT_STRIKE_OUT || pdf_annot_type(ctx, caret) != PDF_ANNOT_CARET)
+        return false;
+    pdf_obj *s = pdf_annot_obj(ctx, strike);
+    pdf_obj *c = pdf_annot_obj(ctx, caret);
+    pdf_obj *irt = pdf_dict_get(ctx, s, PDF_NAME(IRT));
+    return irt && pdf_to_num(ctx, irt) == pdf_to_num(ctx, c)
+        && pdf_name_eq(ctx, pdf_dict_get(ctx, s, PDF_NAME(RT)), PDF_NAME(Group));
+}
+
+/// The strikeout grouped with `caret` on `page`: the first one whose /IRT is it, should
+/// several be (a caret pairs with one strikeout, as in the Apple app), or nullptr.
+pdf_annot *strikeOf(fz_context *ctx, pdf_page *page, pdf_annot *caret)
+{
+    for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+        if (a != caret && replaces(ctx, a, caret))
+            return a;
+    }
+    return nullptr;
+}
+
+/// The other half of `annot`'s Replace mark on `page`, or nullptr (borrowed).
+pdf_annot *partnerOf(fz_context *ctx, pdf_page *page, pdf_annot *annot)
+{
+    const enum pdf_annot_type type = pdf_annot_type(ctx, annot);
+    if (type == PDF_ANNOT_CARET)
+        return strikeOf(ctx, page, annot);
+    if (type != PDF_ANNOT_STRIKE_OUT)
+        return nullptr;
+    // Its caret, unless an earlier strikeout is grouped with that caret already.
+    for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
+        if (a != annot && replaces(ctx, annot, a))
+            return strikeOf(ctx, page, a) == annot ? a : nullptr;
+    }
+    return nullptr;
+}
+
+/// A Replace caret: /IT /Replace, or a strikeout grouped with it.
+bool isReplaceCaret(fz_context *ctx, pdf_page *page, pdf_annot *annot)
+{
+    if (pdf_annot_type(ctx, annot) != PDF_ANNOT_CARET)
+        return false;
+    const char *intent = pdf_to_name(ctx, pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(IT)));
+    return std::strcmp(intent, "Replace") == 0 || partnerOf(ctx, page, annot) != nullptr;
+}
+
+void putOpacity(fz_context *ctx, pdf_annot *annot, float opacity);
+
+/// A new caret in `rect` (MuPDF's page space) named `name` (its /NM), drawn by MuPDF.
+pdf_annot *createCaret(fz_context *ctx, pdf_page *page, fz_rect rect, const char *name, const float rgb[3],
+                       float opacity, bool replace)
+{
+    pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_CARET);
+    pdf_set_annot_rect(ctx, annot, rect);
+    pdf_set_annot_color(ctx, annot, 3, rgb);
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    pdf_dict_put_text_string(ctx, obj, PDF_NAME(NM), name);
+    if (replace)
+        pdf_dict_put_drop(ctx, obj, PDF_NAME(IT), pdf_new_name(ctx, "Replace"));
+    putOpacity(ctx, annot, opacity);
+    pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
+    return annot;
 }
 
 // ---- Opacity and fills ------------------------------------------------------------
@@ -1489,6 +1737,61 @@ void fixNoteAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
         if (opacity < 1)
             putAlpha(ctx, res, "Alpha", opacity, opacity);
         form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, 20, 20), fz_identity, res, buffer);
+        pdf_obj *ap = pdf_dict_put_dict(ctx, obj, PDF_NAME(AP), 1);
+        pdf_dict_put(ctx, ap, PDF_NAME(N), form);
+    }
+    fz_always(ctx)
+    {
+        pdf_drop_obj(ctx, form);
+        pdf_drop_obj(ctx, res);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
+// ---- Carets -------------------------------------------------------------------------
+//
+// MuPDF draws a caret at a fixed 20 × 14 points and resizes its /Rect to that, which
+// would be far bigger than the text it sits on and than the Apple app's carets (sized to
+// the line). The rect it had is put back and the caret drawn in it: a filled ^ with a
+// notch below its point, as the Apple app draws it (MarkupDrawing).
+
+constexpr char kCaretMark[] = "%NoteIt caret\n";
+
+/// Draws caret `annot` in `rect` (PDF space, its /Rect before MuPDF redrew it).
+void fixCaretAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot, fz_rect rect)
+{
+    pdf_obj *obj = pdf_annot_obj(ctx, annot);
+    pdf_dict_put_rect(ctx, obj, PDF_NAME(Rect), rect);
+    pdf_dict_del(ctx, obj, PDF_NAME(RD));
+
+    const float red[3] = {1, 0, 0};
+    float c[3];
+    annotRgb(ctx, annot, c, red);
+    const float opacity = opacityOf(ctx, annot);
+    const float w = rect.x1 - rect.x0, h = rect.y1 - rect.y0;
+    // Always 1.1 times as wide as it is tall, at the top of its bounds, whatever their shape.
+    const float ch = std::min(h, w / 1.1f), cw = ch * 1.1f;
+    const float left = (w - cw) / 2, base = h - ch;
+
+    fz_buffer *buffer = fz_new_buffer(ctx, 256);
+    pdf_obj *res = nullptr;
+    pdf_obj *form = nullptr;
+    fz_var(res);
+    fz_var(form);
+    fz_try(ctx)
+    {
+        fz_append_string(ctx, buffer, kCaretMark);
+        if (opacity < 1)
+            fz_append_string(ctx, buffer, "/Alpha gs\n");
+        fz_append_printf(ctx, buffer, "%g %g %g rg\n", c[0], c[1], c[2]);
+        fz_append_printf(ctx, buffer, "%g %g m %g %g l %g %g l %g %g l h f\n", left, base, w / 2, h,
+                         left + cw, base, w / 2, base + ch * 0.45f);
+        res = pdf_new_dict(ctx, pdf, 1);
+        if (opacity < 1)
+            putAlpha(ctx, res, "Alpha", opacity, opacity);
+        form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, w, h), fz_identity, res, buffer);
         pdf_obj *ap = pdf_dict_put_dict(ctx, obj, PDF_NAME(AP), 1);
         pdf_dict_put(ctx, ap, PDF_NAME(N), form);
     }
@@ -2058,6 +2361,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         fz_matrix ctm = fz_identity;
         int id = 0;
         int flags = 0;
+        int partner = 0;
+        bool replaceCaret = false;
         bool ok = true;
         fz_try(ctx)
         {
@@ -2065,6 +2370,9 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             flags = pdf_annot_flags(ctx, annot);
             id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
             if (listed(type)) {
+                if (pdf_annot *other = partnerOf(ctx, page, annot))
+                    partner = pdf_to_num(ctx, pdf_annot_obj(ctx, other));
+                replaceCaret = isReplaceCaret(ctx, page, annot);
                 rect = isArea(ctx, annot) ? areaRect(ctx, annot)
                      : pdf_annot_has_rect(ctx, annot) ? pdf_annot_rect(ctx, annot) : pdf_bound_annot(ctx, annot);
                 pdf_annot_color(ctx, annot, &colorCount, color);
@@ -2126,6 +2434,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 item.fillColor = colorFrom(fillCount, fillColor);
             item.contents = QString::fromUtf8(contents);
             item.hidden = flags & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE);
+            item.partner = partner;
+            item.replaces = replaceCaret;
             if (modified > 0)
                 item.modified = QDateTime::fromSecsSinceEpoch(modified);
 
@@ -2286,11 +2596,35 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
         ok = edit(ctx, page);
         if (ok) {
             // Text boxes that changed are drawn here, not by MuPDF.
+            // Carets MuPDF is about to redraw: their rects, to put back (see "Carets").
+            constexpr int kMaxCarets = 64;
+            fz_rect caretRects[kMaxCarets];
+            int caretIds[kMaxCarets];
+            int carets = 0;
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
                 if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT && pdf_annot_needs_resynthesis(ctx, a))
                     drawTextBox(ctx, pdf, a);
+                if (pdf_annot_type(ctx, a) == PDF_ANNOT_CARET && carets < kMaxCarets
+                    && (pdf_annot_needs_resynthesis(ctx, a) || !appearanceStartsWith(ctx, pdf_annot_obj(ctx, a), kCaretMark))) {
+                    caretRects[carets] = pdf_dict_get_rect(ctx, pdf_annot_obj(ctx, a), PDF_NAME(Rect));
+                    caretIds[carets++] = pdf_to_num(ctx, pdf_annot_obj(ctx, a));
+                }
             }
             pdf_update_page(ctx, page);
+            if (carets > 0) {
+                // Each is saved as it's drawn (see "Carets as drawn").
+                fz_matrix ctm;
+                pdf_page_transform(ctx, page, nullptr, &ctm);
+                const fz_matrix back = fz_invert_matrix(ctm);
+                fz_stext_page *text = contentText(ctx, &page->super);
+                for (int i = 0; i < carets; ++i) {
+                    if (pdf_annot *caret = findAnnot(ctx, page, caretIds[i])) {
+                        const fz_rect shown = caretDisplayRect(ctx, text, fz_transform_rect(caretRects[i], ctm));
+                        fixCaretAppearance(ctx, pdf, caret, fz_transform_rect(shown, back));
+                    }
+                }
+                fz_drop_stext_page(ctx, text);
+            }
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
                 if (isArea(ctx, a)) {
                     fixAreaAppearance(ctx, a);
@@ -2350,6 +2684,7 @@ int MuDocument::addMarkup(int index, AnnotationKind kind, const QList<QRectF> &l
     switch (kind) {
     case AnnotationKind::Highlight: type = PDF_ANNOT_HIGHLIGHT; name = "Highlight"; break;
     case AnnotationKind::Underline: type = PDF_ANNOT_UNDERLINE; name = "Underline"; break;
+    case AnnotationKind::Squiggly: type = PDF_ANNOT_SQUIGGLY; name = "Squiggly"; break;
     case AnnotationKind::StrikeOut: type = PDF_ANNOT_STRIKE_OUT; name = "Strikethrough"; break;
     default: return 0;
     }
@@ -2370,6 +2705,73 @@ int MuDocument::addMarkup(int index, AnnotationKind kind, const QList<QRectF> &l
         pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
         id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
         pdf_drop_annot(ctx, annot);
+        return true;
+    });
+    return id;
+}
+
+QRectF MuDocument::replaceCaretRect(int index, const QList<QRectF> &lines) const
+{
+    // After the last struck character (lines come in reading order), sized as an Insert
+    // caret placed there: from its line of text, not the strikeout's band, which can be
+    // taller, so the two kinds of caret look the same.
+    const QRectF last = lines.last();
+    qreal x = 0;
+    QRectF character;
+    const bool found = insertionPoint(index, QPointF(last.right() - 0.5, last.center().y()), &x, &character);
+    return caretRect(found ? x : last.right(), found ? character : last);
+}
+
+QRectF MuDocument::caretRect(qreal x, const QRectF &line)
+{
+    // Page points run down: the line's bottom is the PDF's minY.
+    const qreal height = std::max<qreal>(4, line.height() * 0.5);
+    const qreal width = height * 1.1;
+    return QRectF(x - width / 2, line.bottom() - line.height() * 0.22, width, height);
+}
+
+int MuDocument::addCaret(int index, QRectF rect, const QColor &color, qreal opacity)
+{
+    const fz_rect r = fzRect(rect, origin(index));
+    const Rgb rgb = rgbOf(color);
+    const QByteArray name = QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper().toUtf8();
+    int id = 0;
+    editPage(index, "Insert Text", [&](fz_context *ctx, pdf_page *page) {
+        pdf_annot *annot = createCaret(ctx, page, r, name.constData(), rgb.c, float(opacity), false);
+        id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
+        pdf_drop_annot(ctx, annot);
+        return true;
+    });
+    return id;
+}
+
+int MuDocument::replaceText(int index, const QList<QRectF> &lines, const QColor &color, qreal opacity)
+{
+    if (lines.isEmpty())
+        return 0;
+    const QPointF o = origin(index);
+    std::vector<fz_quad> quads;
+    for (const QRectF &line : lines)
+        quads.push_back(fz_quad_from_rect(fzRect(line, o)));
+    const fz_rect caret = fzRect(replaceCaretRect(index, lines), o);
+    const Rgb rgb = rgbOf(color);
+    const QByteArray name = QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper().toUtf8();
+
+    int id = 0;
+    editPage(index, "Replace Text", [&](fz_context *ctx, pdf_page *page) {
+        pdf_annot *strike = pdf_create_annot(ctx, page, PDF_ANNOT_STRIKE_OUT);
+        pdf_set_annot_color(ctx, strike, 3, rgb.c);
+        pdf_set_annot_quad_points(ctx, strike, int(quads.size()), quads.data());
+        putOpacity(ctx, strike, float(opacity));
+        pdf_set_annot_modification_date(ctx, strike, int64_t(time(nullptr)));
+        pdf_annot *annot = createCaret(ctx, page, caret, name.constData(), rgb.c, float(opacity), true);
+        pdf_obj *s = pdf_annot_obj(ctx, strike);
+        pdf_dict_put(ctx, s, PDF_NAME(IRT), pdf_annot_obj(ctx, annot));
+        pdf_dict_put(ctx, s, PDF_NAME(RT), PDF_NAME(Group));
+        pdf_dict_put_drop(ctx, s, PDF_NAME(IT), pdf_new_name(ctx, "StrikeOutTextEdit"));
+        id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
+        pdf_drop_annot(ctx, annot);
+        pdf_drop_annot(ctx, strike);
         return true;
     });
     return id;
@@ -2663,6 +3065,9 @@ bool MuDocument::setAnnotationColor(int index, int id, const QColor &color)
         pdf_set_annot_color(ctx, annot, 3, rgb.c);
         if (fillFollows)
             putFill(ctx, annot, true, fillOpacityOf(ctx, annot), rgb.c);
+        // Both halves of a Replace mark.
+        if (pdf_annot *partner = partnerOf(ctx, pdf_annot_page(ctx, annot), annot))
+            pdf_set_annot_color(ctx, partner, 3, rgb.c);
     });
 }
 
@@ -2670,6 +3075,8 @@ bool MuDocument::setAnnotationOpacity(int index, int id, qreal opacity)
 {
     return editAnnotation(index, id, "Change Opacity", [&](fz_context *ctx, pdf_annot *annot) {
         putOpacity(ctx, annot, float(opacity));
+        if (pdf_annot *partner = partnerOf(ctx, pdf_annot_page(ctx, annot), annot))
+            putOpacity(ctx, partner, float(opacity));
     });
 }
 
@@ -2827,9 +3234,15 @@ bool MuDocument::setMarkupLines(int index, int id, const QList<QRectF> &lines, c
     std::vector<fz_quad> quads;
     for (const QRectF &line : lines)
         quads.push_back(fz_quad_from_rect(fzRect(line, o)));
+    // A Replace's caret follows the end of its strikeout (in the same undo step).
+    const fz_rect caret = fzRect(replaceCaretRect(index, lines), o);
     return editAnnotation(index, id, name, [&](fz_context *ctx, pdf_annot *annot) {
         if (pdf_annot_has_quad_points(ctx, annot))
             pdf_set_annot_quad_points(ctx, annot, int(quads.size()), quads.data());
+        if (pdf_annot_type(ctx, annot) == PDF_ANNOT_STRIKE_OUT) {
+            if (pdf_annot *partner = partnerOf(ctx, pdf_annot_page(ctx, annot), annot))
+                pdf_set_annot_rect(ctx, partner, caret);
+        }
     });
 }
 
@@ -3204,7 +3617,13 @@ bool MuDocument::removeAnnotation(int index, int id, const char *name)
         pdf_annot *annot = findAnnot(ctx, page, id);
         if (!annot)
             return false;
+        // A Replace mark's other half goes too (unless MuPDF took it with its reply).
+        pdf_annot *partner = partnerOf(ctx, page, annot);
+        const int partnerId = partner ? pdf_to_num(ctx, pdf_annot_obj(ctx, partner)) : 0;
         pdf_delete_annot(ctx, page, annot);
+        if (partnerId)
+            if (pdf_annot *other = findAnnot(ctx, page, partnerId))
+                pdf_delete_annot(ctx, page, other);
         return true;
     });
 }

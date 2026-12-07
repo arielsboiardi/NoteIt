@@ -37,7 +37,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent build/DerivedData/Build/Products/"Release/Note it.app" dist/NoteIt-macOS.zip
+          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/NoteIt.app dist/NoteIt-macOS.zip
 
       - uses: actions/upload-artifact@v4
         with:

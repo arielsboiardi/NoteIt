@@ -1,66 +1,100 @@
-# Note it (注)
+# NoteIt (注)
 
-An open-source PDF reader and annotator for macOS, iPadOS and iOS — no subscription, no cloud, your documents never leave your device.
+A free, open-source PDF reader and annotator for macOS, iPadOS, iOS, Windows and Linux: no
+subscription, no account, no cloud. Your documents never leave your device.
 
-Built with SwiftUI and Apple's PDFKit. Annotations are saved as standard PDF annotations, so they show up in Preview, Acrobat and other readers.
+> **Early version.** NoteIt is young (0.x): expect rough edges and changes between
+> versions. Annotations are standard, so other readers can always open your files, but
+> keep backups of the ones that matter. Bug reports are welcome.
 
-## Features (v0.2)
+## What sets it apart
 
-- **View / Annotate modes**, opaque chrome floating on the canvas as rounded islands; pages fade and blur softly under the toolbar
-- **Annotate strip**: highlight, underline, strikethrough, pen, note, area (drag a box around a figure or equation) — each tool remembers its colour
-- **Floating markup bar** when you select text: highlight colours, underline, strike, copy
-- **Properties panel**: colour, pen thickness and comment of the selected annotation, or of the active tool
-- **Hand + text tool**: over text the pointer selects; anywhere else (margins, images) drag to move the page
-- Click to select an annotation, drag notes and drawings to move them, Delete to remove, Esc to deselect
-- **Page overview** (⌥⌘G): a grid of all pages; double-click a page to open it there
-  - Select pages (⌘/⇧-click), then rotate, delete or drag them to a new place
-  - **Insert** a blank page, or the pages of another PDF: all of them, or ranges typed as
-    in a print dialog ("1–3, 7, 10-12"). From the Insert button (after the selection, or
-    at the end), a page's context menu (before or after it), or by dropping PDF files
-    between pages, which merges them into the document
-  - **Copy and paste** pages between documents, and to and from Preview on the Mac
-  - **New document** from the selected pages
-  - Pages keep their annotations, and each change is one undo step
-- Sidebar: thumbnails, outline, annotation list, search
-- Standard PDF annotations, autosave, undo/redo, password-protected PDFs
+- **Standard PDF annotations, everywhere.** Everything you mark is saved in the PDF itself,
+  as the PDF standard defines it: it shows up, and can be edited, in Preview, Acrobat and
+  any other reader. No sidecar files, no private format, nothing to export.
+- **One app on every system.** The Apple app (SwiftUI, PDFKit) and the Windows and Linux app
+  (Qt, MuPDF) work alike, and the same file moves freely between them.
+- **Free, with every feature.** No subscription and no paid tier: organizing pages, merging
+  PDFs and proofreading marks are included, as is everything else.
+- **Proofreading as Acrobat does it.** Strike out, replace and insert text with standard
+  caret marks that Acrobat and other readers show as edits.
+- **Marks you can fix.** Drag the handles at a highlight's ends to change the text it
+  covers; touching marks of the same kind and colour join into one.
+- **Lines you can reshape.** The pen draws freehand or a smooth line through points you
+  place; move a point and the line bends there. Open lines can end in arrows.
+- **Made for reading papers.** Hover a link for a preview of its target; a citation shows
+  just the reference it points to. Back and forward through jumps, a loupe, page colours
+  (dark, night, sepia, solarized).
+- **Follows the file.** A PDF changed by another app (a LaTeX build, say) is read again; if
+  you have unsaved changes too, NoteIt asks which version to keep. Digitally signed PDFs
+  are never rewritten behind your back.
 
-Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–6 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
-⌥⌘G page overview, ⌘[ / ⌘] back and forward through page jumps, ⌘+ / ⌘− / ⌘0 zoom.
+## Features
+
+- **View and Annotate modes**, with the tools in islands floating over the pages
+- **Annotate:** highlight, underline (straight or squiggly), strikethrough, replace and
+  insert text, pen (freehand or line), sticky note, area (a box around a figure or
+  equation, solid or dashed, with a fill colour), text box. Each tool remembers its colour
+- **A bar over selected text** to highlight, underline, strike or copy it
+- **Edit annotations:** click one to change its colour, width or note; drag notes, drawings
+  and areas; Delete removes. A note on any annotation, shown as a post-it in the margin
+- **Page overview** (⌥⌘G): select pages, then rotate, delete, drag to a new place, copy and
+  paste between documents; insert blank pages or the pages of another PDF (all, or ranges
+  as in a print dialog, "1–3, 7"), or drop PDFs between pages to merge them; a new
+  document from the selected pages
+- **Sidebar:** thumbnails, outline, annotation list, search
+- **Tabs** and a Home screen with recent files; each file reopens where you left it
+- **Print** with or without annotations, which also saves a flattened copy
+- Autosave, undo and redo, password-protected PDFs
+
+Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–7 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
+⌥⌘G page overview, ⌘[ / ⌘] back and forward through page jumps, ⌘+ / ⌘− / ⌘0 zoom. On
+Windows and Linux ⌘ is Ctrl (see the [desktop README](desktop/README.md)).
 
 ## How it compares
 
 NoteIt (the Apple app and the Windows and Linux app) next to other PDF annotators.
-✅ yes · ◐ partly · — no. Other apps as of December 2026, free versions unless noted;
-corrections are welcome.
+✅ yes · ◐ partly · — no · paid: only with a paid version or subscription. Other apps as
+of December 2026, free versions; corrections are welcome.
 
-| Feature                                   |        NoteIt         | Preview | Acrobat Reader | PDF Expert | Skim |     Okular     |      Xournal++      |
-| ----------------------------------------- | :-------------------: | :-----: | :------------: | :--------: | :--: | :------------: | :-----------------: |
-| Highlight, underline, strikethrough       |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Squiggly underline                        |           ✅           |    —    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
-| Insert and replace text (proofreading)    |           ✅           |    —    |       ✅        |     —      |  —   |       —        |          —          |
-| Change a mark's text afterwards (handles) |           ✅           |    —    |       —        |     —      |  —   |       —        |          —          |
-| Sticky notes                              |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
-| A note on any annotation                  |           ✅           |    —    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
-| Freehand pen                              |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Pressure-sensitive pen                    |           —           |    —    |       —        |     ✅      |  —   |       —        |          ✅          |
-| Eraser for pen strokes                    |           —           |    —    |       —        |     ✅      |  —   |       —        |          ✅          |
-| Smooth curves with editable points        |           ✅           |    —    |       —        |     —      |  —   |       —        |          —          |
-| Rectangle                                 |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Ellipse, straight line, arrow             |  ◐ no ellipse yet     |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Dashed outlines, separate fill colour     |           ✅           |    —    |       ✅        |     ✅      |  —   |       —        |          —          |
-| Text box                                  |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Stamps and signatures                     |           —           |    ✅    |       ✅        |     ✅      |  —   |       ✅        |          —          |
-| Annotation list in the sidebar            |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
-| Export annotations as text or Markdown    |           —           |    —    |      paid      |     ✅      |  ✅   |       —        |          —          |
-| Print, with or without annotations        |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Flattened copy (Save as PDF from Print)   |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Replies, author, review status            |           —           |    —    |       ✅        |     ✅      |  —   |       ✅        |          —          |
-| Rotate, delete and rearrange pages        |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
-| Insert or merge pages                     |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
-| Reloads when the file changes on disk     |           ✅           |    —    |       —        |     —      |  ✅   |       ✅        |          —          |
-| Reopens a file where you left off         |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
-| Back and forward through page jumps       |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
-| macOS, iPadOS, Windows and Linux          |           ✅           |   Mac   |  Mac, Windows  | Mac, iPad  | Mac  | Linux, Windows | Mac, Windows, Linux |
+| Feature                                   | NoteIt | Preview | Acrobat Reader | PDF Expert | Foxit PDF Reader | Skim | Okular | Xournal++ |
+| ----------------------------------------- | :----: | :-----: | :------------: | :--------: | :--------------: | :--: | :----: | :-------: |
+| Saves standard PDF annotations¹           |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ◐   |   ✅   |     —     |
+| Highlight, underline, strikethrough       |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Squiggly underline                        |   ✅   |    —    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
+| Insert and replace text (proofreading)    |   ✅   |    —    |       ✅       |     —      |        ✅        |  —   |   —    |     —     |
+| Change a mark's text afterwards (handles) |   ✅   |    —    |       —        |     —      |        —         |  —   |   —    |     —     |
+| Sticky notes                              |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
+| A note on any annotation                  |   ✅   |    —    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
+| Freehand pen                              |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Pressure-sensitive pen                    |   —    |    —    |       —        |    paid    |        —         |  —   |   —    |    ✅     |
+| Eraser for pen strokes                    |   —    |    —    |       —        |    paid    |        ✅        |  —   |   —    |    ✅     |
+| Smooth curves with editable points        |   ✅   |    —    |       —        |     —      |        —         |  —   |   —    |     —     |
+| Rectangle                                 |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Straight line, arrow                      |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Dashed outlines, separate fill colour     |   ✅   |    —    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
+| Text box                                  |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Stamps and signatures                     |   —    |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
+| Annotation list in the sidebar            |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
+| Export annotations as text or Markdown    |   —    |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |
+| Print, with or without annotations        |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
+| Flattened copy (Save as PDF from Print)   |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
+| Replies, author, review status            |   —    |    —    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
+| Rotate, delete and rearrange pages        |   ✅   |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
+| Insert or merge pages                     |   ✅   |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
+| Edit the PDF's own text                   |   —    |    —    |      paid      |    paid    |       paid       |  —   |   —    |     —     |
+| Reloads when the file changes on disk     |   ✅   |    —    |       —        |     —      |        —         |  ✅  |   ✅   |     —     |
+| Reopens a file where you left off         |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
+| Back and forward through page jumps       |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
+| Runs on                                   | Mac, iPad, iPhone, Windows, Linux | Mac | Mac, Windows | Mac, iPad, iPhone | Mac, Windows | Mac | Linux, Windows | Mac, Windows, Linux |
+
+¹ Annotations other readers can show and edit. **Skim** keeps its notes in the file's
+extended attributes, outside the PDF (lost when the file is emailed or synced by many
+services); it writes them into the PDF only on export, after which Skim can't edit them.
+**Xournal++** keeps them in its own `.xopp` file next to the PDF; exporting a PDF flattens
+them into the page. **Okular** saves standard annotations into the PDF; older versions kept
+them in a file of their own. **PDF Expert** is free only for reading: every tool
+that changes a PDF needs its subscription.
 
 ## Build
 
@@ -94,7 +128,7 @@ there is written into the project file.
 
 ## License
 
-Note it is free software: you can redistribute it and/or modify it under the terms of the
+NoteIt is free software: you can redistribute it and/or modify it under the terms of the
 [GNU General Public License](LICENSE) as published by the Free Software Foundation, either
 version 3 of the License, or (at your option) any later version (`GPL-3.0-or-later`).
 
@@ -106,8 +140,8 @@ Copyright © 2026 Ariel S. Boiardi
 
 ### Name and icon
 
-The license covers the source code only. The names "Note it", "NoteIt" and 注 as the app's
-name, and the app icon, are not licensed under the GPL. If you distribute a modified version,
+The license covers the source code only. The names "NoteIt" and "Note it", 注 as the app's name,
+and the app icon are not licensed under the GPL. If you distribute a modified version,
 give it a different name and icon so it is not mistaken for the official app.
 
 ## Contributing

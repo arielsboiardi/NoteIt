@@ -130,6 +130,29 @@ QList<QPointF> fromStored(const StoredLine &line, qreal height)
     return result;
 }
 
+/// Opens `path` from a copy in memory, so it can be saved over: Windows doesn't let a file
+/// that is open be replaced.
+pdf_document *openToSaveOver(fz_context *ctx, const QString &path)
+{
+    fz_buffer *buffer = fz_read_file(ctx, path.toUtf8().constData());
+    fz_stream *stream = nullptr;
+    pdf_document *doc = nullptr;
+    fz_var(stream);
+    fz_try(ctx)
+    {
+        stream = fz_open_buffer(ctx, buffer);
+        doc = pdf_open_document_with_stream(ctx, stream);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_stream(ctx, stream);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+    return doc;
+}
+
 /// Another app changes the first Ink annotation's drawing (and nothing else), as Acrobat
 /// does when it reshapes one: every point of its stroke goes through `change`.
 bool reshapeElsewhere(const QString &path, const std::function<QPointF(QPointF)> &change)
@@ -144,7 +167,7 @@ bool reshapeElsewhere(const QString &path, const std::function<QPointF(QPointF)>
     fz_var(ok);
     fz_try(ctx)
     {
-        doc = pdf_open_document(ctx, path.toUtf8().constData());
+        doc = openToSaveOver(ctx, path);
         page = pdf_load_page(ctx, doc, 0);
         fz_matrix ctm;
         pdf_page_transform(ctx, page, nullptr, &ctm);
@@ -574,7 +597,7 @@ void AnnotationsTest::readsReplaceFromOtherApps()
         fz_var(ok);
         fz_try(ctx)
         {
-            pdf = pdf_open_document(ctx, m_path.toUtf8().constData());
+            pdf = openToSaveOver(ctx, m_path);
             page = pdf_load_page(ctx, pdf, 0);
             pdf_annot *strike = nullptr, *caret = nullptr;
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a))
@@ -627,7 +650,7 @@ void AnnotationsTest::othersCaretsTakeOurSize()
         fz_var(ok);
         fz_try(ctx)
         {
-            pdf = pdf_open_document(ctx, m_path.toUtf8().constData());
+            pdf = openToSaveOver(ctx, m_path);
             page = pdf_load_page(ctx, pdf, 0);
             pdf_obj *caret = pdf_annot_obj(ctx, pdf_first_annot(ctx, page));
             pdf_obj *copy = pdf_copy_dict(ctx, caret);
@@ -690,7 +713,7 @@ void AnnotationsTest::caretPairsWithOneStrikeout()
         fz_var(ok);
         fz_try(ctx)
         {
-            pdf = pdf_open_document(ctx, m_path.toUtf8().constData());
+            pdf = openToSaveOver(ctx, m_path);
             page = pdf_load_page(ctx, pdf, 0);
             pdf_annot *caret = nullptr;
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a))

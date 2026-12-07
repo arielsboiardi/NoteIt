@@ -1003,8 +1003,9 @@ bool drawsLikeStandardFont(const QString &family, MuDocument::TextFamily which)
     const qreal expected = MuDocument::textBoxSize(sample, style, 0).width() - 2 * MuDocument::kTextSideInset - 2;
     QFont font(family);
     font.setPixelSize(100);
-    // Drawn without kerning, as text boxes are.
+    // Drawn without kerning or hinting, as text boxes are.
     font.setKerning(false);
+    font.setHintingPreference(QFont::PreferNoHinting);
     const qreal drawn = QFontMetricsF(font).horizontalAdvance(sample);
     return QFontInfo(font).family().compare(family, Qt::CaseInsensitive) == 0 && std::abs(drawn - expected) <= 2;
 }

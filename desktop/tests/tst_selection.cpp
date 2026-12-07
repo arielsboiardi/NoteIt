@@ -69,7 +69,7 @@ void SelectionTest::initTestCase()
 {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
     QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
     // Keep the tests' settings (recents, open tabs) away from the app's own.
     QVERIFY(m_settingsDir.isValid());

@@ -1948,8 +1948,10 @@ ListView {
             font.pixelSize: Math.max(1, (style ? style.size : 14) * textEditor.zoom)
             font.bold: !!style && style.bold
             font.italic: !!style && style.italic
-            // Drawn without kerning, as the box is.
+            // Drawn without kerning or hinting, as the box is: hinting rounds each letter's
+            // width to whole pixels (Windows), so lines would wrap elsewhere.
             font.kerning: false
+            font.hintingPreference: Font.PreferNoHinting
             color: style ? view.document.shownColor(style.color, textEditor.appearance) : "black"
             selectByMouse: true
             selectionColor: Theme.textSelection

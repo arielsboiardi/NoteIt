@@ -84,7 +84,7 @@ void WorkspaceTest::initTestCase()
 {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
     QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
     QVERIFY(m_settingsDir.isValid());
     QSettings::setDefaultFormat(QSettings::IniFormat);

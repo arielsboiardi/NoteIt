@@ -1,0 +1,122 @@
+# The Qt app (desktop/): a Flatpak for Linux and a zip for Windows.
+name: Windows and Linux
+
+# Started by hand for now (Actions tab, or `gh workflow run desktop.yml --ref <branch>`). To run on
+# every change again, add:
+#   push:
+#     paths: ['desktop/**', '.github/workflows/desktop.yml']
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (Flatpak)
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+
+      # MuPDF alone first, cached by the manifest's hash: it is saved as soon as it is
+      # built, even if the app fails later, and rebuilt only when the manifest changes.
+      - name: Build MuPDF
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+          stop-at-module: noteit
+          upload-artifact: false
+
+      # Then the app on top of it; runs the tests; uploads NoteIt.flatpak.
+      - name: Build NoteIt
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: NoteIt.flatpak
+          manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+          restore-cache: false
+          save-cache: false
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    env:
+      MUPDF_VERSION: 1.28.7
+      MUPDF_SHA256: 4052527c5064dc15033f8c2d842665afd409be520c9f52945ef703e5dec9d3ea
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: microsoft/setup-msbuild@v2
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.*'
+          arch: win64_msvc2022_64
+          cache: true
+
+      # MuPDF has no vcpkg port: build its static libraries with its own solution.
+      # Restored and saved as separate steps, so a build that fails after MuPDF still
+      # keeps it.
+      - name: Restore MuPDF
+        id: mupdf-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: mupdf-win
+          key: mupdf-win-${{ env.MUPDF_VERSION }}-v1
+
+      - name: Build MuPDF
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $src = "mupdf-$env:MUPDF_VERSION-source"
+          Invoke-WebRequest "https://mupdf.com/downloads/archive/$src.tar.gz" -OutFile mupdf.tgz
+          if ((Get-FileHash mupdf.tgz -Algorithm SHA256).Hash -ne $env:MUPDF_SHA256) { throw "MuPDF checksum mismatch" }
+          tar xzf mupdf.tgz
+          # Building mutool builds libmupdf and every library it needs.
+          msbuild "$src/platform/win32/mupdf.sln" /t:mutool /m `
+            /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+          New-Item -ItemType Directory -Force mupdf-win/lib | Out-Null
+          Copy-Item -Recurse "$src/include" mupdf-win/include
+          Copy-Item "$src/platform/win32/x64/Release/lib*.lib" mupdf-win/lib
+          Copy-Item "$src/COPYING" mupdf-win/COPYING
+          Get-ChildItem mupdf-win/lib
+
+      - name: Save MuPDF
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: mupdf-win
+          key: ${{ steps.mupdf-cache.outputs.cache-primary-key }}
+
+      - name: Configure
+        run: cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMUPDF_ROOT="${{ github.workspace }}/mupdf-win"
+
+      - name: Build
+        run: cmake --build desktop/build
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/NoteIt | Out-Null
+          Copy-Item desktop/build/NoteIt.exe dist/NoteIt/
+          windeployqt --release --qmldir desktop/qml --no-translations dist/NoteIt/NoteIt.exe
+          Copy-Item LICENSE dist/NoteIt/LICENSE.txt
+          Copy-Item mupdf-win/COPYING dist/NoteIt/MuPDF-COPYING.txt
+          Copy-Item desktop/build/_deps/qwindowkit-src/LICENSE dist/NoteIt/QWindowKit-LICENSE.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoteIt-Windows
+          path: dist/NoteIt
+
+      - name: Test
+        run: ctest --test-dir desktop/build --output-on-failure
+        env:
+          # Without a console Qt sends its messages, and the tests', to the debugger.
+          QT_FORCE_STDERR_LOGGING: 1
+          # The tests' offscreen platform looks for fonts in Qt's own folder, which is empty.
+          QT_QPA_FONTDIR: C:\Windows\Fonts

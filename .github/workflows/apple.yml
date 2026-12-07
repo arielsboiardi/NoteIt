@@ -1,0 +1,49 @@
+# The Mac app (apple/): build, test, and upload an unsigned NoteIt.app.
+name: Mac
+
+# Started by hand for now (Actions tab, or `gh workflow run apple.yml --ref <branch>`). To run on
+# every change again, add:
+#   push:
+#     paths: ['apple/**', '.github/workflows/apple.yml']
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      # No DEVELOPMENT_TEAM here (Local.xcconfig is not in git), so the app is signed
+      # to run locally: fine for testing, not for distribution.
+      - name: Build
+        run: |
+          xcodebuild build \
+            -project apple/NoteIt.xcodeproj -scheme NoteIt -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build/DerivedData
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent build/DerivedData/Build/Products/"Release/Note it.app" dist/NoteIt-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoteIt-macOS
+          path: dist/NoteIt-macOS.zip
+
+      - name: Test
+        run: |
+          xcodebuild test \
+            -project apple/NoteIt.xcodeproj -scheme NoteIt \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData

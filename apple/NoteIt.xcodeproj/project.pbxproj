@@ -281,7 +281,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = org.pdfeditor.PDFEditor;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteIt;
 				PRODUCT_MODULE_NAME = NoteIt;
 				PRODUCT_NAME = "Note it";
 				SDKROOT = auto;
@@ -320,7 +320,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = org.pdfeditor.PDFEditor;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteIt;
 				PRODUCT_MODULE_NAME = NoteIt;
 				PRODUCT_NAME = "Note it";
 				SDKROOT = auto;
@@ -342,7 +342,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = org.pdfeditor.NoteItTests;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteItTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
@@ -360,7 +360,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = org.pdfeditor.NoteItTests;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteItTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;

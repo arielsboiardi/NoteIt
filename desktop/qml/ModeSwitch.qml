@@ -8,7 +8,7 @@ import NoteIt
 Item {
     id: modeSwitch
 
-    required property DocumentPane pane
+    required property Item pane // a DocumentPane, which contains this: Qt 6.10 refuses the cycle
     property bool tight: false
 
     implicitWidth: row.implicitWidth

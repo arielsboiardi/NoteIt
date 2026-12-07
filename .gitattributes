@@ -1,0 +1,3 @@
+# Check PDFs out byte for byte: some test PDFs look like text, and converting their line
+# endings (Windows' default) breaks their cross-reference offsets.
+*.pdf binary

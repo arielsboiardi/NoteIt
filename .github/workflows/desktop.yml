@@ -25,12 +25,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Builds MuPDF, then the app; runs the tests; uploads NoteIt.flatpak.
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      # MuPDF alone first, cached by the manifest's hash: it is saved as soon as it is
+      # built, even if the app fails later, and rebuilt only when the manifest changes.
+      - name: Build MuPDF
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+          stop-at-module: noteit
+          upload-artifact: false
+
+      # Then the app on top of it; runs the tests; uploads NoteIt.flatpak.
+      - name: Build NoteIt
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: NoteIt.flatpak
           manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
-          cache-key: flatpak-builder-${{ github.sha }}
+          restore-cache: false
+          save-cache: false
 
   windows:
     name: Windows
@@ -52,9 +63,11 @@ jobs:
           cache: true
 
       # MuPDF has no vcpkg port: build its static libraries with its own solution.
-      - name: Cache MuPDF
+      # Restored and saved as separate steps, so a build that fails after MuPDF still
+      # keeps it.
+      - name: Restore MuPDF
         id: mupdf-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: mupdf-win
           key: mupdf-win-${{ env.MUPDF_VERSION }}-v1
@@ -75,6 +88,13 @@ jobs:
           Copy-Item "$src/platform/win32/x64/Release/lib*.lib" mupdf-win/lib
           Copy-Item "$src/COPYING" mupdf-win/COPYING
           Get-ChildItem mupdf-win/lib
+
+      - name: Save MuPDF
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: mupdf-win
+          key: ${{ steps.mupdf-cache.outputs.cache-primary-key }}
 
       - name: Configure
         run: cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMUPDF_ROOT="${{ github.workspace }}/mupdf-win"

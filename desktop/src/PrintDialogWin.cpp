@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Windows: the system's print dialog (PrintDlgEx) with an "Annotations" tab holding the
-// "Print annotations" checkbox. Qt's QPrintDialog shows the same dialog but takes no tabs.
+// "Print annotations" and "Notes in margin" checkboxes. Qt's QPrintDialog shows the same
+// dialog but takes no tabs.
 #include "Printing.h"
 
 #include <QFileDialog>
@@ -23,9 +24,17 @@ namespace Printing {
 namespace {
 
 constexpr WORD kCheckboxId = 100;
+constexpr WORD kMarginId = 101;
 
-/// The tab's dialog template, made in memory: one checkbox, in the dialog font.
-std::vector<WORD> pageTemplate(const QString &label)
+/// The tab's checkboxes.
+struct TabState
+{
+    bool annotations = true;
+    bool notesInMargin = false;
+};
+
+/// The tab's dialog template, made in memory: two checkboxes, in the dialog font.
+std::vector<WORD> pageTemplate(const QString &label, const QString &marginLabel)
 {
     std::vector<WORD> t;
     const auto dword = [&](DWORD value) {
@@ -42,7 +51,7 @@ std::vector<WORD> pageTemplate(const QString &label)
     // DLGTEMPLATE
     dword(WS_CHILD | DS_CONTROL | DS_SETFONT | DS_3DLOOK);
     dword(0);    // extended style
-    t.push_back(1); // one control
+    t.push_back(2); // two controls
     t.push_back(0); // x
     t.push_back(0); // y
     t.push_back(WORD(width));
@@ -53,37 +62,47 @@ std::vector<WORD> pageTemplate(const QString &label)
     t.push_back(8); // font size
     text(QStringLiteral("MS Shell Dlg"));
 
-    // DLGITEMTEMPLATE, on a 4-byte boundary.
-    if (t.size() % 2)
-        t.push_back(0);
-    dword(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX);
-    dword(0);
-    t.push_back(7);
-    t.push_back(7);
-    t.push_back(WORD(width - 14));
-    t.push_back(10);
-    t.push_back(kCheckboxId);
-    t.push_back(0xFFFF); // a predefined class:
-    t.push_back(0x0080); // button
-    text(label);
-    t.push_back(0); // no creation data
+    // Each DLGITEMTEMPLATE on a 4-byte boundary.
+    const auto checkbox = [&](WORD id, short y, const QString &title) {
+        if (t.size() % 2)
+            t.push_back(0);
+        dword(WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX);
+        dword(0);
+        t.push_back(7);
+        t.push_back(WORD(y));
+        t.push_back(WORD(width - 14));
+        t.push_back(10);
+        t.push_back(id);
+        t.push_back(0xFFFF); // a predefined class:
+        t.push_back(0x0080); // button
+        text(title);
+        t.push_back(0); // no creation data
+    };
+    checkbox(kCheckboxId, 7, label);
+    checkbox(kMarginId, 21, marginLabel);
     return t;
 }
 
-/// The tab: keeps the checkbox's state in the bool its page was given.
+/// The tab: keeps the checkboxes' state in the TabState its page was given. "Notes in
+/// margin" is only for printing with annotations.
 INT_PTR CALLBACK pageProc(HWND page, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message) {
     case WM_INITDIALOG: {
-        auto *value = reinterpret_cast<bool *>(reinterpret_cast<PROPSHEETPAGEW *>(lParam)->lParam);
-        SetWindowLongPtrW(page, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(value));
-        CheckDlgButton(page, kCheckboxId, *value ? BST_CHECKED : BST_UNCHECKED);
+        auto *state = reinterpret_cast<TabState *>(reinterpret_cast<PROPSHEETPAGEW *>(lParam)->lParam);
+        SetWindowLongPtrW(page, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+        CheckDlgButton(page, kCheckboxId, state->annotations ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(page, kMarginId, state->notesInMargin ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(GetDlgItem(page, kMarginId), state->annotations);
         return TRUE;
     }
     case WM_COMMAND:
-        if (LOWORD(wParam) == kCheckboxId && HIWORD(wParam) == BN_CLICKED) {
-            if (auto *value = reinterpret_cast<bool *>(GetWindowLongPtrW(page, GWLP_USERDATA)))
-                *value = IsDlgButtonChecked(page, kCheckboxId) == BST_CHECKED;
+        if ((LOWORD(wParam) == kCheckboxId || LOWORD(wParam) == kMarginId) && HIWORD(wParam) == BN_CLICKED) {
+            if (auto *state = reinterpret_cast<TabState *>(GetWindowLongPtrW(page, GWLP_USERDATA))) {
+                state->annotations = IsDlgButtonChecked(page, kCheckboxId) == BST_CHECKED;
+                state->notesInMargin = IsDlgButtonChecked(page, kMarginId) == BST_CHECKED;
+                EnableWindow(GetDlgItem(page, kMarginId), state->annotations);
+            }
             return TRUE;
         }
         break;
@@ -108,8 +127,8 @@ HWND ownerWindow()
 
 bool ask(QPrinter &printer, int pageCount, Choice *choice)
 {
-    bool annotations = choice->annotations;
-    const std::vector<WORD> resource = pageTemplate(QObject::tr("Print annotations"));
+    TabState state { choice->annotations, choice->notesInMargin };
+    const std::vector<WORD> resource = pageTemplate(QObject::tr("Print annotations"), QObject::tr("Notes in margin"));
     const std::wstring title = QObject::tr("Annotations").toStdWString();
 
     PROPSHEETPAGEW page = {};
@@ -119,7 +138,7 @@ bool ask(QPrinter &printer, int pageCount, Choice *choice)
     page.pResource = reinterpret_cast<LPCDLGTEMPLATEW>(resource.data());
     page.pfnDlgProc = pageProc;
     page.pszTitle = title.c_str();
-    page.lParam = reinterpret_cast<LPARAM>(&annotations);
+    page.lParam = reinterpret_cast<LPARAM>(&state);
     // The dialog destroys it.
     HPROPSHEETPAGE pageHandle = CreatePropertySheetPageW(&page);
 
@@ -170,7 +189,8 @@ bool ask(QPrinter &printer, int pageCount, Choice *choice)
     if (dialog.hDevNames)
         GlobalFree(dialog.hDevNames);
 
-    choice->annotations = annotations;
+    choice->annotations = state.annotations;
+    choice->notesInMargin = state.notesInMargin;
     choice->pages.clear();
     choice->allPages = !(dialog.Flags & PD_PAGENUMS);
     if (!choice->allPages) {

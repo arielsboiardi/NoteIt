@@ -23,6 +23,7 @@
 struct fz_context;
 struct fz_document;
 struct fz_display_list;
+struct fz_device;
 struct fz_outline;
 
 /// Owns MuPDF's root context. Every thread gets its own clone of it, which is what
@@ -64,6 +65,10 @@ public:
     /// Renders a page at `scale` pixels per point. Returns a null image on failure.
     /// `annotations: false` leaves out the annotations (form fields are still drawn).
     QImage render(int index, double scale, QString *error, bool annotations = true) const;
+    /// Draws a page, annotations included, as render() does, onto `device` (a PDF writer's
+    /// page, say): in page points, the page's top-left corner at the origin. False, with
+    /// `error` set, on failure.
+    bool drawPage(int index, fz_device *device, QString *error) const;
 
     // ---- Text ------------------------------------------------------------------
     // Points are in page coordinates: points from the page's top-left corner.

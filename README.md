@@ -18,6 +18,11 @@ subscription, no account, no cloud. Your documents never leave your device.
   PDFs and proofreading marks are included, as is everything else.
 - **Proofreading as Acrobat does it.** Strike out, replace and insert text with standard
   caret marks that Acrobat and other readers show as edits.
+- **Proofs you can hand on.** Export Annotations puts each page beside a margin where every
+  edit and note is written out, numbered and tied to its mark: "Replace “recieve” →
+  “receive”", "Insert “always” after “cannot”". Send it as a PDF, print it, or export the
+  same list as Markdown. The original file isn't touched.
+  ![A page proofread in NoteIt and exported: the page with its marks, and beside it, in a wider margin, each edit written out, numbered and tied to its mark by a line](docs/export-proof.png)
 - **Marks you can fix.** Drag the handles at a highlight's ends to change the text it
   covers; touching marks of the same kind and colour join into one.
 - **Lines you can reshape.** The pen draws freehand or a smooth line through points you
@@ -45,6 +50,10 @@ subscription, no account, no cloud. Your documents never leave your device.
 - **Sidebar:** thumbnails, outline, annotation list, search
 - **Tabs** and a Home screen with recent files; each file reopens where you left it
 - **Print** with or without annotations, which also saves a flattened copy
+- **Export annotations** (⇧⌘E; Ctrl+Shift+E on Windows and Linux) as a Markdown list, or as a proof to hand
+  to someone: each page beside a margin where every note and edit is written out
+  ("Replace “teh” → “the”", "Insert “not” after “is”"), numbered and tied to its mark by
+  a line. The print panel's *Notes in margin* prints the same proof
 - Autosave, undo and redo, password-protected PDFs
 
 Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–7 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
@@ -76,7 +85,7 @@ of December 2026, free versions; corrections are welcome.
 | Text box                                  |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
 | Stamps and signatures                     |   —    |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
 | Annotation list in the sidebar            |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
-| Export annotations as text or Markdown    |   —    |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |
+| Export annotations as text or Markdown    |   ✅   |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |
 | Print, with or without annotations        |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
 | Flattened copy (Save as PDF from Print)   |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
 | Replies, author, review status            |   —    |    —    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |

@@ -41,6 +41,13 @@ pages.
   a post-it in the margin. Undo and redo; changes are saved to the file by themselves.
 - **Changes from other apps:** a file changed on disk is read again. If it changed here
   too and that isn't saved yet, a bar asks which version to keep.
+- **Print** with or without annotations, or with *Notes in margin*: each page beside a
+  margin where its annotations are written out (the print dialog's Annotations tab on
+  Windows, its Options tab on Linux).
+- **Export Annotations** (File menu, Ctrl+Shift+E): a PDF with each page beside a margin
+  where every note and edit is written out ("Replace “teh” → “the”"), numbered and tied
+  to its mark by a line, or the same list as Markdown. As in the Apple app, numbers and
+  Markdown alike; the file itself isn't changed.
 - **Document Info** window (Ctrl+I), password-protected PDFs.
 - **Menus:** the menu bar on macOS; elsewhere a ≡ menu at the end of the tab bar, or
   (View ▸ Show Menu Bar) a menu bar above the tabs.

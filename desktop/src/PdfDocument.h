@@ -301,6 +301,11 @@ public:
     /// changes included.
     Q_INVOKABLE bool saveCopy(const QUrl &url);
 
+    /// File ▸ Export Annotations: the annotations written to a new file, `format`
+    /// "markdown" (a numbered list) or "pdf" (a proof: each page beside a margin where
+    /// they're written out; see AnnotationExport.h). The document isn't changed.
+    Q_INVOKABLE bool exportAnnotations(const QUrl &url, const QString &format);
+
     /// File ▸ Print, through the system's print dialog, which has a "Print annotations"
     /// checkbox. Printing all pages to a PDF file writes a flattened copy instead (the
     /// annotations drawn into the pages, the text kept as text). Emits saveFailed if it

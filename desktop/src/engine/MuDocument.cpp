@@ -656,6 +656,31 @@ QImage MuDocument::render(int index, double scale, QString *error, bool annotati
     return image;
 }
 
+bool MuDocument::drawPage(int index, fz_device *device, QString *error) const
+{
+    fz_context *ctx = MuContext::forThisThread();
+    if (!ctx) {
+        *error = QStringLiteral("Could not start the PDF engine.");
+        return false;
+    }
+    fz_display_list *list = keepDisplayList(ctx, index, error);
+    if (!list)
+        return false;
+    const QPointF o = origin(index);
+    const fz_matrix ctm = fz_translate(float(-o.x()), float(-o.y()));
+    bool ok = true;
+    fz_try(ctx)
+        fz_run_display_list(ctx, list, device, ctm, fz_infinite_rect, nullptr);
+    fz_always(ctx)
+        fz_drop_display_list(ctx, list);
+    fz_catch(ctx)
+    {
+        *error = caught(ctx);
+        ok = false;
+    }
+    return ok;
+}
+
 // ---- Text --------------------------------------------------------------------
 
 namespace {

@@ -50,6 +50,12 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.pane.document.print()
     }
+    property Action exportAnnotations: Action {
+        text: qsTr("Export Annotations…")
+        shortcut: "Ctrl+Shift+E"
+        enabled: actions.hasDocument
+        onTriggered: actions.window.exportAnnotations(actions.pane.document)
+    }
     property Action preferences: Action {
         // "Settings…" goes to the app menu on macOS.
         text: Platform.isMac ? qsTr("Settings…") : qsTr("Preferences…")

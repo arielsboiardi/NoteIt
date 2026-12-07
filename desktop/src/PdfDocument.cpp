@@ -7,6 +7,7 @@
 #include "Platform.h"
 #include "SystemFonts.h"
 #include "Printing.h"
+#include "engine/AnnotationExport.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
 
@@ -1574,6 +1575,26 @@ bool PdfDocument::saveCopy(const QUrl &url)
     return true;
 }
 
+bool PdfDocument::exportAnnotations(const QUrl &url, const QString &format)
+{
+    const auto doc = engine();
+    if (!doc || !url.isLocalFile())
+        return false;
+    QString error;
+    const QByteArray data = format == QLatin1String("markdown")
+        ? AnnotationExport::markdown(*doc, fileName()).toUtf8()
+        : AnnotationExport::marginPdf(*doc, &error);
+    QFile file(url.toLocalFile());
+    if (data.isEmpty() || !file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(data) != data.size()) {
+        if (error.isEmpty() && !data.isEmpty())
+            error = file.errorString();
+        emit saveFailed(error.isEmpty() ? tr("The annotations couldn't be exported.")
+                                        : tr("The annotations couldn't be exported: %1").arg(error));
+        return false;
+    }
+    return true;
+}
+
 void PdfDocument::print()
 {
     const auto doc = engine();
@@ -1583,11 +1604,37 @@ void PdfDocument::print()
     printer.setDocName(title());
     // The checkbox starts as it was left.
     static const QString kAnnotationsKey = QStringLiteral("printAnnotations");
+    static const QString kMarginKey = QStringLiteral("printNotesInMargin");
     Printing::Choice choice;
     choice.annotations = QSettings().value(kAnnotationsKey, true).toBool();
+    choice.notesInMargin = QSettings().value(kMarginKey, false).toBool();
     if (!Printing::ask(printer, doc->pageCount(), &choice))
         return;
     QSettings().setValue(kAnnotationsKey, choice.annotations);
+    QSettings().setValue(kMarginKey, choice.notesInMargin);
+
+    if (choice.annotations && choice.notesInMargin) {
+        // The proof Export Annotations makes, of the chosen pages, printed whole.
+        QString error;
+        const QByteArray data = AnnotationExport::marginPdf(*doc, &error, choice.allPages ? QList<int>() : choice.pages);
+        bool ok = !data.isEmpty();
+        if (ok && printer.outputFormat() == QPrinter::PdfFormat && !printer.outputFileName().isEmpty()) {
+            QFile file(printer.outputFileName());
+            ok = file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(data) == data.size();
+            if (!ok)
+                error = file.errorString();
+        } else if (ok) {
+            const auto proof = MuDocument::openData(data, &error);
+            QList<int> all;
+            for (int i = 0; proof && i < proof->pageCount(); ++i)
+                all << i;
+            ok = proof && Printing::printPages(*proof, printer, all, &error);
+        }
+        if (!ok)
+            emit saveFailed(error.isEmpty() ? tr("The document couldn't be printed.")
+                                            : tr("The document couldn't be printed: %1").arg(error));
+        return;
+    }
 
     QString error;
     bool ok;

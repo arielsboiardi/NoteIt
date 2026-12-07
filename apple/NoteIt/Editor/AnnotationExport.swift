@@ -52,6 +52,9 @@ enum AnnotationExport {
         let comment: String
         /// Where the number goes beside the mark, in page space.
         let anchor: CGPoint
+        /// Where the mark is, for putting the marks in reading order: the middle of its
+        /// (first) line of text, at its left; for a caret, its point.
+        let place: CGPoint
     }
 
     /// What File ▸ Export Annotations writes.
@@ -99,8 +102,9 @@ enum AnnotationExport {
             guard let page = document.page(at: index) else { continue }
             let annotations = page.annotations.filter(\.isListed)
                 .compactMap { annotation in entry(for: annotation, on: page, index: index) }
+                // Top to bottom, then left to right along a line.
                 .sorted { a, b in
-                    abs(a.anchor.y - b.anchor.y) > 2 ? a.anchor.y > b.anchor.y : a.anchor.x < b.anchor.x
+                    abs(a.place.y - b.place.y) > 3 ? a.place.y > b.place.y : a.place.x < b.place.x
                 }
             for var entry in annotations {
                 entry.number = entries.count + 1
@@ -115,12 +119,16 @@ enum AnnotationExport {
         var kind: Kind
         var marked = "", text = "", before: String?, after: String?, note = comment
         var anchor = CGPoint(x: annotation.bounds.maxX, y: annotation.bounds.maxY)
+        var place = CGPoint(x: annotation.bounds.minX, y: annotation.bounds.maxY)
         var color = annotation.color
 
         switch annotation.subtypeName {
         case "Caret":
             let caret = AnnotationFactory.displayBounds(of: annotation, on: page)
             anchor = CGPoint(x: caret.maxX, y: caret.minY)
+            // Its point, raised to the middle of the line it points into (a caret is half as
+            // tall as its line, its point a little above the line's foot).
+            place = CGPoint(x: caret.midX, y: caret.maxY + caret.height * 0.56)
             text = comment
             note = ""
             if let strike = annotation.replacedText {
@@ -155,7 +163,10 @@ enum AnnotationExport {
 
         if annotation.isTextMarkup {
             if marked.isEmpty { marked = EditorState.text(for: annotation, on: page) }
-            if let first = annotation.lineRects.first { anchor = CGPoint(x: first.maxX, y: first.maxY) }
+            if let first = annotation.lineRects.first {
+                anchor = CGPoint(x: first.maxX, y: first.maxY)
+                place = CGPoint(x: first.minX, y: first.midY)
+            }
         }
         switch kind {
         case .note where note.isEmpty, .textBox where text.isEmpty: return nil
@@ -163,7 +174,7 @@ enum AnnotationExport {
         default: break
         }
         return Entry(number: 0, pageIndex: index, kind: kind, color: color, marked: marked, text: text,
-                     before: before, after: after, comment: note, anchor: anchor)
+                     before: before, after: after, comment: note, anchor: anchor, place: place)
     }
 
     /// A note's text, trimmed, with its line breaks as "\n".

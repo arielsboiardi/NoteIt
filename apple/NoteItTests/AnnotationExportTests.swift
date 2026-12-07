@@ -140,7 +140,10 @@ final class AnnotationExportTests: XCTestCase {
         XCTAssertEqual(entries[5].before, "cannot")
         let data = try XCTUnwrap(AnnotationExport.marginPDF(for: document, title: "Introduction"))
         try Self.write(data, as: "readme-example proof.pdf")
-        try Self.write(Data(AnnotationExport.markdown(for: document, title: "Introduction").utf8), as: "readme-example.md")
+        let markdown = AnnotationExport.markdown(for: document, title: "Introduction")
+        try Self.write(Data(markdown.utf8), as: "readme-example.md")
+        let expected = try String(contentsOf: Self.data.appendingPathComponent("readme-example.md"), encoding: .utf8)
+        XCTAssertEqual(markdown, expected, "compare TestData/readme-example.md with TestData/Output/readme-example.md")
         XCTAssertEqual(PDFDocument(data: data)?.pageCount, 1)
     }
 

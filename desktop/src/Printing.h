@@ -13,15 +13,18 @@ namespace Printing {
 struct Choice {
     /// The "Print annotations" checkbox.
     bool annotations = true;
+    /// The "Notes in margin" checkbox: each page printed beside a margin where its
+    /// annotations are written out (see AnnotationExport.h). Only with annotations.
+    bool notesInMargin = false;
     /// The pages to print, 0-based, in order.
     QList<int> pages;
     /// Every page, so printing to a PDF file can write a flattened copy.
     bool allPages = true;
 };
 
-/// The system's print dialog for a document of `pageCount` pages, with a "Print
-/// annotations" checkbox (`choice->annotations` is its starting state). Fills in `printer`
-/// and `choice`; false if the user cancelled.
+/// The system's print dialog for a document of `pageCount` pages, with "Print
+/// annotations" and "Notes in margin" checkboxes (`choice` holds their starting state).
+/// Fills in `printer` and `choice`; false if the user cancelled.
 ///
 /// Windows: the system's own dialog (PrintDlgEx), with the checkbox on an "Annotations"
 /// tab. Elsewhere: Qt's dialog, with the checkbox as an option tab. On macOS Qt shows the

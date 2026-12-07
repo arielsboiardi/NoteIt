@@ -9,3 +9,5 @@ apple/Config/Local.xcconfig
 
 # What the Apple app tests exported (see apple/TestData/README.md)
 apple/TestData/Output/
+# What the desktop app's export tests exported
+desktop/tests/output/

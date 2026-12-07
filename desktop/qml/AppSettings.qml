@@ -96,6 +96,9 @@ QtObject {
     /// align ("left", "center" or "right") and background ("" for none).
     property string toolStylesJson: "{}"
 
+    /// File ▸ Export Annotations' last format: "pdf" (notes in the margin) or "markdown".
+    property string exportFormat: "pdf"
+
     readonly property var defaultStyles: ({
         highlight: { color: "#ffd11a", width: 1, opacity: 1 },
         underline: { color: "#3385fa", width: 1, opacity: 1 },
@@ -141,5 +144,6 @@ QtObject {
         property alias autoReload: settings.autoReload
         property alias loupeShape: settings.loupeShape
         property alias loupeMagnification: settings.loupeMagnification
+        property alias exportFormat: settings.exportFormat
     }
 }

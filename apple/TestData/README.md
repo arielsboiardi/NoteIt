@@ -1,7 +1,9 @@
-# Test documents for the Apple app
+# Test documents
 
-Documents the tests in `apple/NoteItTests` read. They're made by the tests themselves, not
-taken from anyone's files, and saved as NoteIt saves (standard annotations; a Replace is a
+Documents the Apple app's tests read (`apple/NoteItTests`), and for Export Annotations the
+Windows and Linux app's too (`desktop/tests/tst_export.cpp`): both apps are checked
+against the same files and the same expected Markdown. The tests made them, not taken
+from anyone's files, and saved them as NoteIt saves (standard annotations; a Replace is a
 StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Acrobat,
 `mutool show`, the Windows and Linux app.
 
@@ -12,11 +14,13 @@ StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Ac
 | `export-overflow.pdf` | One page of the same text with 30 sticky notes of long comments near the top: more than fit beside the page. |
 | `export-rotated.pdf`  | Four 300 × 200 pages, each with a black square at 20…60, 20…60, turned 0°, 90°, 180° and 270°. |
 | `readme-example.pdf`  | A short page of prose (“1 Introduction”) marked as an editor would: a deletion, two corrections, an insertion, a highlight with a question, a sticky note. Its proof is the picture in the main README. |
+| `readme-example.md`   | What Export Annotations should write for `readme-example.pdf` as Markdown (title “Introduction”). Checked by hand. |
 
 ## Output
 
 Every test run writes what it exported to `Output/` here (git ignores it), to open and
-compare with the documents above:
+compare with the documents above (the desktop app's tests write theirs to
+`desktop/tests/output/`, under the same names):
 
 - `export-marks proof.pdf`, `export-overflow proof.pdf`, `export-rotated proof.pdf`: the
   proofs (each page beside a margin of notes);

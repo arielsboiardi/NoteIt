@@ -146,6 +146,7 @@ qt_add_qml_module(noteit_core
         src/FixedLineHeight.h src/FixedLineHeight.cpp
         src/SystemFonts.h src/SystemFonts.cpp
         src/DocumentRegistry.h src/DocumentRegistry.cpp
+        src/engine/AnnotationExport.h src/engine/AnnotationExport.cpp
         src/engine/MuDocument.h src/engine/MuDocument.cpp
         src/engine/Spline.h src/engine/Spline.cpp
         src/engine/TextLayout.h src/engine/TextLayout.cpp
@@ -251,6 +252,18 @@ if(NOTEIT_BUILD_TESTS)
     set_target_properties(tst_annotations PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
     add_test(NAME annotations COMMAND tst_annotations)
     set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Export Annotations, on the Apple app's test documents (apple/TestData), so both apps
+    # are checked against the same files. What it exports goes to tests/output.
+    qt_add_executable(tst_export tests/tst_export.cpp)
+    target_link_libraries(tst_export PRIVATE noteit_core Qt6::Test)
+    target_compile_definitions(tst_export PRIVATE
+        NOTEIT_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+        NOTEIT_SHARED_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/../apple/TestData"
+        NOTEIT_TEST_OUTPUT="${CMAKE_CURRENT_SOURCE_DIR}/tests/output")
+    set_target_properties(tst_export PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
+    add_test(NAME export COMMAND tst_export)
+    set_tests_properties(export PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 include(GNUInstallDirs)

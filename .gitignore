@@ -6,3 +6,6 @@ xcuserdata/
 
 # Personal signing settings (see apple/Config/Signing.xcconfig)
 apple/Config/Local.xcconfig
+
+# What the Apple app tests exported (see apple/TestData/README.md)
+apple/TestData/Output/

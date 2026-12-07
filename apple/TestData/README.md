@@ -1,0 +1,32 @@
+# Test documents for the Apple app
+
+Documents the tests in `apple/NoteItTests` read. They're made by the tests themselves, not
+taken from anyone's files, and saved as NoteIt saves (standard annotations; a Replace is a
+StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Acrobat,
+`mutool show`, the Windows and Linux app.
+
+| File                  | What's in it |
+| --------------------- | ------------ |
+| `export-marks.pdf`    | 2 Letter pages of five lines of 18 pt Helvetica. Each page has a Replace (“teh” → “the”), a Delete (“very very”), an Insert (“not” after “is”), a yellow highlight on “Pack my box” with the note “Check the quote”, and a sticky note in two lines. |
+| `export-marks.md`     | What Export Annotations should write for `export-marks.pdf` as Markdown (title “Draft”). Written by hand, not made again. |
+| `export-overflow.pdf` | One page of the same text with 30 sticky notes of long comments near the top: more than fit beside the page. |
+| `export-rotated.pdf`  | Four 300 × 200 pages, each with a black square at 20…60, 20…60, turned 0°, 90°, 180° and 270°. |
+
+## Output
+
+Every test run writes what it exported to `Output/` here (git ignores it), to open and
+compare with the documents above:
+
+- `export-marks proof.pdf`, `export-overflow proof.pdf`, `export-rotated proof.pdf`: the
+  proofs (each page beside a margin of notes);
+- `export-marks.md`: the Markdown, to compare with `export-marks.md` here;
+- `export-marks printed with notes in margin.pdf`: what the print panel's “Notes in margin”
+  prints.
+
+## Making them again
+
+```bash
+cd apple
+TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test -project NoteIt.xcodeproj -scheme NoteIt \
+    -destination 'platform=macOS' -only-testing:NoteItTests/AnnotationExportTests/testMakeFixtures
+```

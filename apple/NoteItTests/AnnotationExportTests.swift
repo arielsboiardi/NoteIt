@@ -3,8 +3,11 @@ import PDFKit
 import CoreText
 
 /// Export Annotations: the Markdown list and the proof PDF (each page on a wider page, its
-/// annotations written out in the margin). The documents are made here, never read from
-/// disk.
+/// annotations written out in the margin).
+///
+/// The documents are files in `apple/TestData` (see its README), to open in any reader;
+/// `testMakeFixtures` makes them again. Every run writes what it exported to
+/// `apple/TestData/Output`, which git ignores, to look at and compare.
 final class AnnotationExportTests: XCTestCase {
 
     override func setUp() {
@@ -15,8 +18,8 @@ final class AnnotationExportTests: XCTestCase {
     // MARK: Entries and Markdown
 
     func testProofreadingMarksReadAsEdits() throws {
-        let document = try Self.proofDocument()
-        let entries = AnnotationExport.entries(in: document)
+        let document = try Self.open("export-marks.pdf")
+        let entries = AnnotationExport.entries(in: document).filter { $0.pageIndex == 0 }
         XCTAssertEqual(entries.map(\.kind), [.replace, .delete, .insert, .highlight, .note])
         XCTAssertEqual(entries.map(\.number), [1, 2, 3, 4, 5])
 
@@ -32,34 +35,11 @@ final class AnnotationExportTests: XCTestCase {
     }
 
     func testMarkdownListsEachPageWithTheMarginNumbers() throws {
-        let document = try Self.proofDocument(pages: 2)
+        let document = try Self.open("export-marks.pdf")
         let markdown = AnnotationExport.markdown(for: document, title: "Draft")
-        XCTAssertEqual(markdown, """
-        # Draft: annotations
-
-        ## Page 1
-
-        1. **Replace** “teh” → “the”
-        2. **Delete** “very very”
-        3. **Insert** “not” after “is”
-        4. **Highlight** “Pack my box”\\
-           Check the quote
-        5. **Note**\\
-           Rewrite this paragraph\\
-           for clarity
-
-        ## Page 2
-
-        6. **Replace** “teh” → “the”
-        7. **Delete** “very very”
-        8. **Insert** “not” after “is”
-        9. **Highlight** “Pack my box”\\
-           Check the quote
-        10. **Note**\\
-            Rewrite this paragraph\\
-            for clarity
-
-        """)
+        try Self.write(Data(markdown.utf8), as: "export-marks.md")
+        let expected = try String(contentsOf: Self.data.appendingPathComponent("export-marks.md"), encoding: .utf8)
+        XCTAssertEqual(markdown, expected, "compare TestData/export-marks.md with TestData/Output/export-marks.md")
     }
 
     func testMarkdownEscapesFormatting() {
@@ -67,22 +47,23 @@ final class AnnotationExportTests: XCTestCase {
     }
 
     func testDrawingsWithoutANoteAreLeftOut() throws {
-        let document = try Self.proofDocument()
+        let document = try Self.open("export-marks.pdf")
         let page = try XCTUnwrap(document.page(at: 0))
+        func count() -> Int { AnnotationExport.entries(in: document).filter { $0.pageIndex == 0 }.count }
         let ink = PDFAnnotation(bounds: CGRect(x: 300, y: 100, width: 50, height: 50), forType: .ink, withProperties: nil)
         page.addAnnotation(ink)
-        XCTAssertEqual(AnnotationExport.entries(in: document).count, 5)
+        XCTAssertEqual(count(), 5)
         ink.contents = "Arrow here"
-        XCTAssertEqual(AnnotationExport.entries(in: document).count, 6)
+        XCTAssertEqual(count(), 6)
     }
 
     // MARK: Proof PDF
 
     func testProofPutsEachPageBesideItsNotes() throws {
-        let document = try Self.proofDocument(pages: 2)
+        let document = try Self.open("export-marks.pdf")
         let before = Self.summary(of: document)
         let data = try XCTUnwrap(AnnotationExport.marginPDF(for: document, title: "Draft"))
-        try Self.keep(data, as: "proof.pdf")
+        try Self.write(data, as: "export-marks proof.pdf")
         let proof = try XCTUnwrap(PDFDocument(data: data))
         XCTAssertEqual(proof.pageCount, 2)
         let page = try XCTUnwrap(proof.page(at: 0))
@@ -106,17 +87,9 @@ final class AnnotationExportTests: XCTestCase {
     }
 
     func testNotesThatDontFitContinueOnTheNextPage() throws {
-        let document = try Self.textDocument(lines: Self.lines)
-        let page = try XCTUnwrap(document.page(at: 0))
-        let long = String(repeating: "A long comment that needs several lines in the margin. ", count: 4)
-        for i in 0..<30 {
-            let note = PDFAnnotation(bounds: CGRect(x: 40, y: 700 - CGFloat(i) * 3, width: 20, height: 20),
-                                     forType: .text, withProperties: nil)
-            note.contents = "Note \(i + 1). " + long
-            page.addAnnotation(note)
-        }
+        let document = try Self.open("export-overflow.pdf")
         let data = try XCTUnwrap(AnnotationExport.marginPDF(for: document))
-        try Self.keep(data, as: "overflow.pdf")
+        try Self.write(data, as: "export-overflow proof.pdf")
         let proof = try XCTUnwrap(PDFDocument(data: data))
         XCTAssertGreaterThan(proof.pageCount, 1)
         let first = try XCTUnwrap(proof.page(at: 0)?.string)
@@ -132,15 +105,18 @@ final class AnnotationExportTests: XCTestCase {
 
     /// A turned page is shown turned, as on screen, and its notes are measured from it.
     func testRotatedPagesAreDrawnAsShown() throws {
-        for rotation in [0, 90, 180, 270] {
-            let document = try XCTUnwrap(PDFDocument(data: Self.squarePDF()))
-            let page = try XCTUnwrap(document.page(at: 0))
-            page.rotation = rotation
+        let document = try Self.open("export-rotated.pdf")
+        let data = try XCTUnwrap(AnnotationExport.marginPDF(for: document))
+        try Self.write(data, as: "export-rotated proof.pdf")
+        let proofDocument = try XCTUnwrap(PDFDocument(data: data))
+        XCTAssertEqual(proofDocument.pageCount, 4)
+        for index in 0..<4 {
+            let page = try XCTUnwrap(document.page(at: index))
+            let rotation = index * 90
+            XCTAssertEqual(page.rotation, rotation)
             let (size, transform) = AnnotationExport.displayGeometry(of: page)
             XCTAssertEqual(size, rotation % 180 == 0 ? CGSize(width: 300, height: 200) : CGSize(width: 200, height: 300))
-            let data = try XCTUnwrap(AnnotationExport.marginPDF(for: document))
-            let proofDocument = try XCTUnwrap(PDFDocument(data: data))
-            let proof = try XCTUnwrap(proofDocument.page(at: 0))
+            let proof = try XCTUnwrap(proofDocument.page(at: index))
             // The black square (page space 20…60, 20…60) lands where the transform says.
             let square = CGRect(x: 20, y: 20, width: 40, height: 40).applying(transform)
             let image = try Self.raster(proof)
@@ -156,8 +132,8 @@ final class AnnotationExportTests: XCTestCase {
     /// The print panel's "Notes in margin" turns the copy being printed into the proof
     /// after the print operation is made, and back.
     func testPrintingWithNotesInMargin() throws {
-        let source = try Self.proofDocument()
-        let copy = try XCTUnwrap(source.dataRepresentation().flatMap(PDFDocument.init(data:)))
+        let source = try Self.open("export-marks.pdf")
+        let copy = try XCTUnwrap(ReplaceLinks.standardData(of: source).flatMap(PDFDocument.init(data:)))
         ReplaceLinks.linkPairs(in: copy)
         let pages = Printing.MarginPages(document: copy)
         XCTAssertTrue(pages.apply(true))
@@ -166,8 +142,8 @@ final class AnnotationExportTests: XCTestCase {
         XCTAssertTrue(copy.page(at: 0)?.string?.contains("REPLACE") == true)
 
         // Printed to a file, as Save as PDF would.
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("print-\(UUID().uuidString).pdf")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = try Self.output.appendingPathComponent("export-marks printed with notes in margin.pdf")
+        try? FileManager.default.removeItem(at: url)
         let info = NSPrintInfo()
         info.jobDisposition = .save
         info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
@@ -180,11 +156,77 @@ final class AnnotationExportTests: XCTestCase {
 
         XCTAssertFalse(pages.apply(false))
         XCTAssertEqual(copy.page(at: 0)?.bounds(for: .mediaBox).width, 612)
-        XCTAssertEqual(AnnotationExport.entries(in: copy).count, 5)
+        XCTAssertEqual(AnnotationExport.entries(in: copy).count, 10)
     }
     #endif
 
-    // MARK: Documents
+    // MARK: Files
+
+    /// `apple/TestData`: the documents these tests read.
+    static let data = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("TestData")
+
+    /// `apple/TestData/Output`, made if need be: what the tests exported.
+    static var output: URL {
+        get throws {
+            let folder = data.appendingPathComponent("Output")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        }
+    }
+
+    /// A document from `apple/TestData`, opened as the app opens one (Replace marks paired).
+    static func open(_ name: String) throws -> PDFDocument {
+        let url = data.appendingPathComponent(name)
+        let document = try XCTUnwrap(PDFDocument(url: url),
+                                     "\(name) is missing: make it with NOTEIT_MAKE_FIXTURES=1 (see TestData/README.md)")
+        ReplaceLinks.linkPairs(in: document)
+        return document
+    }
+
+    /// Writes an export to `apple/TestData/Output`.
+    static func write(_ export: Data, as name: String) throws {
+        try export.write(to: output.appendingPathComponent(name))
+    }
+
+    /// Makes the documents in `apple/TestData` again, when NOTEIT_MAKE_FIXTURES is set
+    /// (`TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test …`). The expected Markdown,
+    /// `export-marks.md`, is written by hand.
+    func testMakeFixtures() throws {
+        guard ProcessInfo.processInfo.environment["NOTEIT_MAKE_FIXTURES"] != nil else {
+            throw XCTSkip("Set NOTEIT_MAKE_FIXTURES to make the test documents again")
+        }
+        func save(_ document: PDFDocument, as name: String) throws {
+            // No one's name (PDFKit would put the Mac account's, and the files are
+            // committed) and a fixed date.
+            for index in 0..<document.pageCount {
+                for annotation in document.page(at: index)?.annotations ?? [] {
+                    annotation.userName = "NoteIt tests"
+                    annotation.modificationDate = Date(timeIntervalSince1970: 1_796_000_000)
+                }
+            }
+            let file = try XCTUnwrap(ReplaceLinks.standardData(of: document))
+            try file.write(to: Self.data.appendingPathComponent(name))
+        }
+        try save(try Self.proofDocument(pages: 2), as: "export-marks.pdf")
+
+        let overflow = try Self.textDocument(lines: Self.lines)
+        let page = try XCTUnwrap(overflow.page(at: 0))
+        let long = String(repeating: "A long comment that needs several lines in the margin. ", count: 4)
+        for i in 0..<30 {
+            let note = PDFAnnotation(bounds: CGRect(x: 40, y: 700 - CGFloat(i) * 3, width: 20, height: 20),
+                                     forType: .text, withProperties: nil)
+            note.contents = "Note \(i + 1). " + long
+            page.addAnnotation(note)
+        }
+        try save(overflow, as: "export-overflow.pdf")
+
+        let rotated = try XCTUnwrap(PDFDocument(data: Self.squarePDF(pages: 4)))
+        for index in 0..<4 { rotated.page(at: index)?.rotation = index * 90 }
+        try save(rotated, as: "export-rotated.pdf")
+    }
+
+    // MARK: Making the documents
 
     /// Each page's size and annotations, to see a document is unchanged.
     static func summary(of document: PDFDocument) -> [String] {
@@ -283,15 +325,17 @@ final class AnnotationExportTests: XCTestCase {
         return try XCTUnwrap(PDFDocument(data: data as Data))
     }
 
-    /// A 300 × 200 page with a black square at 20…60, 20…60.
-    static func squarePDF() -> Data {
+    /// 300 × 200 pages with a black square at 20…60, 20…60.
+    static func squarePDF(pages: Int) -> Data {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 300, height: 200)
         let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
-        context.beginPDFPage(nil)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        context.fill(CGRect(x: 20, y: 20, width: 40, height: 40))
-        context.endPDFPage()
+        for _ in 0..<pages {
+            context.beginPDFPage(nil)
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fill(CGRect(x: 20, y: 20, width: 40, height: 40))
+            context.endPDFPage()
+        }
         context.closePDF()
         return data as Data
     }
@@ -320,11 +364,5 @@ final class AnnotationExportTests: XCTestCase {
             page.draw(with: .mediaBox, to: context)
         }
         return Raster(pixels: pixels, width: width, height: height)
-    }
-
-    /// Keeps an output to look at, when NOTEIT_EXPORT_PREVIEW names a folder.
-    static func keep(_ data: Data, as name: String) throws {
-        guard let folder = ProcessInfo.processInfo.environment["NOTEIT_EXPORT_PREVIEW"] else { return }
-        try data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
     }
 }

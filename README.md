@@ -17,8 +17,12 @@ subscription, no account, no cloud. Your documents never leave your device.
 - **Free, with every feature.** No subscription and no paid tier: organizing pages, merging
   PDFs and proofreading marks are included, as is everything else.
 - **Proofreading as Acrobat does it.** Strike out, replace and insert text with standard
-  caret marks that Acrobat and other readers show as edits, then export a proof that
-  spells out every edit in the page's margin.
+  caret marks that Acrobat and other readers show as edits.
+- **Proofs you can hand on.** Export Annotations puts each page beside a margin where every
+  edit and note is written out, numbered and tied to its mark: "Replace “recieve” →
+  “receive”", "Insert “always” after “cannot”". Send it as a PDF, print it, or export the
+  same list as Markdown. The original file isn't touched.
+  ![A page proofread in NoteIt and exported: the page with its marks, and beside it, in a wider margin, each edit written out, numbered and tied to its mark by a line](docs/export-proof.png)
 - **Marks you can fix.** Drag the handles at a highlight's ends to change the text it
   covers; touching marks of the same kind and colour join into one.
 - **Lines you can reshape.** The pen draws freehand or a smooth line through points you

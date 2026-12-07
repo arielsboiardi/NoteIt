@@ -11,6 +11,7 @@ StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Ac
 | `export-marks.md`     | What Export Annotations should write for `export-marks.pdf` as Markdown (title “Draft”). Written by hand, not made again. |
 | `export-overflow.pdf` | One page of the same text with 30 sticky notes of long comments near the top: more than fit beside the page. |
 | `export-rotated.pdf`  | Four 300 × 200 pages, each with a black square at 20…60, 20…60, turned 0°, 90°, 180° and 270°. |
+| `readme-example.pdf`  | A short page of prose (“1 Introduction”) marked as an editor would: a deletion, two corrections, an insertion, a highlight with a question, a sticky note. Its proof is the picture in the main README. |
 
 ## Output
 
@@ -21,7 +22,8 @@ compare with the documents above:
   proofs (each page beside a margin of notes);
 - `export-marks.md`: the Markdown, to compare with `export-marks.md` here;
 - `export-marks printed with notes in margin.pdf`: what the print panel's “Notes in margin”
-  prints.
+  prints;
+- `readme-example proof.pdf` and `readme-example.md`: the example in the main README.
 
 ## Making them again
 
@@ -29,4 +31,11 @@ compare with the documents above:
 cd apple
 TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test -project NoteIt.xcodeproj -scheme NoteIt \
     -destination 'platform=macOS' -only-testing:NoteItTests/AnnotationExportTests/testMakeFixtures
+```
+
+The main README's picture, `docs/export-proof.png`, is the README example's proof, drawn
+by MuPDF from a test run's output (from the repository's top folder):
+
+```bash
+mutool draw -r 144 -o docs/export-proof.png "apple/TestData/Output/readme-example proof.pdf" 1
 ```

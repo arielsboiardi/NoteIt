@@ -126,6 +126,24 @@ final class AnnotationExportTests: XCTestCase {
         }
     }
 
+    /// The README's picture: a paragraph proofread as an editor would, exported. Its proof
+    /// is `Output/readme-example proof.pdf`; TestData/README.md says how it becomes
+    /// `docs/export-proof.png`.
+    func testReadmeExample() throws {
+        let document = try Self.open("readme-example.pdf")
+        let entries = AnnotationExport.entries(in: document)
+        XCTAssertEqual(entries.map(\.kind), [.note, .delete, .replace, .replace, .highlight, .insert])
+        XCTAssertEqual(entries[1].marked, "in fact,")
+        XCTAssertEqual(entries[2].text, "receive")
+        XCTAssertEqual(entries[3].text, "until")
+        XCTAssertEqual(entries[5].text, "always")
+        XCTAssertEqual(entries[5].before, "cannot")
+        let data = try XCTUnwrap(AnnotationExport.marginPDF(for: document, title: "Introduction"))
+        try Self.write(data, as: "readme-example proof.pdf")
+        try Self.write(Data(AnnotationExport.markdown(for: document, title: "Introduction").utf8), as: "readme-example.md")
+        XCTAssertEqual(PDFDocument(data: data)?.pageCount, 1)
+    }
+
     // MARK: Printing
 
     #if os(macOS)
@@ -224,9 +242,68 @@ final class AnnotationExportTests: XCTestCase {
         let rotated = try XCTUnwrap(PDFDocument(data: Self.squarePDF(pages: 4)))
         for index in 0..<4 { rotated.page(at: index)?.rotation = index * 90 }
         try save(rotated, as: "export-rotated.pdf")
+        try save(try Self.readmeExample(), as: "readme-example.pdf")
     }
 
     // MARK: Making the documents
+
+    /// A short page of prose with an editor's marks: a deletion, two corrections, an
+    /// insertion, a highlight with a question, and a sticky note.
+    static func readmeExample() throws -> PDFDocument {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 300)
+        let context = try XCTUnwrap(CGDataConsumer(data: data).flatMap { CGContext(consumer: $0, mediaBox: &box, nil) })
+        context.beginPDFPage(nil)
+        func draw(_ text: String, font: String, size: CGFloat, at point: CGPoint) {
+            let string = NSAttributedString(string: text, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName(font as CFString, size, nil),
+            ])
+            context.textPosition = point
+            CTLineDraw(CTLineCreateWithAttributedString(string), context)
+        }
+        draw("1   Introduction", font: "Times-Bold", size: 16, at: CGPoint(x: 72, y: 240))
+        let paragraph = [
+            "Portable Document Format files are, in fact, the common currency of",
+            "scholarly communication. Reviewers mark them up, authors recieve the",
+            "comments, and the cycle repeats untill the text is final. Yet most",
+            "annotation tools keep their marks in a private format, so a proof",
+            "made in one reader cannot be read in another. This paper argues for",
+            "standard annotations, which any reader can show, edit and print.",
+        ]
+        for (index, line) in paragraph.enumerated() {
+            draw(line, font: "Times-Roman", size: 13, at: CGPoint(x: 72, y: 208 - CGFloat(index) * 19))
+        }
+        context.endPDFPage()
+        context.closePDF()
+        let document = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let red = PlatformColor.systemRed
+
+        _ = try markup(.strikeOut, "in fact,", on: page, color: red)
+        for (wrong, right) in [("recieve", "receive"), ("untill", "until")] {
+            let strike = try markup(.strikeOut, wrong, on: page, color: red)
+            let caret = AnnotationFactory.caret(bounds: try XCTUnwrap(AnnotationFactory.replaceCaretBounds(after: strike, on: page)),
+                                                replace: true, color: red)
+            caret.contents = right
+            page.addAnnotation(caret)
+            AnnotationFactory.link(strike, to: caret)
+        }
+        let highlight = try markup(.highlight, "private format", on: page, color: .systemYellow)
+        highlight.contents = "Which tools? Cite a survey here."
+
+        let cannot = try selection("cannot be read", on: page)
+        let word = try selection("cannot", in: cannot, on: page)
+        let insert = AnnotationFactory.caret(bounds: AnnotationFactory.caretBounds(at: word.maxX, line: cannot.bounds(for: page)),
+                                             replace: false, color: .systemBlue)
+        insert.contents = "always"
+        page.addAnnotation(insert)
+
+        let note = PDFAnnotation(bounds: CGRect(x: 548, y: 214, width: 18, height: 18), forType: .text, withProperties: nil)
+        note.color = .systemOrange
+        note.contents = "Open with the problem, not the format: start at “Yet most annotation tools”."
+        page.addAnnotation(note)
+        return document
+    }
 
     /// Each page's size and annotations, to see a document is unchanged.
     static func summary(of document: PDFDocument) -> [String] {

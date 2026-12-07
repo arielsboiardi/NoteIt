@@ -204,6 +204,12 @@ set_target_properties(noteit PROPERTIES
 
 target_link_libraries(noteit PRIVATE noteit_core noteit_coreplugin)
 
+# Windows: the executable's icon and version details.
+if(WIN32)
+    configure_file(platform/windows/NoteIt.rc.in ${CMAKE_CURRENT_BINARY_DIR}/NoteIt.rc @ONLY)
+    target_sources(noteit PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/NoteIt.rc)
+endif()
+
 # On Linux the executable, NoteIt, would have the name of the QML module's folder.
 if(UNIX AND NOT APPLE)
     set_target_properties(noteit PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)

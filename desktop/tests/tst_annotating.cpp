@@ -144,7 +144,7 @@ void AnnotatingTest::initTestCase()
 {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
     QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
     QVERIFY(m_dir.isValid());
     // Keep the tests' settings away from the app's own.

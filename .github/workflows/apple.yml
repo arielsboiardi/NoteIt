@@ -1,9 +1,10 @@
 # The Mac app (apple/): build, test, and upload an unsigned NoteIt.app.
 name: Mac
 
+# Every branch: pushes run here. Pull requests run only from forks, since a branch of
+# this repository already ran on its push.
 on:
   push:
-    branches: [main]
     paths: ['apple/**', '.github/workflows/apple.yml']
   pull_request:
     paths: ['apple/**', '.github/workflows/apple.yml']
@@ -15,6 +16,7 @@ concurrency:
 
 jobs:
   mac:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5

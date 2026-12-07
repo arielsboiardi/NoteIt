@@ -122,3 +122,5 @@ jobs:
         env:
           # Without a console Qt sends its messages, and the tests', to the debugger.
           QT_FORCE_STDERR_LOGGING: 1
+          # The tests' offscreen platform looks for fonts in Qt's own folder, which is empty.
+          QT_QPA_FONTDIR: C:\Windows\Fonts

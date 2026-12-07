@@ -76,10 +76,22 @@ Package names differ between distributions, and the distribution's Qt must be 6.
 
 ### Windows
 
-Install Qt 6.9+ with the Qt online installer (MSVC 2022 kit) and MuPDF with vcpkg
-(`vcpkg install mupdf:x64-windows`), then configure with
-`-DCMAKE_PREFIX_PATH=<Qt dir>` and `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
-Not yet tested.
+Install Qt 6.9+ with the Qt online installer (MSVC 2022 kit). MuPDF has no vcpkg port:
+build its static libraries from the source release with
+`msbuild platform/win32/mupdf.sln /t:mutool /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143`,
+put `include/` and the `lib*.lib` files from `platform/win32/x64/Release/` in one folder
+(`include/`, `lib/`), and configure with `-DCMAKE_PREFIX_PATH=<Qt dir>` and
+`-DMUPDF_ROOT=<that folder>`. The Windows job in `.github/workflows/desktop.yml` does
+exactly this.
+
+### Flatpak (Linux)
+
+```bash
+flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+```
+
+Needs `org.kde.Sdk//6.10` from Flathub. The manifest builds MuPDF from source and runs
+the tests. CI builds the same Flatpak on every change to `desktop/`.
 
 ## Tests
 

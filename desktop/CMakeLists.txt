@@ -26,6 +26,15 @@ if(MUPDF_THIRD_LIBRARY)
     target_link_libraries(mupdf::mupdf INTERFACE ${MUPDF_THIRD_LIBRARY})
 endif()
 
+# MuPDF's Visual Studio solution (platform/win32/mupdf.sln) leaves its bundled libraries
+# (libthirdparty.lib, libharfbuzz.lib, ...) as separate files next to libmupdf.lib.
+if(MSVC)
+    get_filename_component(MUPDF_LIBRARY_DIR ${MUPDF_LIBRARY} DIRECTORY)
+    file(GLOB MUPDF_EXTRA_LIBRARIES ${MUPDF_LIBRARY_DIR}/lib*.lib)
+    list(FILTER MUPDF_EXTRA_LIBRARIES EXCLUDE REGEX "/libmupdf\\.lib$|/libmutool\\.lib$")
+    target_link_libraries(mupdf::mupdf INTERFACE ${MUPDF_EXTRA_LIBRARIES} advapi32 gdi32 user32)
+endif()
+
 # A static libmupdf (as Linux distributions ship it) doesn't carry its dependencies.
 if(MUPDF_LIBRARY MATCHES "\\.a$")
     find_package(PkgConfig REQUIRED)

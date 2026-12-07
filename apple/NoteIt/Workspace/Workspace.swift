@@ -156,6 +156,37 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// File ▸ Export Annotations…: the annotations as a PDF with notes in the margin or as
+    /// Markdown, in a new file. The document isn't changed.
+    func showExportPanel() {
+        guard let document = activeDocument else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export Annotations"
+        panel.prompt = "Export"
+        panel.canCreateDirectories = true
+        panel.directoryURL = document.url?.deletingLastPathComponent()
+        let chooser = ExportFormatChooser(panel: panel, title: document.title)
+        panel.accessoryView = chooser.view
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self, weak document] response in
+            guard response == .OK, let url = panel.url, let document, let self else { return }
+            let format = chooser.format
+            guard let data = AnnotationExport.data(for: document.editor.document, format: format, title: document.title) else {
+                self.alertMessage = "The annotations couldn't be exported."
+                return
+            }
+            do {
+                try data.write(to: url, options: .atomic)
+            } catch {
+                self.alertMessage = "The annotations couldn't be exported. \(error.localizedDescription)"
+            }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
+        }
+    }
+
     func showOpenPanel() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.pdf]
@@ -255,6 +286,52 @@ final class Workspace: ObservableObject {
         }
         sessionRestored = true
         persistSession()
+    }
+}
+/// The save panel's "Format" menu for Export Annotations: PDF with notes in the margin, or
+/// Markdown. Remembers the last choice.
+private final class ExportFormatChooser: NSObject {
+    static let key = "annotationExportFormat"
+
+    let view: NSView
+    private weak var panel: NSSavePanel?
+    private let popUp: NSPopUpButton
+    private let title: String
+
+    private(set) var format: AnnotationExport.Format {
+        didSet { UserDefaults.standard.set(format.rawValue, forKey: Self.key) }
+    }
+
+    init(panel: NSSavePanel, title: String) {
+        self.panel = panel
+        self.title = title
+        format = UserDefaults.standard.string(forKey: Self.key).flatMap(AnnotationExport.Format.init(rawValue:)) ?? .marginPDF
+        popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+        popUp.addItems(withTitles: AnnotationExport.Format.allCases.map(\.title))
+        let label = NSTextField(labelWithString: "Format:")
+        let stack = NSStackView(views: [label, popUp])
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+        view = stack
+        super.init()
+        popUp.selectItem(at: AnnotationExport.Format.allCases.firstIndex(of: format) ?? 0)
+        popUp.target = self
+        popUp.action = #selector(changed(_:))
+        apply(rename: false)
+        panel.nameFieldStringValue = format.fileName(for: title)
+    }
+
+    @objc private func changed(_ sender: NSPopUpButton) {
+        format = AnnotationExport.Format.allCases[max(0, sender.indexOfSelectedItem)]
+        apply(rename: true)
+    }
+
+    /// Sets the panel's file type, and the name's extension to match.
+    private func apply(rename: Bool) {
+        guard let panel else { return }
+        panel.allowedContentTypes = [format.contentType]
+        guard rename else { return }
+        let base = (panel.nameFieldStringValue as NSString).deletingPathExtension
+        panel.nameFieldStringValue = base + "." + format.fileExtension
     }
 }
 #endif

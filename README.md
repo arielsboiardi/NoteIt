@@ -17,7 +17,8 @@ subscription, no account, no cloud. Your documents never leave your device.
 - **Free, with every feature.** No subscription and no paid tier: organizing pages, merging
   PDFs and proofreading marks are included, as is everything else.
 - **Proofreading as Acrobat does it.** Strike out, replace and insert text with standard
-  caret marks that Acrobat and other readers show as edits.
+  caret marks that Acrobat and other readers show as edits, then export a proof that
+  spells out every edit in the page's margin.
 - **Marks you can fix.** Drag the handles at a highlight's ends to change the text it
   covers; touching marks of the same kind and colour join into one.
 - **Lines you can reshape.** The pen draws freehand or a smooth line through points you
@@ -45,6 +46,10 @@ subscription, no account, no cloud. Your documents never leave your device.
 - **Sidebar:** thumbnails, outline, annotation list, search
 - **Tabs** and a Home screen with recent files; each file reopens where you left it
 - **Print** with or without annotations, which also saves a flattened copy
+- **Export annotations** (⇧⌘E, Mac, iPhone, iPad) as a Markdown list, or as a proof to hand
+  to someone: each page beside a margin where every note and edit is written out
+  ("Replace “teh” → “the”", "Insert “not” after “is”"), numbered and tied to its mark by
+  a line. The print panel's *Notes in margin* prints the same proof
 - Autosave, undo and redo, password-protected PDFs
 
 Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–7 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
@@ -76,7 +81,7 @@ of December 2026, free versions; corrections are welcome.
 | Text box                                  |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
 | Stamps and signatures                     |   —    |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
 | Annotation list in the sidebar            |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
-| Export annotations as text or Markdown    |   —    |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |
+| Export annotations as text or Markdown³   |   ◐    |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |
 | Print, with or without annotations        |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
 | Flattened copy (Save as PDF from Print)   |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
 | Replies, author, review status            |   —    |    —    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
@@ -101,6 +106,9 @@ be edited: text is stored as glyphs placed one by one, with no paragraphs to ref
 often only the letters already used in its fonts. Editors work around this, and the result
 can shift or break the layout. NoteIt annotates instead and leaves the page as it is;
 editing text may come later.
+
+³ In the Apple app: Markdown, or a PDF with each page beside a margin of numbered notes
+and edits. Not yet in the Windows and Linux app.
 
 ## Build
 

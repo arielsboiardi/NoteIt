@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// iPad and iPhone chrome: the controls live in the system navigation bar and the
 /// annotation tools in a floating palette at the bottom, sized for fingers and Pencil.
@@ -165,11 +166,43 @@ private struct PageColoursMenu: View {
     }
 }
 
-/// Zoom and document info.
+/// Zoom, printing, exporting annotations and document info.
 private struct MoreMenu: View {
     @ObservedObject var editor: EditorState
+    @State private var export: ExportedAnnotations?
+    @State private var exportError: String?
+
+    private var title: String { editor.document.documentURL?.deletingPathExtension().lastPathComponent ?? "Document" }
 
     var body: some View {
+        menu
+            .fileExporter(
+                isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }),
+                document: export,
+                contentType: export?.format.contentType ?? .pdf,
+                defaultFilename: export.map { $0.format.fileName(for: title) }
+            ) { result in
+                export = nil
+                if case .failure(let error) = result { exportError = error.localizedDescription }
+            }
+            .alert("Couldn’t Export Annotations", isPresented: Binding(
+                get: { exportError != nil }, set: { if !$0 { exportError = nil } })
+            ) {
+                Button("OK") { exportError = nil }
+            } message: {
+                Text(exportError ?? "")
+            }
+    }
+
+    private func exportAnnotations(_ format: AnnotationExport.Format) {
+        guard let data = AnnotationExport.data(for: editor.document, format: format, title: title) else {
+            exportError = "The annotations couldn't be exported."
+            return
+        }
+        export = ExportedAnnotations(format: format, data: data)
+    }
+
+    private var menu: some View {
         Menu {
             Section("Zoom — \(editor.zoomPercent)%") {
                 Button { editor.zoomToFit() } label: { Label("Fit Width", systemImage: "arrow.left.and.right") }
@@ -186,9 +219,19 @@ private struct MoreMenu: View {
                 .pickerStyle(.inline)
             }
             Section {
-                Button { Printing.print(editor.document, title: editor.document.documentURL?.deletingPathExtension().lastPathComponent ?? "Document") } label: { Label("Print", systemImage: "printer") }
-                Button { Printing.print(editor.document, title: editor.document.documentURL?.deletingPathExtension().lastPathComponent ?? "Document", annotations: false) } label: {
+                Button { Printing.print(editor.document, title: title) } label: { Label("Print", systemImage: "printer") }
+                Button { Printing.print(editor.document, title: title, annotations: false) } label: {
                     Label("Print Without Annotations", systemImage: "printer")
+                }
+                Button { Printing.print(editor.document, title: title, notesInMargin: true) } label: {
+                    Label("Print With Notes in Margin", systemImage: "printer")
+                }
+                Menu {
+                    ForEach(AnnotationExport.Format.allCases) { format in
+                        Button(format.title) { exportAnnotations(format) }
+                    }
+                } label: {
+                    Label("Export Annotations", systemImage: "square.and.arrow.up")
                 }
                 Button { editor.showsDocumentInfo = true } label: { Label("Document Info", systemImage: "info.circle") }
             }
@@ -494,6 +537,25 @@ struct PageAppearanceOverlay: View {
         case .solarizedDark:
             return [(.white, .difference), (rgb(0x00, 0x2b, 0x36), .lighten), (rgb(0xee, 0xe8, 0xd5), .darken)]
         }
+    }
+}
+/// An Export Annotations file, for the save sheet.
+private struct ExportedAnnotations: FileDocument {
+    static var readableContentTypes: [UTType] { [] }
+    static var writableContentTypes: [UTType] { AnnotationExport.Format.allCases.map(\.contentType) }
+
+    let format: AnnotationExport.Format
+    let data: Data
+
+    init(format: AnnotationExport.Format, data: Data) {
+        self.format = format
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.featureUnsupported) }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 #endif

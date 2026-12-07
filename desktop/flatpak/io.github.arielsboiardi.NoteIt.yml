@@ -57,6 +57,9 @@ modules:
       # QWindowKit from the source below: the build has no network.
       - -DFETCHCONTENT_SOURCE_DIR_QWINDOWKIT=/run/build/noteit/qwindowkit-src
     run-tests: true
+    build-options:
+      env:
+        CTEST_OUTPUT_ON_FAILURE: '1'
     post-install:
       - install -Dm644 /run/build/noteit/desktop/flatpak/io.github.arielsboiardi.NoteIt.desktop /app/share/applications/io.github.arielsboiardi.NoteIt.desktop
       - install -Dm644 /run/build/noteit/apple/NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset/mac-256.png /app/share/icons/hicolor/256x256/apps/io.github.arielsboiardi.NoteIt.png

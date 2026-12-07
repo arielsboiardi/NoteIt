@@ -19,11 +19,15 @@ finish-args:
   - --filesystem=home
 
 modules:
-  # MuPDF with its bundled libraries, as one shared library.
+  # MuPDF as one shared library. The libraries Qt also uses come from the runtime: a
+  # bundled copy of one would take the place of Qt's (Qt's JPEG reader then fails).
+  # The others are bundled.
   - name: mupdf
     buildsystem: simple
     build-commands:
-      - make -j${FLATPAK_BUILDER_N_JOBS} shared=yes build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no prefix=/app install-libs
+      - make -j${FLATPAK_BUILDER_N_JOBS} shared=yes build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no
+        USE_SYSTEM_LIBJPEG=yes USE_SYSTEM_ZLIB=yes USE_SYSTEM_FREETYPE=yes USE_SYSTEM_HARFBUZZ=yes
+        prefix=/app install-libs
       - install -Dm644 COPYING /app/share/licenses/io.github.arielsboiardi.NoteIt/MuPDF-COPYING
     cleanup:
       - /include

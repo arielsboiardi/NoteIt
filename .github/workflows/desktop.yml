@@ -119,3 +119,6 @@ jobs:
 
       - name: Test
         run: ctest --test-dir desktop/build --output-on-failure
+        env:
+          # Without a console Qt sends its messages, and the tests', to the debugger.
+          QT_FORCE_STDERR_LOGGING: 1

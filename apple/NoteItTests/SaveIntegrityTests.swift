@@ -7,7 +7,8 @@ import PDFKit
 /// Every PDF in `apple/TestData` is checked, so a new test document is checked too:
 ///
 /// - copies saved without edits are the same byte for byte, but for the file's /ID
-///   (PDFKit makes a new one on every save), from one opened document or from two;
+///   (PDFKit makes a new one on every save), from one opened document or from two (not
+///   checked before macOS 27, where PDFKit also writes the time it opens and saves);
 /// - a save has the same objects as the file it came from, and so does a save of a save
 ///   (PDFKit lays a file out anew each time it writes it, so those bytes differ). Before
 ///   macOS 27, where PDFKit writes a file anew when it saves it, the same for a reader
@@ -19,6 +20,8 @@ final class SaveIntegrityTests: XCTestCase {
     /// Save a Copy, three times from one opened document, and once from another opening:
     /// the same bytes but the /ID.
     func testCopiesWithoutEditsAreTheSameButTheirID() throws {
+        try XCTSkipUnless(PDFComparison.pdfKitKeepsFiles,
+                          "PDFKit before macOS 27 writes the time it opens and saves a file into it")
         for name in try Self.documents() {
             let document = try Self.open(name)
             var copies: [Data] = []

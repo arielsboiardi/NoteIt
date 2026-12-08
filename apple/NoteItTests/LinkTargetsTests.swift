@@ -12,6 +12,10 @@ import PDFKit
 /// off again in another order, so their bytes differ. (That a save without edits keeps the
 /// file is `SaveIntegrityTests`.)
 ///
+/// PDFKit before macOS 27 writes a file anew when it saves it, links too (see the README):
+/// there links are written anew, to where their file says, and saves are compared by what
+/// a reader sees.
+///
 /// The documents are `links.pdf` and `links-damaged.pdf` in `apple/TestData` (see its
 /// README), written by `testMakeFixtures`; what the saves wrote goes to
 /// `apple/TestData/Output`.
@@ -83,7 +87,7 @@ final class LinkTargetsTests: XCTestCase {
         Self.use(document)
         let used = try XCTUnwrap(ReplaceLinks.standardData(of: document))
         try Self.write(used, as: "links saved after use.pdf")
-        PDFComparison.assertSameContent(used, untouched, "a save after using the links")
+        PDFComparison.assertSameSave(used, untouched, "a save after using the links")
         // The document still follows them after the save.
         try Self.checkTargets(in: document)
     }
@@ -102,8 +106,8 @@ final class LinkTargetsTests: XCTestCase {
             try Self.checkSaved(data, pages: 3)
             saves.append(data)
         }
-        PDFComparison.assertSameContent(saves[2], saves[1], "the third save and the second")
-        PDFComparison.assertSameContent(saves[1], saves[0], "the second save and the first")
+        PDFComparison.assertSameSave(saves[2], saves[1], "the third save and the second")
+        PDFComparison.assertSameSave(saves[1], saves[0], "the second save and the first")
     }
 
     /// Pages duplicated in the document, inserted from another, and copied out as a
@@ -170,9 +174,10 @@ final class LinkTargetsTests: XCTestCase {
     /// pages: no destination names its page (PDFKit's damage), those that came with a /Dest
     /// have it and no /A, and PDFKit, opening the file anew, follows each to a page with the
     /// text of the one it went to (the app, where PDFKit can't: see
-    /// `Expected.pdfKitFollows`). With `pagesCopied`, PDFKit has written every link anew,
-    /// with both a /Dest and an /A to the page; and the destination by name is lost: PDFKit
-    /// can't read it, so it drops it.
+    /// `Expected.pdfKitFollows`). With `pagesCopied`, or before macOS 27 (which writes
+    /// every link anew), every link has both a /Dest and an /A to the page; with
+    /// `pagesCopied`, the destination by name is lost: PDFKit can't read it, so it drops it
+    /// (before macOS 27, only on pages from another file: see `LinkTargets`).
     static func checkSaved(_ data: Data, pages: Int, pagesCopied: Bool = false,
                            file: StaticString = #filePath, line: UInt = #line) throws {
         let document = try XCTUnwrap(PDFDocument(data: data), file: file, line: line)
@@ -192,12 +197,14 @@ final class LinkTargetsTests: XCTestCase {
                     continue
                 }
                 if pagesCopied && !expected.pdfKitFollows {
-                    XCTExpectFailure("PDFKit drops a /Dest that is a name when it writes links anew") {
+                    let options = XCTExpectedFailure.Options()
+                    options.isStrict = PDFComparison.pdfKitKeepsFiles
+                    XCTExpectFailure("PDFKit drops a /Dest that is a name when it writes links anew", options: options) {
                         XCTAssertTrue(has(object, "Dest"), what)
                     }
                     continue
                 }
-                if pagesCopied {
+                if pagesCopied || !PDFComparison.pdfKitKeepsFiles {
                     // Written anew: PDFKit gives each link a /Dest and an /A, both to the page.
                 } else if expected.label == "go-to action" {
                     XCTAssertTrue(has(object, "A") && !has(object, "Dest"), "\(what): /A only", file: file, line: line)

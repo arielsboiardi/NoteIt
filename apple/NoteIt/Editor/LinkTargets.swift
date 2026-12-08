@@ -35,11 +35,33 @@ enum LinkTargets {
     /// Takes off the actions PDFKit gave the links noted above, so they're saved (or
     /// copied) as they came. PDFKit adds an /A when a link's `action` is read (by the app
     /// or by PDFKit itself, on hover) and would save it with a page it can't find again
-    /// (see above); without it, PDFKit writes the /Dest it read.
+    /// (see above); without it, PDFKit writes the /Dest it read. Before macOS 27, links
+    /// get the destination their file gives instead (see `sendLinksWhereTheFileSays`).
     static func keepDestinations(in document: PDFDocument) {
         for index in 0..<document.pageCount {
             for link in document.page(at: index)?.annotations ?? [] where destinationLinks.contains(link) {
                 if link.annotationKeyValues.keys.contains(where: { "\($0)" == "/A" }) { link.action = nil }
+            }
+        }
+        sendLinksWhereTheFileSays(in: document)
+    }
+
+    /// Before macOS 27, PDFKit writes every link anew when it saves, to the page it reads
+    /// itself: none for a /Dest that is a name in the catalog's /Dests, the first page for
+    /// one it can't find (as in links an earlier save damaged), even beside a /Dest that
+    /// says otherwise. There, every internal link is given, in memory, the destination its
+    /// file gives it (`destination(of:in:)`), which PDFKit then writes. From macOS 27,
+    /// which keeps links as they came, nothing is done.
+    private static func sendLinksWhereTheFileSays(in document: PDFDocument) {
+        guard #unavailable(macOS 27) else { return }
+        for index in 0..<document.pageCount {
+            for link in document.page(at: index)?.annotations ?? [] where link.type == "Link" {
+                guard let wanted = destination(of: link, in: document), let page = wanted.page else { continue }
+                if let current = link.destination, current.page == page,
+                   abs(current.point.x - wanted.point.x) < 0.5, abs(current.point.y - wanted.point.y) < 0.5 { continue }
+                let destination = PDFDestination(page: page, at: wanted.point)
+                link.action = PDFActionGoTo(destination: destination)
+                link.destination = destination
             }
         }
     }

@@ -7,9 +7,12 @@ import PDFKit
 /// Every PDF in `apple/TestData` is checked, so a new test document is checked too:
 ///
 /// - copies saved without edits are the same byte for byte, but for the file's /ID
-///   (PDFKit makes a new one on every save), from one opened document or from two;
+///   (PDFKit makes a new one on every save), from one opened document or from two (not
+///   checked before macOS 27, where PDFKit also writes the time it opens and saves);
 /// - a save has the same objects as the file it came from, and so does a save of a save
-///   (PDFKit lays a file out anew each time it writes it, so those bytes differ).
+///   (PDFKit lays a file out anew each time it writes it, so those bytes differ). Before
+///   macOS 27, where PDFKit writes a file anew when it saves it, the same for a reader
+///   (`PDFComparison.assertSameSave`).
 ///
 /// The copies go to `apple/TestData/Output` (git ignores it), to compare with other tools.
 final class SaveIntegrityTests: XCTestCase {
@@ -17,6 +20,8 @@ final class SaveIntegrityTests: XCTestCase {
     /// Save a Copy, three times from one opened document, and once from another opening:
     /// the same bytes but the /ID.
     func testCopiesWithoutEditsAreTheSameButTheirID() throws {
+        try XCTSkipUnless(PDFComparison.pdfKitKeepsFiles,
+                          "PDFKit before macOS 27 writes the time it opens and saves a file into it")
         for name in try Self.documents() {
             let document = try Self.open(name)
             var copies: [Data] = []
@@ -39,7 +44,8 @@ final class SaveIntegrityTests: XCTestCase {
         for name in try Self.documents() {
             let original = try Data(contentsOf: Self.data.appendingPathComponent(name))
             let saved = try XCTUnwrap(ReplaceLinks.standardData(of: try Self.open(name)), name)
-            PDFComparison.assertSameContent(saved, original, "\(name): the save and the file")
+            try Self.write(saved, as: "\(Self.stem(name)) saved.pdf")
+            PDFComparison.assertSameSave(saved, original, "\(name): the save and the file")
         }
     }
 
@@ -51,7 +57,7 @@ final class SaveIntegrityTests: XCTestCase {
             _ = EditorState(document: reopened)
             let again = try XCTUnwrap(ReplaceLinks.standardData(of: reopened), name)
             try Self.write(again, as: "\(Self.stem(name)) saved twice.pdf")
-            PDFComparison.assertSameContent(again, saved, "\(name): the second save and the first")
+            PDFComparison.assertSameSave(again, saved, "\(name): the second save and the first")
         }
     }
 
@@ -78,6 +84,11 @@ final class SaveIntegrityTests: XCTestCase {
         let edited = try XCTUnwrap(ReplaceLinks.standardData(of: document))
         XCTAssertNotNil(PDFComparison.difference(edited, saved))
         XCTAssertNil(PDFComparison.difference(saved, saved))
+
+        // And for a reader: an edit, and a link more (on page 3 of the damaged file).
+        XCTAssertNotNil(PDFComparison.readerDifference(edited, saved))
+        XCTAssertNotNil(PDFComparison.readerDifference(links, damaged))
+        XCTAssertNil(PDFComparison.readerDifference(saved, saved))
     }
 
     // MARK: Files

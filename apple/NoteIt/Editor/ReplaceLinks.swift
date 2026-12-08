@@ -169,10 +169,11 @@ enum ReplaceLinks {
     // MARK: Save
 
     /// The document as PDF data with its Replace marks linked as the standard says, and its
-    /// links as they came (see `LinkTargets.keepDestinations`).
+    /// links as they came (see `LinkTargets.keepDestinations`), or before macOS 27 where
+    /// their file says (`LinkTargets.savingLinksWhereTheFileSays`).
     static func standardData(of document: PDFDocument) -> Data? {
         LinkTargets.keepDestinations(in: document)
-        return document.dataRepresentation().map(standardize)
+        return LinkTargets.savingLinksWhereTheFileSays(in: document) { document.dataRepresentation() }.map(standardize)
     }
 
     /// Turns the in-memory markers in PDFKit's output into standard keys (see above).

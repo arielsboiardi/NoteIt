@@ -29,7 +29,14 @@ jobs:
        (github.event.action != 'labeled' || github.event.label.name == 'run ci') &&
        (github.event.pull_request.user.login == github.repository_owner ||
         contains(github.event.pull_request.labels.*.name, 'run ci')))
-    runs-on: macos-26
+    # Tested on macOS 27 (Xcode 27), and on macOS 26, where PDFKit saves files differently
+    # (see "Saving on macOS 26 and earlier" in the README). The app is packaged from the
+    # macOS 27 build.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-26]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
 
@@ -40,6 +47,7 @@ jobs:
       # No DEVELOPMENT_TEAM here (Local.xcconfig is not in git), so the app is signed
       # to run locally: fine for testing, not for distribution.
       - name: Build
+        if: matrix.runner == 'xcode-27'
         run: |
           xcodebuild build \
             -project apple/NoteIt.xcodeproj -scheme NoteIt -configuration Release \
@@ -47,11 +55,13 @@ jobs:
             -derivedDataPath build/DerivedData
 
       - name: Package
+        if: matrix.runner == 'xcode-27'
         run: |
           mkdir -p dist
           ditto -c -k --keepParent build/DerivedData/Build/Products/Release/NoteIt.app dist/NoteIt-macOS.zip
 
       - uses: actions/upload-artifact@v4
+        if: matrix.runner == 'xcode-27'
         with:
           name: NoteIt-macOS
           path: dist/NoteIt-macOS.zip
@@ -67,6 +77,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: TestData-Output
+          name: TestData-Output-${{ matrix.runner }}
           path: apple/TestData/Output
           if-no-files-found: ignore

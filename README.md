@@ -54,14 +54,16 @@ subscription, no account, no cloud. Your documents never leave your device.
   to someone: each page beside a margin where every note and edit is written out
   ("Replace “teh” → “the”", "Insert “not” after “is”"), numbered and tied to its mark by
   a line. The print panel's *Notes in margin* prints the same proof
-- **Presentation** (⌥⌘P, Mac): the pages one at a time, filling the screen, on black.
-  Arrows, Space or a click to move on; type a page number and Return to jump; B or W
-  blacks or whites the screen out; Esc returns to the editor on the page shown last
+- **Presentation** (⌥⌘P; Ctrl+Alt+P on Windows and Linux): the pages one at a time,
+  filling the screen, on black. Arrows, Space or a click to move on; type a page number
+  and Return to jump; B or W blacks or whites the screen out; Esc returns to the editor
+  on the page shown last
 - Autosave, undo and redo, password-protected PDFs
 
 Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–7 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
 ⌥⌘G page overview, ⌘[ / ⌘] back and forward through page jumps, ⌘+ / ⌘− / ⌘0 zoom,
-⌥⌘P presentation (Mac). On Windows and Linux ⌘ is Ctrl (see the [desktop README](desktop/README.md)).
+⌥⌘P presentation. On Windows and Linux ⌘ is Ctrl and ⌥ is Alt (see the
+[desktop README](desktop/README.md)).
 
 ## How it compares
 
@@ -115,7 +117,7 @@ often only the letters already used in its fonts. Editors work around this, and 
 can shift or break the layout. NoteIt annotates instead and leaves the page as it is;
 editing text may come later.
 
-³ On the Mac so far: not yet on iPad, iPhone, Windows or Linux.
+³ On Mac, Windows and Linux: not yet on iPad or iPhone.
 
 ## Build
 

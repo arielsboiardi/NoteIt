@@ -80,6 +80,8 @@ QtObject {
             MenuItem { action: appMenus.actions.loupe }
             MenuItem { action: appMenus.actions.pageColours }
             MenuSeparator {}
+            MenuItem { action: appMenus.actions.presentation }
+            MenuSeparator {}
             MenuItem { action: appMenus.actions.zoomIn }
             MenuItem { action: appMenus.actions.zoomOut }
             MenuItem { action: appMenus.actions.fitWidth }

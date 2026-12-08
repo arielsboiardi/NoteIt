@@ -314,6 +314,42 @@ ApplicationWindow {
         preferencesWindow.requestActivate()
     }
 
+    // ---- Presentation -------------------------------------------------------------
+    // View ▸ Start Presentation: the document full screen, from the current page, on this
+    // window's screen. Afterwards the editor shows the page presented last (a jump Back
+    // can undo).
+
+    /// The pane being presented.
+    property DocumentPane presentedPane: null
+
+    function startPresentation() {
+        const pane = currentPane
+        if (presentation.active || !pane || !pane.ready || pane.document.pageCount === 0)
+            return
+        // What is being drawn or typed is finished first, so it shows in the presentation.
+        pane.view.finishLine()
+        pane.view.closeNote()
+        pane.view.endTextEdit(false)
+        pane.view.linkHovered(-1, -1)
+        presentedPane = pane
+        presentation.start(pane.document, pane.view.currentPage, window.screen)
+    }
+
+    Presentation {
+        id: presentation
+        objectName: "presentation"
+        onEnded: page => {
+            const pane = window.presentedPane
+            window.presentedPane = null
+            window.requestActivate()
+            if (!pane || !pane.ready)
+                return
+            if (page !== pane.view.currentPage)
+                pane.view.jumpTo(page)
+            pane.view.forceActiveFocus()
+        }
+    }
+
     /// Set once every unsaved document has been asked about, so the window may close.
     property bool closeConfirmed: false
 

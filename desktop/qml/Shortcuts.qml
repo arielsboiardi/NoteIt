@@ -30,6 +30,7 @@ QtObject {
     readonly property string saveAs: mac ? "Ctrl+Shift+S" : "F12"
     readonly property string loupe: controlCommand("L")
     readonly property string pageColours: controlCommand("I")
+    readonly property string presentation: optionCommand("P")
 
     function tool(number) { return controlCommand(String(number)) }
     function layout(number) { return optionCommand(String(number)) }

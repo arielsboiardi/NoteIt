@@ -208,6 +208,12 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: AppSettings.togglePageAppearance()
     }
+    property Action presentation: Action {
+        text: qsTr("Start Presentation")
+        shortcut: Shortcuts.presentation
+        enabled: actions.hasDocument && actions.document.pageCount > 0
+        onTriggered: actions.window.startPresentation()
+    }
     property Action zoomIn: Action {
         text: qsTr("Zoom In")
         shortcut: StandardKey.ZoomIn

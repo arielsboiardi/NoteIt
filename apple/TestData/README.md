@@ -16,7 +16,7 @@ StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Ac
 | `readme-example.pdf`  | A short page of prose (“1 Introduction”) marked as an editor would: a deletion, two corrections, an insertion, a highlight with a question, a sticky note. Its proof is the picture in the main README. |
 | `readme-example.md`   | What Export Annotations should write for `readme-example.pdf` as Markdown (title “Introduction”). Checked by hand. |
 | `links.pdf`           | 3 Letter pages of links, written out by hand (PDFKit can't write a working /Dest): page 1 has a named destination, a named destination whose name has byte-order marks inside (as some layout programs write), an explicit destination, a destination by name (catalog /Dests, PDF 1.1), a go-to action and a web address; page 3 links back to page 1. Pages 2 and 3 have a line of text where each one lands. |
-| `links-damaged.pdf`   | The same links as a PDFKit save on macOS 27.2 leaves them once their actions were read: each /Dest link also has an /A whose page is a name (`/#2323` and the page number), and the go-to action has only that. |
+| `links-damaged.pdf`   | The same links as a PDFKit save on macOS 27.2 leaves them once their actions were read: each /Dest link also has an /A whose page is a name (`/#2323` and the page number), and the go-to action has only that. Page 3 has one more link, whose two destinations disagree (the bad name says page 1, its /Dest page 2). |
 
 ## Output
 

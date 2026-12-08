@@ -7,10 +7,11 @@ import PDFKit
 /// in PDFKit or Preview. It does that to a link with a `/Dest` as soon as its `action` has
 /// been read: the getter makes an action, and saving writes it. So links are asked for
 /// their `destination` first (which leaves them as they are), and a destination without a
-/// page is looked for in the file itself: the link's `/A /D` (where the bad name carries
-/// the page number) and its `/Dest` (often a named destination, which other writers keep
-/// beside the action). And links that came with a /Dest are saved that way
-/// (`keepDestinations`), whoever read their actions.
+/// page is looked for in the file itself, as ISO 32000 reads it: the link's `/A /D`, then
+/// its `/Dest` (often a named destination, which a file shouldn't have beside an action
+/// but PDFKit's saves keep). Only if neither has a standard destination is PDFKit's bad
+/// name read, for the page number it ends in. And links that came with a /Dest are saved
+/// that way (`keepDestinations`), whoever read their actions.
 enum LinkTargets {
     // MARK: Keeping links as they came
 
@@ -61,8 +62,14 @@ enum LinkTargets {
             candidates.append(d)
         }
         if let dest = value(object, "Dest") { candidates.append(dest) }
-        for candidate in candidates {
-            if let destination = resolve(candidate, in: document, file: file) { return destination }
+        // What the standard reads first (the action, then the /Dest beside it, which a file
+        // shouldn't have but other readers fall back on); PDFKit's bad page names last.
+        for pdfKitNames in [false, true] {
+            for candidate in candidates {
+                if let destination = resolve(candidate, in: document, file: file, pdfKitNames: pdfKitNames) {
+                    return destination
+                }
+            }
         }
         return nil
     }
@@ -95,15 +102,16 @@ enum LinkTargets {
     /// A destination as the file gives it: an explicit one ([page /XYZ left top zoom] and
     /// the like), a dictionary holding one in /D, or a name or string naming one.
     private static func resolve(_ object: CGPDFObjectRef, in document: PDFDocument, file: CGPDFDocument,
+                                pdfKitNames: Bool,
                                 depth: Int = 0) -> PDFDestination? {
         guard depth < 4 else { return nil }
         var array: CGPDFArrayRef?
         if CGPDFObjectGetValue(object, .array, &array), let array {
-            return explicit(array, in: document, file: file)
+            return explicit(array, in: document, file: file, pdfKitNames: pdfKitNames)
         }
         var dictionary: CGPDFDictionaryRef?
         if CGPDFObjectGetValue(object, .dictionary, &dictionary), let dictionary, let d = value(dictionary, "D") {
-            return resolve(d, in: document, file: file, depth: depth + 1)
+            return resolve(d, in: document, file: file, pdfKitNames: pdfKitNames, depth: depth + 1)
         }
         guard let catalog = file.catalog else { return nil }
         var nameValue: UnsafePointer<CChar>?
@@ -112,7 +120,7 @@ enum LinkTargets {
             var dests: CGPDFDictionaryRef?
             guard CGPDFDictionaryGetDictionary(catalog, "Dests", &dests), let dests,
                   let target = value(dests, String(cString: nameValue)) else { return nil }
-            return resolve(target, in: document, file: file, depth: depth + 1)
+            return resolve(target, in: document, file: file, pdfKitNames: pdfKitNames, depth: depth + 1)
         }
         var string: CGPDFStringRef?
         if CGPDFObjectGetValue(object, .string, &string), let string {
@@ -123,14 +131,16 @@ enum LinkTargets {
             guard CGPDFDictionaryGetDictionary(catalog, "Names", &names), let names,
                   CGPDFDictionaryGetDictionary(names, "Dests", &tree), let tree,
                   let target = lookUp(bytes(string), in: tree) else { return nil }
-            return resolve(target, in: document, file: file, depth: depth + 1)
+            return resolve(target, in: document, file: file, pdfKitNames: pdfKitNames, depth: depth + 1)
         }
         return nil
     }
 
-    /// [page /Type numbers…]. The page is a page object, a page index (as in a remote
-    /// go-to), or PDFKit's bad name for it (see above), which ends in the page number.
-    private static func explicit(_ array: CGPDFArrayRef, in document: PDFDocument, file: CGPDFDocument) -> PDFDestination? {
+    /// [page /Type numbers…]. The page is a page object or a page index (as in a remote
+    /// go-to), as the standard has it; with `pdfKitNames`, also PDFKit's bad name for it
+    /// (see above), which ends in the page number.
+    private static func explicit(_ array: CGPDFArrayRef, in document: PDFDocument, file: CGPDFDocument,
+                                 pdfKitNames: Bool) -> PDFDestination? {
         guard CGPDFArrayGetCount(array) >= 1 else { return nil }
         var pageIndex: Int?
         var pageDictionary: CGPDFDictionaryRef?
@@ -141,7 +151,7 @@ enum LinkTargets {
                 .map { $0 - 1 }
         } else if CGPDFArrayGetInteger(array, 0, &integer) {
             pageIndex = integer
-        } else if CGPDFArrayGetName(array, 0, &pageName), let pageName {
+        } else if pdfKitNames, CGPDFArrayGetName(array, 0, &pageName), let pageName {
             var text = Substring(String(cString: pageName))
             guard text.hasPrefix("#") else { return nil }
             while text.hasPrefix("#23") { text = text.dropFirst(3) }

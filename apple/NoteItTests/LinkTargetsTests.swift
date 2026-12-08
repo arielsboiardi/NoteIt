@@ -58,6 +58,17 @@ final class LinkTargetsTests: XCTestCase {
         try Self.checkTargets(in: document)
     }
 
+    /// A standard destination wins over PDFKit's name: a link whose bad name says page 1
+    /// and whose /Dest says page 2 goes to page 2.
+    func testStandardDestinationWinsOverPDFKitsName() throws {
+        let document = try Self.open("links-damaged.pdf")
+        let conflicting = Expected(label: "conflicting", page: 2, minY: 140, target: 1, y: 650, isInternal: true)
+        let link = try XCTUnwrap(Self.link(conflicting, in: document))
+        let destination = try XCTUnwrap(LinkTargets.destination(of: link, in: document))
+        XCTAssertEqual(destination.page.map(document.index(for:)), 1)
+        XCTAssertEqual(destination.point.y, 650, accuracy: 0.5)
+    }
+
     // MARK: Saving
 
     /// Using the links (reading their actions as PDFKit's view does, following them,
@@ -289,7 +300,7 @@ final class LinkTargetsTests: XCTestCase {
             /* 2 */ "<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 >>",
             /* 3 */ "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Contents 6 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [ 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R ] >>",
             /* 4 */ "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Contents 7 0 R /Resources << /Font << /F1 9 0 R >> >> >>",
-            /* 5 */ "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [ 19 0 R ] >>",
+            /* 5 */ "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [ 19 0 R\(damaged ? " 20 0 R" : "") ] >>",
             /* 6 */ stream(page1),
             /* 7 */ stream(page2),
             /* 8 */ stream(page3),
@@ -304,7 +315,10 @@ final class LinkTargetsTests: XCTestCase {
             /* 17 */ link(480, goTo),
             /* 18 */ link(440, " /A << /S /URI /URI (https://example.com/) >>"),
             /* 19 */ link(100, " /Dest [ 3 0 R /Fit ]" + bad(1, "/Fit")),
-        ]
+        ] + (damaged ? [
+            // Its two destinations disagree: the standard /Dest (page 2) wins.
+            /* 20 */ link(140, " /Dest [ 4 0 R /XYZ 72 650 null ] /A << /S /GoTo /D [ /#23231 /Fit ] >>"),
+        ] : [])
         var file = "%PDF-1.7\n%\u{E2}\u{E3}\u{CF}\u{D3}\n"
         var offsets: [Int] = []
         for (index, object) in objects.enumerated() {

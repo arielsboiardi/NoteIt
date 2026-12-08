@@ -39,6 +39,7 @@ final class SaveIntegrityTests: XCTestCase {
         for name in try Self.documents() {
             let original = try Data(contentsOf: Self.data.appendingPathComponent(name))
             let saved = try XCTUnwrap(ReplaceLinks.standardData(of: try Self.open(name)), name)
+            try Self.write(saved, as: "\(Self.stem(name)) saved.pdf")
             PDFComparison.assertSameContent(saved, original, "\(name): the save and the file")
         }
     }

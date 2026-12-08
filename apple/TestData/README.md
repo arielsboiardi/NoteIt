@@ -34,7 +34,7 @@ compare with the documents above (the desktop app's tests write theirs to
   `links with copied pages.pdf`, `links copied out.pdf`: what saving `links.pdf` wrote
   (`LinkTargetsTests`);
 - for every document here, `… copy 1.pdf` … `copy 3.pdf` (Save a Copy three times),
-  `… copy from another opening.pdf` and `… saved twice.pdf` (`SaveIntegrityTests`).
+  `… copy from another opening.pdf`, `… saved.pdf` and `… saved twice.pdf` (`SaveIntegrityTests`).
 
 Copies saved without edits are the same byte for byte but for the file's /ID, which PDFKit
 makes anew on every save. To compare two leaving it out:

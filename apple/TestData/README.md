@@ -15,6 +15,8 @@ StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Ac
 | `export-rotated.pdf`  | Four 300 × 200 pages, each with a black square at 20…60, 20…60, turned 0°, 90°, 180° and 270°. |
 | `readme-example.pdf`  | A short page of prose (“1 Introduction”) marked as an editor would: a deletion, two corrections, an insertion, a highlight with a question, a sticky note. Its proof is the picture in the main README. |
 | `readme-example.md`   | What Export Annotations should write for `readme-example.pdf` as Markdown (title “Introduction”). Checked by hand. |
+| `links.pdf`           | 3 Letter pages of links, written out by hand (PDFKit can't write a working /Dest): page 1 has a named destination, a named destination whose name has byte-order marks inside (as some layout programs write), an explicit destination, a destination by name (catalog /Dests, PDF 1.1), a go-to action and a web address; page 3 links back to page 1. Pages 2 and 3 have a line of text where each one lands. |
+| `links-damaged.pdf`   | The same links as a PDFKit save on macOS 27.2 leaves them once their actions were read: each /Dest link also has an /A whose page is a name (`/#2323` and the page number), and the go-to action has only that. |
 
 ## Output
 
@@ -27,14 +29,35 @@ compare with the documents above (the desktop app's tests write theirs to
 - `export-marks.md`: the Markdown, to compare with `export-marks.md` here;
 - `export-marks printed with notes in margin.pdf`: what the print panel's “Notes in margin”
   prints;
-- `readme-example proof.pdf` and `readme-example.md`: the example in the main README.
+- `readme-example proof.pdf` and `readme-example.md`: the example in the main README;
+- `links saved.pdf`, `links saved after use.pdf`, `links saved 1 times.pdf` … `3 times`,
+  `links with copied pages.pdf`, `links copied out.pdf`: what saving `links.pdf` wrote
+  (`LinkTargetsTests`);
+- for every document here, `… copy 1.pdf` … `copy 3.pdf` (Save a Copy three times),
+  `… copy from another opening.pdf` and `… saved twice.pdf` (`SaveIntegrityTests`).
+
+Copies saved without edits are the same byte for byte but for the file's /ID, which PDFKit
+makes anew on every save. To compare two leaving it out:
+
+```bash
+cd apple/TestData/Output
+cmp <(perl -0pe 's{/ID\s*\[[^\]]*\]}{/ID []}g' "links copy 1.pdf") \
+    <(perl -0pe 's{/ID\s*\[[^\]]*\]}{/ID []}g' "links copy 2.pdf")
+```
+
+Other saves hold the same and are laid out differently: a save of a save (PDFKit numbers
+a file's objects anew when it writes it), or one after links were used (PDFKit writes
+their keys in another order). The tests compare those object by object
+(`NoteItTests/PDFComparison.swift`: every value from the catalog down, and the document
+info).
 
 ## Making them again
 
 ```bash
 cd apple
 TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test -project NoteIt.xcodeproj -scheme NoteIt \
-    -destination 'platform=macOS' -only-testing:NoteItTests/AnnotationExportTests/testMakeFixtures
+    -destination 'platform=macOS' -only-testing:NoteItTests/AnnotationExportTests/testMakeFixtures \
+    -only-testing:NoteItTests/LinkTargetsTests/testMakeFixtures
 ```
 
 The main README's picture, `docs/export-proof.png`, is the README example's proof, drawn

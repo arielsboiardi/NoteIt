@@ -235,6 +235,8 @@ final class EditorState: ObservableObject {
         // Replace marks as one mark each: PDFKit doesn't read their /IRT link. (Not an
         // edit: nothing is saved for it.)
         ReplaceLinks.linkPairs(in: document)
+        // Links that go to a /Dest, so saving keeps them so (see `LinkTargets`).
+        LinkTargets.noteDestinationLinks(on: (0..<document.pageCount).compactMap { document.page(at: $0) })
         // Opacity, fills and missing outlines, as stored in NoteIt's keys (PDFKit doesn't
         // read them back on its own).
         for index in 0..<document.pageCount {
@@ -1222,6 +1224,8 @@ final class EditorState: ObservableObject {
                              actionName verb: String) -> Range<Int> {
         var copies: [PDFPage] = []
         for source in sources {
+            // Copies of links as they came, not with actions PDFKit has given them.
+            LinkTargets.keepDestinations(in: source)
             for i in pages ?? Array(0..<source.pageCount) {
                 if let page = source.page(at: i)?.copy() as? PDFPage { copies.append(page) }
             }
@@ -1230,6 +1234,7 @@ final class EditorState: ObservableObject {
         guard !copies.isEmpty else { return at..<at }
         // Pages copied within the document bring their carets' names along.
         ReplaceLinks.renameCarets(on: copies, joining: document)
+        LinkTargets.noteDestinationLinks(on: copies)
         let items = copies.enumerated().map { (at + $0.offset, $0.element) }
         insertPages(items, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages")
         return at..<at + copies.count
@@ -1248,6 +1253,7 @@ final class EditorState: ObservableObject {
     /// These pages (with their annotations) as a PDF of their own: for copying them.
     func pdfData(ofPages indices: [Int]) -> Data? {
         let copy = PDFDocument()
+        LinkTargets.keepDestinations(in: document)
         for index in Array(Set(indices)).sorted() {
             guard let page = document.page(at: index)?.copy() as? PDFPage else { continue }
             copy.insert(page, at: copy.pageCount)

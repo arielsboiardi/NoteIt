@@ -204,19 +204,30 @@ final class AnnotatingPDFView: PDFView {
     ///
     /// PDFKit's own link handling only looks at the topmost annotation under the
     /// pointer, so a link under a highlight would never be followed; the app does it.
+    ///
+    /// The link's `action` is read last: PDFKit's getter gives a link with a /Dest an action
+    /// that saving writes badly (see `LinkTargets`).
     func follow(_ link: PDFAnnotation) {
-        if let url = (link.action as? PDFActionURL)?.url ?? link.url {
-            #if os(macOS)
-            NSWorkspace.shared.open(url)
-            #else
-            UIApplication.shared.open(url)
-            #endif
-        } else if let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination {
+        if let url = link.url {
+            open(url)
+        } else if let document, let destination = LinkTargets.destination(of: link, in: document) {
             editor?.recordJump(to: destination.page)
             go(to: destination)
         } else if let action = link.action {
-            perform(action)
+            if let url = (action as? PDFActionURL)?.url {
+                open(url)
+            } else {
+                perform(action)
+            }
         }
+    }
+
+    private func open(_ url: URL) {
+        #if os(macOS)
+        NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
     }
 
     /// The link under a point (view coordinates), if any.

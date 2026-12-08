@@ -37,11 +37,13 @@ final class LinkPreviewer {
     }
 
     func content(for link: PDFAnnotation) -> LinkPreviewContent? {
-        if let url = (link.action as? PDFActionURL)?.url ?? link.url {
+        // Not the link's `action`: reading it is enough for a save to break the link (see
+        // `LinkTargets`), and hovering over links isn't an edit.
+        if let url = link.url {
             return LinkPreviewContent(image: nil, size: .zero, caption: url.absoluteString, renderScale: 1)
         }
-        guard let destination = (link.action as? PDFActionGoTo)?.destination ?? link.destination,
-              let page = destination.page else { return nil }
+        guard let destination = LinkTargets.destination(of: link, in: document),
+              let page = destination.page, document.index(for: page) != NSNotFound else { return nil }
 
         let pageNumber = document.index(for: page) + 1
         let point = destination.point

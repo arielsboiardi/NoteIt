@@ -1,0 +1,106 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Names << /Dests 10 0 R >> /Dests 11 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Contents 6 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [ 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R ] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Contents 7 0 R /Resources << /Font << /F1 9 0 R >> >> >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [ 19 0 R ] >>
+endobj
+6 0 obj
+<< /Length 334 >>
+stream
+BT /F1 14 Tf 72 645 Td (1. named destination) Tj ET
+BT /F1 14 Tf 72 605 Td (2. named destination with byte-order marks inside) Tj ET
+BT /F1 14 Tf 72 565 Td (3. explicit destination) Tj ET
+BT /F1 14 Tf 72 525 Td (4. destination by name) Tj ET
+BT /F1 14 Tf 72 485 Td (5. go-to action) Tj ET
+BT /F1 14 Tf 72 445 Td (6. web address) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Length 143 >>
+stream
+BT /F1 14 Tf 72 745 Td (Page 2) Tj ET
+BT /F1 14 Tf 72 655 Td (Explicit destination lands here) Tj ET
+BT /F1 14 Tf 72 505 Td (Chapter two) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Length 211 >>
+stream
+BT /F1 14 Tf 72 745 Td (Page 3) Tj ET
+BT /F1 14 Tf 72 605 Td (Section three) Tj ET
+BT /F1 14 Tf 72 305 Td (Reference 3) Tj ET
+BT /F1 14 Tf 72 205 Td (Figure 1) Tj ET
+BT /F1 14 Tf 72 105 Td (Back to page 1) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+10 0 obj
+<< /Names [ (chapter-two) [ 4 0 R /XYZ 72 500 null ] <FEFF0072006500660065FEFF00720065006E0063FEFFFEFF0065002000330029> [ 5 0 R /XYZ 72 300 null ] ] >>
+endobj
+11 0 obj
+<< /section-three [ 5 0 R /FitH 600 ] >>
+endobj
+12 0 obj
+<< /Title (NoteIt link tests) /Producer (NoteIt tests) >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Link /Rect [ 72 640 400 660 ] /Border [ 0 0 0 ] /Dest (chapter-two) /A << /S /GoTo /D [ /#23232 /XYZ 72 500 null ] >> >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Link /Rect [ 72 600 400 620 ] /Border [ 0 0 0 ] /Dest <FEFF0072006500660065FEFF00720065006E0063FEFFFEFF0065002000330029> /A << /S /GoTo /D [ /#23233 /XYZ 72 300 null ] >> >>
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /Link /Rect [ 72 560 400 580 ] /Border [ 0 0 0 ] /Dest [ 4 0 R /XYZ 72 650 null ] /A << /S /GoTo /D [ /#23232 /XYZ 72 650 null ] >> >>
+endobj
+16 0 obj
+<< /Type /Annot /Subtype /Link /Rect [ 72 520 400 540 ] /Border [ 0 0 0 ] /Dest /section-three /A << /S /GoTo /D [ /#23233 /FitH 600 ] >> >>
+endobj
+17 0 obj
+<< /Type /Annot /Subtype /Link /Rect [ 72 480 400 500 ] /Border [ 0 0 0 ] /A << /S /GoTo /D [ /#23233 /XYZ 72 200 null ] >> >>
+endobj
+18 0 obj
+<< /Type /Annot /Subtype /Link /Rect [ 72 440 400 460 ] /Border [ 0 0 0 ] /A << /S /URI /URI (https://example.com/) >> >>
+endobj
+19 0 obj
+<< /Type /Annot /Subtype /Link /Rect [ 72 100 400 120 ] /Border [ 0 0 0 ] /Dest [ 3 0 R /Fit ] /A << /S /GoTo /D [ /#23231 /Fit ] >> >>
+endobj
+xref
+0 20
+0000000000 65535 f 
+0000000015 00000 n 
+0000000105 00000 n 
+0000000176 00000 n 
+0000000358 00000 n 
+0000000486 00000 n 
+0000000633 00000 n 
+0000001018 00000 n 
+0000001212 00000 n 
+0000001474 00000 n 
+0000001544 00000 n 
+0000001712 00000 n 
+0000001769 00000 n 
+0000001843 00000 n 
+0000002006 00000 n 
+0000002222 00000 n 
+0000002398 00000 n 
+0000002555 00000 n 
+0000002698 00000 n 
+0000002836 00000 n 
+trailer
+<< /Size 20 /Root 1 0 R /Info 12 0 R /ID [ <4E6F7465497420746573747320312E30> <4E6F7465497420746573747320312E30> ] >>
+startxref
+2988
+%%EOF

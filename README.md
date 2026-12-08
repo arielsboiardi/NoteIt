@@ -149,6 +149,31 @@ there is written into the project file.
 | `apple/Config/` | Info.plist, entitlements, signing settings |
 | `desktop/` | The Windows and Linux app (Qt Quick, C++, MuPDF) — see its [README](desktop/README.md) |
 
+## Saving on macOS 26 and earlier
+
+The Apple app saves through PDFKit. From macOS 27 PDFKit keeps a file as it was and writes
+only what changed. Before that it writes the whole file anew: it draws every page again
+(fonts are embedded anew; the page looks the same) and writes every annotation anew,
+dropping the file's named destinations on the way. NoteIt gives each link, before such a
+save, the destination its file gives it, so links keep working; links into the file by
+name from elsewhere (`paper.pdf#chapter-two`) don't. NoteIt targets mainly newer systems
+and leaves the rest as it is: before macOS 27 the tests compare a save with its file by
+what a reader sees, not object by object. Saving through a PDF library that updates a file
+in place (as ISO 32000 allows: the original bytes kept, the changes added after them)
+would keep it on every version, and bring more:
+
+- annotating digitally signed PDFs without breaking their signatures (as Acrobat adds
+  comments: an update after the signed bytes), where NoteIt now leaves them alone;
+- keeping what PDFKit doesn't know: tagged structure (accessibility), optional content,
+  XMP metadata, embedded files, PDF/A conformance;
+- links into the file by name kept, and the standard keys PDFKit doesn't write (a
+  Replace's /IRT, a caret's /NM) written without editing PDFKit's output;
+- faster saves of large files, and saves that sync services copy quickly: only the
+  changes are written, at the end of the file.
+
+MuPDF, which the Windows and Linux app uses, PDFium and qpdf are the candidates. That's for
+later.
+
 ## License
 
 NoteIt is free software: you can redistribute it and/or modify it under the terms of the

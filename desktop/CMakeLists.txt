@@ -137,6 +137,7 @@ qt_add_qml_module(noteit_core
         qml/PageRangeDialog.qml
         qml/ToggleSwitch.qml
         qml/PreferencesWindow.qml
+        qml/Presentation.qml
     SOURCES
         src/PdfDocument.h src/PdfDocument.cpp
         src/PageImageProvider.h src/PageImageProvider.cpp

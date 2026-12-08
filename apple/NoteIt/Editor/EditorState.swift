@@ -384,6 +384,23 @@ final class EditorState: ObservableObject {
         pdfView?.autoScales = true
     }
 
+    #if os(macOS)
+    /// Presents the document full screen from the current page, on the window's screen.
+    /// Afterwards the editor shows the page presented last (a jump Back can undo).
+    @MainActor func startPresentation() {
+        guard !Presentation.shared.isActive, pageCount > 0,
+              let screen = pdfView?.window?.screen ?? NSScreen.main else { return }
+        // A line being drawn is finished first, so it shows in the presentation.
+        pdfView?.finishLine()
+        pdfView?.cancelLinkHover()
+        let start = pdfView?.currentPage ?? document.page(at: 0)
+        Presentation.shared.start(document, from: start, on: screen) { [weak self] page in
+            guard let self, let page, page != self.pdfView?.currentPage else { return }
+            self.go(toPage: self.document.index(for: page))
+        }
+    }
+    #endif
+
     // MARK: - Search
 
     func runSearch() {

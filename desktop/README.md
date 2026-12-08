@@ -48,12 +48,21 @@ pages.
   where every note and edit is written out ("Replace “teh” → “the”"), numbered and tied
   to its mark by a line, or the same list as Markdown. As in the Apple app, numbers and
   Markdown alike; the file itself isn't changed.
+- **Presentation** (View ▸ Start Presentation, Ctrl+Alt+P; ⌥⌘P on macOS): the pages one
+  at a time, full screen on the window's screen, scaled to fit on black, from the current
+  page. Next: Right, Down, Space, Return, Page Down or a click (a click on a link follows
+  it); previous: Left, Up, Backspace, Page Up, Shift+Space or a right click; Home and End
+  for the first and last page. Type a page number and Return to go there (Esc clears it).
+  B or . blacks the screen out, W or , whites it out; any other key brings the page back.
+  Esc or Ctrl+W ends it, back in the editor on the page shown last (Back returns to where
+  it started). The pointer hides after 2 s without moving. As in the Apple app.
 - **Document Info** window (Ctrl+I), password-protected PDFs.
 - **Menus:** the menu bar on macOS; elsewhere a ≡ menu at the end of the tab bar, or
   (View ▸ Show Menu Bar) a menu bar above the tabs.
 
 Shortcuts follow the Apple app with ⌘ as Ctrl; its ⌃⌘ shortcuts are Ctrl+Shift and its
-⌥⌘ ones Ctrl+Alt (e.g. Ctrl+Shift+S for the sidebar, Ctrl+Alt+2 for two pages).
+⌥⌘ ones Ctrl+Alt (e.g. Ctrl+Shift+S for the sidebar, Ctrl+Alt+2 for two pages,
+Ctrl+Alt+P for the presentation).
 
 ## Build
 
@@ -128,7 +137,7 @@ system's window buttons in a frameless window, which also helps to try them by h
 | `src/WindowFrame.*`, `qml/WindowButtons.qml` | The tab bar as the title bar on Windows and Linux (QWindowKit) |
 | `src/IconProvider.*`, `icons/` | Lucide icons (ISC licence), tinted to the theme |
 | `tests/` | Engine and interface tests, test PDFs |
-| `qml/` | Interface: `Main`, `TabBar`, `HomeView`, `DocumentPane` (one tab), `DocumentView` (pages), `TopBar`, `Sidebar`, `AppActions`/`AppMenus`, `Theme`, `AppSettings` |
+| `qml/` | Interface: `Main`, `TabBar`, `HomeView`, `DocumentPane` (one tab), `DocumentView` (pages), `Presentation` (full screen), `TopBar`, `Sidebar`, `AppActions`/`AppMenus`, `Theme`, `AppSettings` |
 
 ## Checking the interface without a screen
 

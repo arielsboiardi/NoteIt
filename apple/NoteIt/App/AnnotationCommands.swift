@@ -91,6 +91,10 @@ struct AnnotationCommands: Commands {
                 .keyboardShortcut("l", modifiers: [.command, .control])
             Button("Page Colors") { editor?.togglePageAppearance() }
                 .keyboardShortcut("i", modifiers: [.command, .control])
+            Divider()
+            Button("Start Presentation") { editor?.startPresentation() }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(editor == nil)
             #endif
             Divider()
             Button("Zoom In") { editor?.zoom(by: 1.25) }

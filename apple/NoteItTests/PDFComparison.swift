@@ -209,7 +209,8 @@ enum PDFComparison {
     }
 
     /// `data` with every /ID array emptied (PDFKit writes one, in the trailer); before
-    /// macOS 27, also every /CreationDate and /ModDate (PDFKit writes the time it saves).
+    /// macOS 27, also every /CreationDate and /ModDate (PDFKit writes the time it saves),
+    /// and every popup's /M (PDFKit gives popups without one the time it opens a file).
     static func withoutFileID(_ data: Data) -> Data {
         let text = String(data: data, encoding: .isoLatin1) ?? ""
         var blank = text.replacingOccurrences(of: #"/ID\s*\[\s*<[0-9A-Fa-f]*>\s*<[0-9A-Fa-f]*>\s*\]"#, with: "/ID []",
@@ -217,6 +218,13 @@ enum PDFComparison {
         if !pdfKitKeepsFiles {
             blank = blank.replacingOccurrences(of: #"/(CreationDate|ModDate)\s*\(D:[^)]*\)"#, with: "/$1 ()",
                                                options: .regularExpression)
+            let popup = try! NSRegularExpression(pattern: #"\d+\s+\d+\s+obj\b(?:(?!endobj).)*?/Subtype\s*/Popup\b(?:(?!endobj).)*?endobj"#,
+                                                 options: .dotMatchesLineSeparators)
+            for match in popup.matches(in: blank, range: NSRange(blank.startIndex..., in: blank)).reversed() {
+                guard let range = Range(match.range, in: blank) else { continue }
+                blank.replaceSubrange(range, with: blank[range].replacingOccurrences(
+                    of: #"/M\s*\(D:[^)]*\)"#, with: "/M ()", options: .regularExpression))
+            }
         }
         return blank.data(using: .isoLatin1) ?? Data()
     }

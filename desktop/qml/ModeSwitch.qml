@@ -8,7 +8,7 @@ import NoteIt
 Item {
     id: modeSwitch
 
-    required property DocumentPane pane
+    required property Item pane // a DocumentPane, which contains this: Qt 6.10 refuses the cycle
     property bool tight: false
 
     implicitWidth: row.implicitWidth
@@ -133,11 +133,13 @@ Item {
                     required property var modelData
                     required property int index
                     // The Pen has a choice of stroke: freehand, or a Line through points; the
-                    // Area tool, of an outline or a filled area.
+                    // Area tool, of an outline or a filled area; Underline, of a straight or
+                    // squiggly line; Proofreading, of striking out, replacing or inserting text.
                     sourceComponent: modelData.id === "ink" ? penButton
                                    : modelData.id === "area" ? areaButton
                                    : modelData.id === "signature" || modelData.id === "stamp" ? stampButton
-                                   : toolButton
+                                   : modelData.id === "underline" ? underlineButton
+                                   : modelData.id === "strikeOut" ? textEditButton : toolButton
 
                     Component {
                         id: toolButton
@@ -205,6 +207,60 @@ Item {
                         }
                     }
                     Component {
+                        id: underlineButton
+                        SplitButton {
+                            objectName: "underlineButton"
+                            readonly property var current: AppSettings.underlineStyles.find(
+                                s => s.id === AppSettings.underlineStyle) || AppSettings.underlineStyles[0]
+                            iconName: current.icon
+                            active: modeSwitch.pane.tool === "underline"
+                            tip: Shortcuts.tip(current.title, Shortcuts.tool(toolLoader.index + 1))
+                            onClicked: modeSwitch.pane.selectTool("underline")
+
+                            Repeater {
+                                model: AppSettings.underlineStyles
+                                MenuItem {
+                                    required property var modelData
+                                    text: modelData.title
+                                    checkable: true
+                                    checked: AppSettings.underlineStyle === modelData.id
+                                    onTriggered: {
+                                        AppSettings.underlineStyle = modelData.id
+                                        if (modeSwitch.pane.tool !== "underline")
+                                            modeSwitch.pane.selectTool("underline")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Component {
+                        id: textEditButton
+                        SplitButton {
+                            objectName: "textEditButton"
+                            readonly property var current: AppSettings.textEdits.find(
+                                e => e.id === AppSettings.textEdit) || AppSettings.textEdits[0]
+                            iconName: current.icon
+                            active: modeSwitch.pane.tool === "strikeOut"
+                            tip: Shortcuts.tip(current.title + ": " + current.help, Shortcuts.tool(toolLoader.index + 1))
+                            onClicked: modeSwitch.pane.selectTool("strikeOut")
+
+                            Repeater {
+                                model: AppSettings.textEdits
+                                MenuItem {
+                                    required property var modelData
+                                    text: modelData.title
+                                    checkable: true
+                                    checked: AppSettings.textEdit === modelData.id
+                                    onTriggered: {
+                                        AppSettings.textEdit = modelData.id
+                                        if (modeSwitch.pane.tool !== "strikeOut")
+                                            modeSwitch.pane.selectTool("strikeOut")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Component {
                         id: penButton
                         SplitButton {
                             objectName: "penButton"
@@ -245,8 +301,10 @@ Item {
                 id: colourButton
                 // Stamps and signatures have their own colours.
                 visible: modeSwitch.pane.tool !== "signature" && modeSwitch.pane.tool !== "stamp"
-                readonly property string styleTool: modeSwitch.pane.isAnnotateTool(modeSwitch.pane.tool)
-                    ? modeSwitch.pane.tool : "highlight"
+                // Insert Text has its own style; with no tool, the highlighter's.
+                readonly property string styleTool: modeSwitch.pane.tool === "strikeOut" && AppSettings.textEdit === "insert"
+                    ? "insertText"
+                    : modeSwitch.pane.isAnnotateTool(modeSwitch.pane.tool) ? modeSwitch.pane.tool : "highlight"
                 // Re-read when the stored styles change.
                 readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(styleTool)
                 tip: qsTr("Colour")

@@ -54,6 +54,7 @@ private slots:
     void interfaceShowsHomeThenDocument();
     void outlineClickJumps();
     void reopensWhereItWasRead();
+    void backAndForward();
     void searchFromKeyboard();
     void modeAndToolSwitching();
     void pageColours();
@@ -67,12 +68,15 @@ private slots:
     void wheelZoom();
     void windowButtons();
     void menuBarSetting();
+    void presentationKeys();
+    void presentationPointer();
 
 private:
     QQuickItem *pane() const;
     QQuickItem *view() const;
     Workspace *workspace() const { return m_window ? m_window->findChild<Workspace *>() : nullptr; }
     void loadInterface(const QUrl &file);
+    QQuickWindow *startPresentation();
 
     QTemporaryDir m_settingsDir;
     std::unique_ptr<QQmlApplicationEngine> m_engine;
@@ -83,7 +87,7 @@ void WorkspaceTest::initTestCase()
 {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
     QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
     QVERIFY(m_settingsDir.isValid());
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -369,6 +373,53 @@ void WorkspaceTest::reopensWhereItWasRead()
     const QVariantMap map = position.toMap();
     QCOMPARE(map.value(QStringLiteral("page")).toInt(), 5);
     QVERIFY2(qAbs(map.value(QStringLiteral("y")).toDouble() - 300) < 2, qPrintable(map.value(QStringLiteral("y")).toString()));
+}
+
+void WorkspaceTest::backAndForward()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("positionShown").toBool());
+    QQuickItem *pages = view();
+    // Laid out by a Repeater: search the item tree, not the window's object children.
+    const std::function<QQuickItem *(QQuickItem *)> find = [&find](QQuickItem *item) -> QQuickItem * {
+        if (item->objectName() == QLatin1String("backButton"))
+            return item;
+        for (QQuickItem *child : item->childItems()) {
+            if (QQuickItem *found = find(child))
+                return found;
+        }
+        return nullptr;
+    };
+    QQuickItem *back = find(m_window->contentItem());
+    QVERIFY(back);
+    QVERIFY(!pages->property("canGoBack").toBool());
+    QVERIFY(!back->isVisible());
+
+    // Jumps are steps; Back and Forward walk them, and the buttons show.
+    QMetaObject::invokeMethod(pages, "jumpTo", Q_ARG(QVariant, 7), Q_ARG(QVariant, QVariant()));
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 7);
+    QVERIFY(pages->property("canGoBack").toBool());
+    QTRY_VERIFY(back->isVisible());
+    QMetaObject::invokeMethod(pages, "jumpTo", Q_ARG(QVariant, 3), Q_ARG(QVariant, QVariant()));
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 3);
+    QMetaObject::invokeMethod(pages, "goBack");
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 7);
+    QVERIFY(pages->property("canGoForward").toBool());
+    QMetaObject::invokeMethod(pages, "goForward");
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 3);
+
+    // Plain scrolling isn't a step: Back goes to the page before the last jump.
+    pages->setProperty("contentY", pages->property("contentY").toReal() + 30);
+    QVERIFY(back->isVisible()); // just after the jump
+    pages->setProperty("lastHistoryStep", 0); // as if a while ago
+    pages->setProperty("contentY", pages->property("contentY").toReal() + 30);
+    QTRY_VERIFY(!back->isVisible());
+
+    // The shortcut still works with the buttons hidden.
+    pages->forceActiveFocus();
+    QTest::keyClick(m_window, Platform::isMac() ? Qt::Key_BracketLeft : Qt::Key_Left,
+                    Platform::isMac() ? Qt::ControlModifier : Qt::AltModifier);
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 7);
 }
 
 void WorkspaceTest::searchFromKeyboard()
@@ -922,6 +973,207 @@ void WorkspaceTest::menuBarSetting()
     QTest::mouseClick(m_window, Qt::LeftButton, {}, menuButton->mapToScene(QPointF(menuButton->width() / 2, menuButton->height() / 2)).toPoint());
     QTest::keyClick(m_window, Qt::Key_Down);
     QTest::keyClick(m_window, Qt::Key_Escape);
+}
+
+// ---- Presentation ---------------------------------------------------------------
+
+namespace {
+/// Types `text` into `window` (QTest::keyClicks takes widgets only).
+void type(QWindow *window, const char *text)
+{
+    for (; *text; ++text)
+        QTest::keyClick(window, *text);
+}
+}
+
+/// Starts the presentation with its shortcut (Ctrl+Alt+P, ⌥⌘P on macOS) and waits for it.
+QQuickWindow *WorkspaceTest::startPresentation()
+{
+    auto *presentation = m_window->findChild<QQuickWindow *>(QStringLiteral("presentation"));
+    if (!presentation)
+        return nullptr;
+    QTest::keyClick(m_window, Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
+    if (!QTest::qWaitFor([presentation] { return presentation->isVisible(); }))
+        return nullptr;
+    if (!QTest::qWaitForWindowActive(presentation))
+        return nullptr;
+    return presentation;
+}
+
+void WorkspaceTest::presentationKeys()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("positionShown").toBool());
+    QQuickItem *pages = view();
+    QMetaObject::invokeMethod(pages, "goTo", Q_ARG(QVariant, 3), Q_ARG(QVariant, QVariant()));
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 3);
+    QVERIFY(!pages->property("canGoBack").toBool());
+
+    // It starts full screen on the current page.
+    QQuickWindow *presentation = startPresentation();
+    QVERIFY(presentation);
+    QCOMPARE(presentation->windowState(), Qt::WindowFullScreen);
+    QVERIFY(presentation->property("active").toBool());
+    const auto page = [presentation] { return presentation->property("page").toInt(); };
+    QCOMPARE(page(), 3);
+    QCOMPARE(presentation->property("pageCount").toInt(), 12);
+    QVERIFY(presentation->property("pointerHidden").toBool());
+
+    // Next and previous.
+    for (const Qt::Key key : {Qt::Key_Right, Qt::Key_Down, Qt::Key_Space, Qt::Key_Return, Qt::Key_PageDown})
+        QTest::keyClick(presentation, key);
+    QCOMPARE(page(), 8);
+    for (const Qt::Key key : {Qt::Key_Left, Qt::Key_Up, Qt::Key_Backspace, Qt::Key_PageUp})
+        QTest::keyClick(presentation, key);
+    QCOMPARE(page(), 4);
+    QTest::keyClick(presentation, Qt::Key_Space, Qt::ShiftModifier);
+    QCOMPARE(page(), 3);
+
+    // First and last; nothing past either end.
+    QTest::keyClick(presentation, Qt::Key_End);
+    QCOMPARE(page(), 11);
+    QTest::keyClick(presentation, Qt::Key_Right);
+    QCOMPARE(page(), 11);
+    QTest::keyClick(presentation, Qt::Key_Home);
+    QCOMPARE(page(), 0);
+    QTest::keyClick(presentation, Qt::Key_Left);
+    QCOMPARE(page(), 0);
+
+    // A page number: shown as it is typed, Return goes there, clamped to the document.
+    auto *badge = presentation->findChild<QQuickItem *>(QStringLiteral("presentationNumber"));
+    auto *badgeText = presentation->findChild<QQuickItem *>(QStringLiteral("presentationNumberText"));
+    QVERIFY(badge && badgeText);
+    QVERIFY(!badge->isVisible());
+    type(presentation, "7");
+    QVERIFY(badge->isVisible());
+    QCOMPARE(badgeText->property("text").toString(), QStringLiteral("Page 7 of 12"));
+    QTest::keyClick(presentation, Qt::Key_Return);
+    QCOMPARE(page(), 6);
+    QVERIFY(!badge->isVisible());
+    type(presentation, "99");
+    QTest::keyClick(presentation, Qt::Key_Return);
+    QCOMPARE(page(), 11);
+    type(presentation, "0");
+    QTest::keyClick(presentation, Qt::Key_Return);
+    QCOMPARE(page(), 0);
+    // Backspace takes back a digit; Esc drops the number (and doesn't end).
+    type(presentation, "45");
+    QTest::keyClick(presentation, Qt::Key_Backspace);
+    QCOMPARE(presentation->property("typedNumber").toString(), QStringLiteral("4"));
+    QCOMPARE(page(), 0);
+    QTest::keyClick(presentation, Qt::Key_Escape);
+    QCOMPARE(presentation->property("typedNumber").toString(), QString());
+    QVERIFY(!badge->isVisible());
+    QVERIFY(presentation->isVisible());
+    QCOMPARE(page(), 0);
+
+    // Blacking and whiting out: the same key or any other brings the page back without
+    // moving; the other colour's key switches.
+    const auto blank = [presentation] { return presentation->property("blank").toString(); };
+    QTest::keyClick(presentation, Qt::Key_B);
+    QCOMPARE(blank(), QStringLiteral("black"));
+    QTest::keyClick(presentation, Qt::Key_Right);
+    QCOMPARE(blank(), QString());
+    QCOMPARE(page(), 0);
+    QTest::keyClick(presentation, Qt::Key_Period);
+    QCOMPARE(blank(), QStringLiteral("black"));
+    QTest::keyClick(presentation, Qt::Key_W);
+    QCOMPARE(blank(), QStringLiteral("white"));
+    QTest::keyClick(presentation, Qt::Key_W);
+    QCOMPARE(blank(), QString());
+    QTest::keyClick(presentation, Qt::Key_Comma);
+    QCOMPARE(blank(), QStringLiteral("white"));
+    QTest::keyClick(presentation, Qt::Key_Escape); // brings the page back, doesn't end
+    QCOMPARE(blank(), QString());
+    QVERIFY(presentation->isVisible());
+    QCOMPARE(page(), 0);
+
+    // The editor's shortcuts don't reach the document behind it.
+    QTest::keyClick(presentation, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(pane()->property("mode").toString(), QStringLiteral("view"));
+
+    // Esc ends it, and the editor shows the page shown last, as a jump Back can undo.
+    QSignalSpy ended(presentation, SIGNAL(ended(int)));
+    type(presentation, "6");
+    QTest::keyClick(presentation, Qt::Key_Return);
+    QTest::keyClick(presentation, Qt::Key_Escape);
+    QCOMPARE(ended.count(), 1);
+    QCOMPARE(ended.at(0).at(0).toInt(), 5);
+    QTRY_VERIFY(!presentation->isVisible());
+    QVERIFY(!presentation->property("active").toBool());
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 5);
+    QVERIFY(pages->property("canGoBack").toBool());
+    QMetaObject::invokeMethod(pages, "goBack");
+    QTRY_COMPARE(pages->property("currentPage").toInt(), 3);
+
+    // Ctrl+W (⌘W) ends it too, without closing the tab; on the page it started on,
+    // nothing is recorded.
+    presentation = startPresentation();
+    QVERIFY(presentation);
+    QCOMPARE(page(), 3);
+    const QVariant backBefore = pages->property("backPages");
+    QTest::keyClick(presentation, Qt::Key_W, Qt::ControlModifier);
+    QTRY_VERIFY(!presentation->isVisible());
+    QCOMPARE(ended.count(), 2);
+    QCOMPARE(ended.at(1).at(0).toInt(), 3);
+    QCOMPARE(workspace()->rowCount(), 1);
+    QCOMPARE(pages->property("currentPage").toInt(), 3);
+    QCOMPARE(pages->property("backPages").toList().size(), backBefore.toList().size());
+}
+
+void WorkspaceTest::presentationPointer()
+{
+    loadInterface(fixtureUrl("links.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("positionShown").toBool());
+    QQuickWindow *presentation = startPresentation();
+    QVERIFY(presentation);
+    const auto page = [presentation] { return presentation->property("page").toInt(); };
+    QCOMPARE(page(), 0);
+    const auto windowPoint = [presentation](qreal x, qreal y) {
+        QVariant point;
+        QMetaObject::invokeMethod(presentation, "windowPoint", Q_RETURN_ARG(QVariant, point),
+                                  Q_ARG(QVariant, x), Q_ARG(QVariant, y));
+        return point.toPointF().toPoint();
+    };
+
+    // The page is drawn, and fits the screen, centred.
+    auto *image = presentation->findChild<QQuickItem *>(QStringLiteral("presentationPage"));
+    QVERIFY(image);
+    QTRY_COMPARE(image->property("status").toInt(), 1); // Image.Ready
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        type(presentation, "2");
+        presentation->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-presentation.png"));
+        QTest::keyClick(presentation, Qt::Key_Escape);
+    }
+    const QRectF rect = presentation->property("pageRect").toRectF();
+    QVERIFY(rect.width() > 0 && rect.height() > 0);
+    QVERIFY(qAbs(rect.height() - presentation->height()) < 1 || qAbs(rect.width() - presentation->width()) < 1);
+    QVERIFY(qAbs(rect.center().x() - presentation->width() / 2.0) < 1);
+
+    // The pointer shows when it moves, and hides again after a while.
+    QVERIFY(presentation->property("pointerHidden").toBool());
+    QTest::mouseMove(presentation, windowPoint(400, 400));
+    QTest::mouseMove(presentation, windowPoint(420, 420));
+    QVERIFY(!presentation->property("pointerHidden").toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(presentation->property("pointerHidden").toBool(), 4000);
+
+    // A click on a link follows it ("See Section 3", to page 3).
+    QTest::mouseClick(presentation, Qt::LeftButton, {}, windowPoint(100, 792 - 703));
+    QCOMPARE(page(), 2);
+    // Elsewhere a click goes on, a right click back.
+    QTest::mouseClick(presentation, Qt::RightButton, {}, windowPoint(400, 400));
+    QCOMPARE(page(), 1);
+    QTest::mouseClick(presentation, Qt::LeftButton, {}, windowPoint(400, 400));
+    QCOMPARE(page(), 2);
+    // With the screen blacked out, a click only brings the page back.
+    QTest::keyClick(presentation, Qt::Key_B);
+    QTest::mouseClick(presentation, Qt::LeftButton, {}, windowPoint(400, 400));
+    QCOMPARE(presentation->property("blank").toString(), QString());
+    QCOMPARE(page(), 2);
+
+    QTest::keyClick(presentation, Qt::Key_Escape);
+    QTRY_VERIFY(!presentation->isVisible());
+    QTRY_COMPARE(view()->property("currentPage").toInt(), 2);
 }
 
 QTEST_MAIN(WorkspaceTest)

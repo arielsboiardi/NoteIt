@@ -105,17 +105,34 @@ struct CanvasOverlay: View {
             RangeHandle(line: ends.end, isStart: false, color: color)
         }
 
-        // Post-its beside the text for annotations with a note.
+        // Post-its beside the text for annotations with a note; a Replace or Insert shows
+        // its own symbol, its note being the text to put in.
         ForEach(overlay.noteMarkers) { marker in
+            let annotation = marker.annotation
+            let color = Color((annotation.isCaret ? annotation.caretColor : annotation.color).withAlphaComponent(1))
             Button {
-                editor.noteEditingAnnotation = marker.annotation
+                editor.noteEditingAnnotation = annotation
             } label: {
-                PostItIcon(color: Color(marker.annotation.color.withAlphaComponent(1)), size: marker.size.width)
+                if annotation.isCaret {
+                    TextEditIcon(color: color, replaces: annotation.isReplaceCaret, size: marker.size.width)
+                } else {
+                    PostItIcon(color: color, size: marker.size.width)
+                }
             }
             .buttonStyle(.plain)
-            .help(editor.note(of: marker.annotation))
+            .help(markerHelp(for: annotation))
             .position(marker.center)
         }
+    }
+
+    /// A marker's tooltip: the note, or for a Replace "old → new".
+    private func markerHelp(for annotation: PDFAnnotation) -> String {
+        let note = editor.note(of: annotation)
+        guard annotation.isCaret else { return note }
+        if let page = annotation.page, let struck = annotation.replacedText {
+            return "\(EditorState.text(for: struck, on: page)) → \(note)"
+        }
+        return "Insert: \(note)"
     }
 
     /// The loupe sits on the page, under the floating toolbar and sidebar.
@@ -218,9 +235,10 @@ private struct SelectionBar: View {
 
             Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
 
-            Button { editor.markupSelection(.underline) } label: { Image(systemName: "underline") }
+            // As the Underline tool is set: straight or squiggly.
+            Button { editor.markupSelection(.underline) } label: { Image(symbol: editor.underlineStyle.systemImage) }
                 .buttonStyle(.chrome)
-                .help("Underline")
+                .help(editor.underlineStyle.title)
             Button { editor.markupSelection(.strikeOut) } label: { Image(systemName: "strikethrough") }
                 .buttonStyle(.chrome)
                 .help("Strikethrough")
@@ -491,6 +509,55 @@ private struct RangeHandle: View {
         guard opaque.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return opaque }
         return PlatformColor(hue: h, saturation: s, brightness: b * 0.7, alpha: 1)
         #endif
+    }
+}
+
+/// The margin marker of a Replace or Insert: a rounded tile in its colour with the
+/// edit's symbol drawn as a line icon, as the Windows and Linux app draws it (Lucide's
+/// text cursor for Replace; a caret below a line of text for Insert).
+struct TextEditIcon: View {
+    let color: Color
+    let replaces: Bool
+    var size: CGFloat = 18
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size / 4)
+            .fill(color)
+            .overlay(RoundedRectangle(cornerRadius: size / 4).stroke(Color.black.opacity(0.25), lineWidth: 0.5))
+            .overlay(
+                TextEditSymbol(replaces: replaces)
+                    .stroke(.white, style: StrokeStyle(lineWidth: size * 0.75 / 12, lineCap: .round, lineJoin: .round))
+                    .frame(width: size * 0.75, height: size * 0.75))
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The symbol's strokes, on Lucide's 24-point grid scaled to fit.
+private struct TextEditSymbol: Shape {
+    let replaces: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width, rect.height) / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * scale, y: rect.minY + y * scale) }
+        var path = Path()
+        if replaces {
+            // An I-beam: a stem with curved ends opening left and right.
+            path.move(to: p(17, 22)); path.addLine(to: p(16, 22))
+            path.addQuadCurve(to: p(12, 18), control: p(12, 22))
+            path.addLine(to: p(12, 6))
+            path.addQuadCurve(to: p(16, 2), control: p(12, 2))
+            path.addLine(to: p(17, 2))
+            path.move(to: p(7, 22)); path.addLine(to: p(8, 22))
+            path.addQuadCurve(to: p(12, 18), control: p(12, 22))
+            path.move(to: p(7, 2)); path.addLine(to: p(8, 2))
+            path.addQuadCurve(to: p(12, 6), control: p(12, 2))
+        } else {
+            path.move(to: p(4, 6)); path.addLine(to: p(20, 6))
+            path.move(to: p(6, 19)); path.addLine(to: p(12, 10)); path.addLine(to: p(18, 19))
+        }
+        return path
     }
 }
 

@@ -269,6 +269,40 @@ ApplicationWindow {
         onRejected: if (finished) finished(false)
     }
 
+    // File ▸ Export Annotations: a proof (PDF with notes in the margin) or Markdown, as
+    // the format chosen (or the name's extension) says.
+    function exportAnnotations(doc) {
+        if (!doc)
+            return
+        exportDialog.document = doc
+        const path = doc.filePath
+        const folder = doc.untitled ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation).toString()
+                                      .replace(/^file:\/\//, "")
+                                    : path.substring(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")))
+        const markdown = AppSettings.exportFormat === "markdown"
+        exportDialog.currentFolder = Platform.fileUrl(folder)
+        exportDialog.selectedNameFilter.index = markdown ? 1 : 0
+        exportDialog.selectedFile = Platform.fileUrl(folder + "/" + doc.fileName + qsTr(" annotations")
+                                                     + (markdown ? ".md" : ".pdf"))
+        exportDialog.open()
+    }
+
+    FileDialog {
+        id: exportDialog
+        property PdfDocument document
+        title: qsTr("Export Annotations")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("PDF with notes in margin (*.pdf)"), qsTr("Markdown (*.md)")]
+        defaultSuffix: selectedNameFilter.index === 1 ? "md" : "pdf"
+        onAccepted: {
+            const name = selectedFile.toString().toLowerCase()
+            const markdown = name.endsWith(".md") || name.endsWith(".markdown")
+                || (!name.endsWith(".pdf") && selectedNameFilter.index === 1)
+            AppSettings.exportFormat = markdown ? "markdown" : "pdf"
+            document.exportAnnotations(selectedFile, markdown ? "markdown" : "pdf")
+        }
+    }
+
     PreferencesWindow {
         id: preferencesWindow
         objectName: "preferences"
@@ -278,6 +312,42 @@ ApplicationWindow {
         preferencesWindow.show()
         preferencesWindow.raise()
         preferencesWindow.requestActivate()
+    }
+
+    // ---- Presentation -------------------------------------------------------------
+    // View ▸ Start Presentation: the document full screen, from the current page, on this
+    // window's screen. Afterwards the editor shows the page presented last (a jump Back
+    // can undo).
+
+    /// The pane being presented.
+    property DocumentPane presentedPane: null
+
+    function startPresentation() {
+        const pane = currentPane
+        if (presentation.active || !pane || !pane.ready || pane.document.pageCount === 0)
+            return
+        // What is being drawn or typed is finished first, so it shows in the presentation.
+        pane.view.finishLine()
+        pane.view.closeNote()
+        pane.view.endTextEdit(false)
+        pane.view.linkHovered(-1, -1)
+        presentedPane = pane
+        presentation.start(pane.document, pane.view.currentPage, window.screen)
+    }
+
+    Presentation {
+        id: presentation
+        objectName: "presentation"
+        onEnded: page => {
+            const pane = window.presentedPane
+            window.presentedPane = null
+            window.requestActivate()
+            if (!pane || !pane.ready)
+                return
+            if (page !== pane.view.currentPage)
+                pane.view.jumpTo(page)
+            pane.view.forceActiveFocus()
+        }
     }
 
     /// Set once every unsaved document has been asked about, so the window may close.

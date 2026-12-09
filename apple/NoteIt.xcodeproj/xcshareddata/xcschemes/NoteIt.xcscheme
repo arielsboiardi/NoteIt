@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "1A0000000000000000000006"
-               BuildableName = "Note it.app"
+               BuildableName = "NoteIt.app"
                BlueprintName = "NoteIt"
                ReferencedContainer = "container:NoteIt.xcodeproj">
             </BuildableReference>
@@ -27,6 +27,18 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
+      <Testables>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "1A0000000000000000000025"
+               BuildableName = "NoteItTests.xctest"
+               BlueprintName = "NoteItTests"
+               ReferencedContainer = "container:NoteIt.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+      </Testables>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -43,7 +55,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1A0000000000000000000006"
-            BuildableName = "Note it.app"
+            BuildableName = "NoteIt.app"
             BlueprintName = "NoteIt"
             ReferencedContainer = "container:NoteIt.xcodeproj">
          </BuildableReference>
@@ -60,7 +72,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1A0000000000000000000006"
-            BuildableName = "Note it.app"
+            BuildableName = "NoteIt.app"
             BlueprintName = "NoteIt"
             ReferencedContainer = "container:NoteIt.xcodeproj">
          </BuildableReference>

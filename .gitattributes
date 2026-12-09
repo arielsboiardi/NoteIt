@@ -1,0 +1,6 @@
+# Check PDFs out byte for byte: some test PDFs look like text, and converting their line
+# endings (Windows' default) breaks their cross-reference offsets.
+*.pdf binary
+
+# The expected exports are compared exactly, and the export writes LF everywhere.
+apple/TestData/*.md text eol=lf

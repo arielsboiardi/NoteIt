@@ -215,7 +215,7 @@ FocusScope {
 
     function open(page) {
         closeRequested()
-        Qt.callLater(view.goTo, page)
+        Qt.callLater(view.jumpTo, page)
     }
 
     onVisibleChanged: {

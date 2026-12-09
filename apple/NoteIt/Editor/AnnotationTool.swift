@@ -17,6 +17,9 @@ enum EditorMode: String, CaseIterable, Identifiable {
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
     case select, hand, highlight, underline, strikeOut, ink, note, area, text, signature, stamp
+    /// Not a tool of its own: the Proofreading tool's style for Insert Text, which has its
+    /// own colour (insertions in blue, deletions in red).
+    case insertText
 
     var id: String { rawValue }
 
@@ -34,13 +37,14 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .hand: "Hand"
         case .highlight: "Highlight"
         case .underline: "Underline"
-        case .strikeOut: "Strikethrough"
+        case .strikeOut: "Proofreading"
         case .ink: "Pen"
         case .note: "Note"
         case .area: "Area"
         case .text: "Text"
         case .signature: "Signature"
         case .stamp: "Stamp"
+        case .insertText: TextEdit.insert.title
         }
     }
 
@@ -57,6 +61,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .text: "character.textbox"
         case .signature: "signature"
         case .stamp: "seal"
+        case .insertText: TextEdit.insert.systemImage
         }
     }
 
@@ -81,7 +86,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     var shortcut: KeyEquivalent? {
         switch self {
-        case .select, .hand: nil
+        case .select, .hand, .insertText: nil
         case .highlight: "1"
         case .underline: "2"
         case .strikeOut: "3"
@@ -99,12 +104,83 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .highlight: ToolStyle(.yellow, width: 1)
         case .underline: ToolStyle(.blue, width: 1)
         case .strikeOut: ToolStyle(.red, width: 1)
+        case .insertText: ToolStyle(.blue, width: 1)
         case .ink: ToolStyle(.blue, width: 2)
         case .area: ToolStyle(.red, width: 2)
         case .text: ToolStyle(color: .black, width: 1)
         case .note, .select, .hand, .signature, .stamp: ToolStyle(.yellow, width: 1)
         }
     }
+}
+
+/// How the Underline tool marks text: a straight line or a wavy one (a PDF Squiggly).
+enum UnderlineStyle: String, CaseIterable, Identifiable {
+    case straight, squiggly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .straight: "Underline"
+        case .squiggly: "Squiggly"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .straight: "underline"
+        case .squiggly: Self.squigglySymbol
+        }
+    }
+
+    /// The app's own symbol (Assets.xcassets): a U over a wavy line.
+    static let squigglySymbol = "underline.squiggly"
+
+    var subtype: PDFAnnotationSubtype {
+        switch self {
+        case .straight: .underline
+        case .squiggly: .squiggly
+        }
+    }
+}
+
+/// What the Proofreading tool does: proofreading marks, as Acrobat makes them. Strikethrough
+/// marks text for deletion; Replace strikes it out and adds a caret with the new text;
+/// Insert puts a caret between two characters with the text to add.
+enum TextEdit: String, CaseIterable, Identifiable {
+    case strikeOut, replace, insert
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .strikeOut: "Strikethrough"
+        case .replace: "Replace Text"
+        case .insert: "Insert Text"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .strikeOut: "strikethrough"
+        case .replace: "character.cursor.ibeam"
+        case .insert: "control"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .strikeOut: "Select text to strike it out"
+        case .replace: "Select text, then type what replaces it"
+        case .insert: "Click between two characters, then type what to insert"
+        }
+    }
+}
+
+extension PDFAnnotationSubtype {
+    /// PDFKit has no names for these (nor draws them: StickyNoteDrawing does).
+    static let squiggly = PDFAnnotationSubtype(rawValue: "Squiggly")
+    static let caret = PDFAnnotationSubtype(rawValue: "Caret")
 }
 
 /// How the Pen draws: following the pointer, or a smooth line through points placed one by one.

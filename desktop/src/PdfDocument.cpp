@@ -8,6 +8,7 @@
 #include "SystemFonts.h"
 #include "Printing.h"
 #include "Stamps.h"
+#include "engine/AnnotationExport.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
 
@@ -438,7 +439,9 @@ QString kindName(Kind kind)
     switch (kind) {
     case Kind::Highlight: return QStringLiteral("highlight");
     case Kind::Underline: return QStringLiteral("underline");
+    case Kind::Squiggly: return QStringLiteral("squiggly");
     case Kind::StrikeOut: return QStringLiteral("strikeout");
+    case Kind::Caret: return QStringLiteral("caret");
     case Kind::Note: return QStringLiteral("note");
     case Kind::Ink: return QStringLiteral("ink");
     case Kind::Area: return QStringLiteral("area");
@@ -499,7 +502,9 @@ QString markupName(Kind kind)
     switch (kind) {
     case Kind::Highlight: return QStringLiteral("Highlight");
     case Kind::Underline: return QStringLiteral("Underline");
+    case Kind::Squiggly: return QStringLiteral("Squiggly");
     case Kind::StrikeOut: return QStringLiteral("Strikethrough");
+    case Kind::Caret: return QStringLiteral("Insert Text");
     case Kind::Note: return QStringLiteral("Note");
     case Kind::Ink: return QStringLiteral("Drawing");
     case Kind::Area: return QStringLiteral("Area");
@@ -656,6 +661,8 @@ QVariantList PdfDocument::annotations(int page) const
                 || std::abs(a.fillColor.blueF() - a.color.blueF()) > 0.004);
         item.insert(QStringLiteral("fillColor"), ownFill ? QVariant(a.fillColor) : QVariant());
         item.insert(QStringLiteral("hidden"), a.hidden);
+        item.insert(QStringLiteral("partner"), a.partner);
+        item.insert(QStringLiteral("replaces"), a.replaces);
         QVariantList linePoints;
         for (const QPointF &p : a.linePoints)
             linePoints.append(p);
@@ -673,6 +680,28 @@ QVariantList PdfDocument::annotations(int page) const
             item.insert(QStringLiteral("modified"), a.modified);
         result.append(item);
     }
+    // A Replace caret: the text it replaces, for its marker's tip.
+    for (QVariant &item : result) {
+        QVariantMap map = item.toMap();
+        const int partner = map.value(QStringLiteral("partner")).toInt();
+        if (!partner || map.value(QStringLiteral("kind")) != QLatin1String("caret"))
+            continue;
+        for (const QVariant &other : std::as_const(result)) {
+            const QVariantMap struck = other.toMap();
+            if (struck.value(QStringLiteral("id")).toInt() != partner)
+                continue;
+            QStringList text;
+            for (const QVariant &line : struck.value(QStringLiteral("lines")).toList()) {
+                const QRectF r = toRect(line);
+                const QString part = m_doc->textInRect(page, QRectF(r.x(), r.y() + r.height() * 0.3,
+                                                                    r.width(), r.height() * 0.4)).simplified();
+                if (!part.isEmpty())
+                    text.append(part);
+            }
+            map.insert(QStringLiteral("replacedText"), text.join(QLatin1Char(' ')));
+        }
+        item = map;
+    }
     return result;
 }
 
@@ -686,11 +715,24 @@ QVariantList PdfDocument::annotationList() const
         const QString revision = pageRevision(page);
         auto cached = m_annotationLists.find(page);
         if (cached == m_annotationLists.end() || cached->first != revision) {
-            QVariantList items = annotations(page);
-            for (QVariant &item : items) {
+            const QVariantList all = annotations(page);
+            QVariantList items;
+            for (const QVariant &item : all) {
                 QVariantMap map = item.toMap();
+                // A Replace mark is listed once, as its caret.
+                if (map.value(QStringLiteral("kind")) == QLatin1String("strikeout")
+                    && map.value(QStringLiteral("partner")).toInt() > 0)
+                    continue;
+                // A Replace caret's text is the text it replaces (the new text is its note).
+                QVariantList marked = map.value(QStringLiteral("lines")).toList();
+                if (const int partner = map.value(QStringLiteral("partner")).toInt()) {
+                    for (const QVariant &other : all) {
+                        if (other.toMap().value(QStringLiteral("id")).toInt() == partner)
+                            marked = other.toMap().value(QStringLiteral("lines")).toList();
+                    }
+                }
                 QStringList text;
-                for (const QVariant &line : map.value(QStringLiteral("lines")).toList()) {
+                for (const QVariant &line : std::as_const(marked)) {
                     // The middle of the line only: its box may reach into the next line.
                     const QRectF r = toRect(line);
                     const QRectF middle(r.x(), r.y() + r.height() * 0.3, r.width(), r.height() * 0.4);
@@ -699,7 +741,7 @@ QVariantList PdfDocument::annotationList() const
                         text.append(part);
                 }
                 map.insert(QStringLiteral("text"), text.join(QLatin1Char(' ')));
-                item = map;
+                items.append(map);
             }
             // Top to bottom, then left to right.
             std::stable_sort(items.begin(), items.end(), [](const QVariant &a, const QVariant &b) {
@@ -727,6 +769,8 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
         k = Kind::Highlight;
     else if (kind == QLatin1String("underline"))
         k = Kind::Underline;
+    else if (kind == QLatin1String("squiggly"))
+        k = Kind::Squiggly;
     else if (kind == QLatin1String("strikeout"))
         k = Kind::StrikeOut;
     else
@@ -783,6 +827,29 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
     edited(page);
     endChanges();
     return ok ? keeper.id : 0;
+}
+
+int PdfDocument::insertText(int page, qreal x, qreal y, const QColor &color, qreal opacity)
+{
+    qreal at = 0;
+    QRectF character;
+    if (!engine() || !m_doc->insertionPoint(page, QPointF(x, y), &at, &character))
+        return 0;
+    const int id = m_doc->addCaret(page, MuDocument::caretRect(at, character), color, opacity);
+    if (id)
+        edited(page);
+    return id;
+}
+
+int PdfDocument::replaceText(int page, const QVariantList &lines, const QColor &color, qreal opacity)
+{
+    QList<QRectF> rects;
+    for (const QVariant &line : lines)
+        rects.append(toRect(line));
+    const int id = engine() ? m_doc->replaceText(page, rects, color, opacity) : 0;
+    if (id)
+        edited(page);
+    return id;
 }
 
 int PdfDocument::addNote(int page, QPointF centre, const QColor &color, const QString &text, qreal opacity)
@@ -942,8 +1009,9 @@ bool drawsLikeStandardFont(const QString &family, MuDocument::TextFamily which)
     const qreal expected = MuDocument::textBoxSize(sample, style, 0).width() - 2 * MuDocument::kTextSideInset - 2;
     QFont font(family);
     font.setPixelSize(100);
-    // Drawn without kerning, as text boxes are.
+    // Drawn without kerning or hinting, as text boxes are.
     font.setKerning(false);
+    font.setHintingPreference(QFont::PreferNoHinting);
     const qreal drawn = QFontMetricsF(font).horizontalAdvance(sample);
     return QFontInfo(font).family().compare(family, Qt::CaseInsensitive) == 0 && std::abs(drawn - expected) <= 2;
 }
@@ -1621,6 +1689,26 @@ bool PdfDocument::saveCopy(const QUrl &url)
     return true;
 }
 
+bool PdfDocument::exportAnnotations(const QUrl &url, const QString &format)
+{
+    const auto doc = engine();
+    if (!doc || !url.isLocalFile())
+        return false;
+    QString error;
+    const QByteArray data = format == QLatin1String("markdown")
+        ? AnnotationExport::markdown(*doc, fileName()).toUtf8()
+        : AnnotationExport::marginPdf(*doc, &error);
+    QFile file(url.toLocalFile());
+    if (data.isEmpty() || !file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(data) != data.size()) {
+        if (error.isEmpty() && !data.isEmpty())
+            error = file.errorString();
+        emit saveFailed(error.isEmpty() ? tr("The annotations couldn't be exported.")
+                                        : tr("The annotations couldn't be exported: %1").arg(error));
+        return false;
+    }
+    return true;
+}
+
 void PdfDocument::print()
 {
     const auto doc = engine();
@@ -1630,11 +1718,37 @@ void PdfDocument::print()
     printer.setDocName(title());
     // The checkbox starts as it was left.
     static const QString kAnnotationsKey = QStringLiteral("printAnnotations");
+    static const QString kMarginKey = QStringLiteral("printNotesInMargin");
     Printing::Choice choice;
     choice.annotations = QSettings().value(kAnnotationsKey, true).toBool();
+    choice.notesInMargin = QSettings().value(kMarginKey, false).toBool();
     if (!Printing::ask(printer, doc->pageCount(), &choice))
         return;
     QSettings().setValue(kAnnotationsKey, choice.annotations);
+    QSettings().setValue(kMarginKey, choice.notesInMargin);
+
+    if (choice.annotations && choice.notesInMargin) {
+        // The proof Export Annotations makes, of the chosen pages, printed whole.
+        QString error;
+        const QByteArray data = AnnotationExport::marginPdf(*doc, &error, choice.allPages ? QList<int>() : choice.pages);
+        bool ok = !data.isEmpty();
+        if (ok && printer.outputFormat() == QPrinter::PdfFormat && !printer.outputFileName().isEmpty()) {
+            QFile file(printer.outputFileName());
+            ok = file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(data) == data.size();
+            if (!ok)
+                error = file.errorString();
+        } else if (ok) {
+            const auto proof = MuDocument::openData(data, &error);
+            QList<int> all;
+            for (int i = 0; proof && i < proof->pageCount(); ++i)
+                all << i;
+            ok = proof && Printing::printPages(*proof, printer, all, &error);
+        }
+        if (!ok)
+            emit saveFailed(error.isEmpty() ? tr("The document couldn't be printed.")
+                                            : tr("The document couldn't be printed: %1").arg(error));
+        return;
+    }
 
     QString error;
     bool ok;

@@ -52,6 +52,12 @@ struct TopBar: View {
                         .padding(.leading, 8)
                         .padding(.trailing, 4)
                 }
+
+                // After a jump, until reading goes on (⌘[ and ⌘] work all the time).
+                if editor.showsHistoryButtons {
+                    HistoryButtons(editor: editor)
+                        .transition(.opacity)
+                }
             }
             .padding(.horizontal, Self.islandInset)
             .frame(height: Self.islandHeight)
@@ -230,7 +236,7 @@ private struct SplitToolButton<MenuContent: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: action) { Image(systemName: systemImage).frame(width: 20) }
+            Button(action: action) { Image(symbol: systemImage).frame(width: 20) }
                 .buttonStyle(.chrome(active: isActive))
                 .help(help)
             DropMenuButton(help: "Options", horizontalPadding: 2) {
@@ -282,6 +288,33 @@ private struct AnnotateTools: View {
                     } menu: {
                         StampMenu(editor: editor)
                     }
+                } else if tool == .underline {
+                    // Underline draws a straight or a squiggly line.
+                    SplitToolButton(systemImage: editor.underlineStyle.systemImage, isActive: editor.tool == .underline,
+                                    help: help(for: tool, title: editor.underlineStyle.title)) {
+                        editor.toggle(.underline)
+                    } menu: {
+                        ForEach(UnderlineStyle.allCases) { style in
+                            DropMenuRow(style.title, systemImage: style.systemImage,
+                                        checked: editor.underlineStyle == style) {
+                                editor.underlineStyle = style
+                                editor.pick(.underline)
+                            }
+                        }
+                    }
+                } else if tool == .strikeOut {
+                    // Proofreading: strike out, replace or insert text.
+                    SplitToolButton(systemImage: editor.textEdit.systemImage, isActive: editor.tool == .strikeOut,
+                                    help: "\(help(for: tool, title: editor.textEdit.title)): \(editor.textEdit.help)") {
+                        editor.toggle(.strikeOut)
+                    } menu: {
+                        ForEach(TextEdit.allCases) { edit in
+                            DropMenuRow(edit.title, systemImage: edit.systemImage, checked: editor.textEdit == edit) {
+                                editor.textEdit = edit
+                                editor.pick(.strikeOut)
+                            }
+                        }
+                    }
                 } else {
                     // The Area tool shows whether it draws an outline, a fill or both.
                     let image = tool == .area ? editor.style(for: .area).areaSystemImage : tool.systemImage
@@ -310,8 +343,9 @@ private struct AnnotateTools: View {
         }
     }
 
-    private func help(for tool: AnnotationTool) -> String {
-        tool.shortcut.map { "\(tool.title) (⌃⌘\($0.character))" } ?? tool.title
+    private func help(for tool: AnnotationTool, title: String? = nil) -> String {
+        let title = title ?? tool.title
+        return tool.shortcut.map { "\(title) (⌃⌘\($0.character))" } ?? title
     }
 }
 
@@ -325,7 +359,8 @@ private struct ColourPopover: View {
         let target = FormatTarget(editor: editor)
         let allowsOpacity = target.kind == .markup || target.kind == .note
         VStack(alignment: .leading, spacing: 12) {
-            SectionLabel(target.kind == .text ? "Text colour" : "\(target.annotation?.displayName ?? target.tool.title) colour")
+            SectionLabel(target.kind == .text ? "Text colour"
+                         : "\(target.annotation?.displayName ?? editor.title(for: target.tool)) colour")
             ColorDots(selection: Self.colour(of: target, editor: editor), size: 18, allowsOpacity: allowsOpacity,
                       presets: target.kind == .text ? ColorPreset.text : ColorPreset.markup) { picked in
                 let opaque = picked.withAlphaComponent(1)
@@ -355,8 +390,26 @@ private struct ColourPopover: View {
             if annotation.isTextBox { return annotation.textColor }
             return allowsOpacity ? annotation.color : annotation.color.withAlphaComponent(1)
         }
-        let style = editor.style(for: target.tool)
+        let style = editor.style(for: target.styleTool)
         return allowsOpacity ? style.platformColor : style.color
+    }
+}
+
+/// Back and Forward: to the pages left by jumps (links, outline, thumbnails, search).
+private struct HistoryButtons: View {
+    @ObservedObject var editor: EditorState
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { editor.goBack() } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(.chrome)
+                .disabled(!editor.canGoBack)
+                .help("Back (⌘[)")
+            Button { editor.goForward() } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(.chrome)
+                .disabled(!editor.canGoForward)
+                .help("Forward (⌘])")
+        }
     }
 }
 

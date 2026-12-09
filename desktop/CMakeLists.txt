@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.21)
 
-project(NoteIt VERSION 0.1.0 LANGUAGES C CXX)
+project(NoteIt VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.9 REQUIRED COMPONENTS Quick QuickControls2 QuickDialogs2 QuickShapes Svg Widgets PrintSupport)
+# QtQuick.Shapes is only imported from QML, so it needs no CMake package (Qt 6.10 has none).
+find_package(Qt6 6.9 REQUIRED COMPONENTS Quick QuickControls2 QuickDialogs2 Svg Widgets PrintSupport)
 qt_standard_project_setup(REQUIRES 6.9)
 
 # ---- MuPDF ------------------------------------------------------------------
@@ -24,6 +25,15 @@ target_include_directories(mupdf::mupdf INTERFACE ${MUPDF_INCLUDE_DIR})
 target_link_libraries(mupdf::mupdf INTERFACE ${MUPDF_LIBRARY})
 if(MUPDF_THIRD_LIBRARY)
     target_link_libraries(mupdf::mupdf INTERFACE ${MUPDF_THIRD_LIBRARY})
+endif()
+
+# MuPDF's Visual Studio solution (platform/win32/mupdf.sln) leaves its bundled libraries
+# (libthirdparty.lib, libharfbuzz.lib, ...) as separate files next to libmupdf.lib.
+if(MSVC)
+    get_filename_component(MUPDF_LIBRARY_DIR ${MUPDF_LIBRARY} DIRECTORY)
+    file(GLOB MUPDF_EXTRA_LIBRARIES ${MUPDF_LIBRARY_DIR}/lib*.lib)
+    list(FILTER MUPDF_EXTRA_LIBRARIES EXCLUDE REGEX "/libmupdf\\.lib$|/libmutool\\.lib$")
+    target_link_libraries(mupdf::mupdf INTERFACE ${MUPDF_EXTRA_LIBRARIES} advapi32 gdi32 user32)
 endif()
 
 # A static libmupdf (as Linux distributions ship it) doesn't carry its dependencies.
@@ -133,6 +143,7 @@ qt_add_qml_module(noteit_core
         qml/StampMenu.qml
         qml/SignatureDialog.qml
         qml/TextStampDialog.qml
+        qml/Presentation.qml
     SOURCES
         src/PdfDocument.h src/PdfDocument.cpp
         src/PageImageProvider.h src/PageImageProvider.cpp
@@ -142,6 +153,7 @@ qt_add_qml_module(noteit_core
         src/FixedLineHeight.h src/FixedLineHeight.cpp
         src/SystemFonts.h src/SystemFonts.cpp
         src/DocumentRegistry.h src/DocumentRegistry.cpp
+        src/engine/AnnotationExport.h src/engine/AnnotationExport.cpp
         src/engine/MuDocument.h src/engine/MuDocument.cpp
         src/engine/Spline.h src/engine/Spline.cpp
         src/engine/TextLayout.h src/engine/TextLayout.cpp
@@ -201,6 +213,17 @@ set_target_properties(noteit PROPERTIES
 
 target_link_libraries(noteit PRIVATE noteit_core noteit_coreplugin)
 
+# Windows: the executable's icon and version details.
+if(WIN32)
+    configure_file(platform/windows/NoteIt.rc.in ${CMAKE_CURRENT_BINARY_DIR}/NoteIt.rc @ONLY)
+    target_sources(noteit PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/NoteIt.rc)
+endif()
+
+# On Linux the executable, NoteIt, would have the name of the QML module's folder.
+if(UNIX AND NOT APPLE)
+    set_target_properties(noteit PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
+endif()
+
 # ---- Tests ------------------------------------------------------------------
 option(NOTEIT_BUILD_TESTS "Build the tests" ON)
 if(NOTEIT_BUILD_TESTS)
@@ -237,6 +260,18 @@ if(NOTEIT_BUILD_TESTS)
     set_target_properties(tst_annotations PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
     add_test(NAME annotations COMMAND tst_annotations)
     set_tests_properties(annotations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Export Annotations, on the Apple app's test documents (apple/TestData), so both apps
+    # are checked against the same files. What it exports goes to tests/output.
+    qt_add_executable(tst_export tests/tst_export.cpp)
+    target_link_libraries(tst_export PRIVATE noteit_core Qt6::Test)
+    target_compile_definitions(tst_export PRIVATE
+        NOTEIT_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+        NOTEIT_SHARED_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/../apple/TestData"
+        NOTEIT_TEST_OUTPUT="${CMAKE_CURRENT_SOURCE_DIR}/tests/output")
+    set_target_properties(tst_export PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
+    add_test(NAME export COMMAND tst_export)
+    set_tests_properties(export PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 include(GNUInstallDirs)

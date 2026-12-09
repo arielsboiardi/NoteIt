@@ -14,6 +14,9 @@ pages.
   where it was last read, drag and drop.
 - **Toolbar islands:** sidebar and page overview buttons, page number; View/Annotate
   switch with the tools; page layout and zoom. They drop details as the window narrows.
+- **Back and Forward** through page jumps (links, outline, thumbnails, search, the page
+  number): buttons beside the page number after a jump, until you read on; always
+  Alt+Left / Alt+Right (⌘[ / ⌘] on macOS), the View menu and a mouse's side buttons.
 - **Sidebar:** page thumbnails, outline, annotations (by page; click one to go to it,
   edit its note in place, right-click to delete), search (Ctrl+F; results with context).
   Drag its edge to resize, narrow it to close.
@@ -46,12 +49,28 @@ pages.
   signs it. They're kept in the app's data folder and look the same in the Apple app.
 - **Changes from other apps:** a file changed on disk is read again. If it changed here
   too and that isn't saved yet, a bar asks which version to keep.
+- **Print** with or without annotations, or with *Notes in margin*: each page beside a
+  margin where its annotations are written out (the print dialog's Annotations tab on
+  Windows, its Options tab on Linux).
+- **Export Annotations** (File menu, Ctrl+Shift+E): a PDF with each page beside a margin
+  where every note and edit is written out ("Replace “teh” → “the”"), numbered and tied
+  to its mark by a line, or the same list as Markdown. As in the Apple app, numbers and
+  Markdown alike; the file itself isn't changed.
+- **Presentation** (View ▸ Start Presentation, Ctrl+Alt+P; ⌥⌘P on macOS): the pages one
+  at a time, full screen on the window's screen, scaled to fit on black, from the current
+  page. Next: Right, Down, Space, Return, Page Down or a click (a click on a link follows
+  it); previous: Left, Up, Backspace, Page Up, Shift+Space or a right click; Home and End
+  for the first and last page. Type a page number and Return to go there (Esc clears it).
+  B or . blacks the screen out, W or , whites it out; any other key brings the page back.
+  Esc or Ctrl+W ends it, back in the editor on the page shown last (Back returns to where
+  it started). The pointer hides after 2 s without moving. As in the Apple app.
 - **Document Info** window (Ctrl+I), password-protected PDFs.
 - **Menus:** the menu bar on macOS; elsewhere a ≡ menu at the end of the tab bar, or
   (View ▸ Show Menu Bar) a menu bar above the tabs.
 
 Shortcuts follow the Apple app with ⌘ as Ctrl; its ⌃⌘ shortcuts are Ctrl+Shift and its
-⌥⌘ ones Ctrl+Alt (e.g. Ctrl+Shift+S for the sidebar, Ctrl+Alt+2 for two pages).
+⌥⌘ ones Ctrl+Alt (e.g. Ctrl+Shift+S for the sidebar, Ctrl+Alt+2 for two pages,
+Ctrl+Alt+P for the presentation).
 
 ## Build
 
@@ -81,10 +100,22 @@ Package names differ between distributions, and the distribution's Qt must be 6.
 
 ### Windows
 
-Install Qt 6.9+ with the Qt online installer (MSVC 2022 kit) and MuPDF with vcpkg
-(`vcpkg install mupdf:x64-windows`), then configure with
-`-DCMAKE_PREFIX_PATH=<Qt dir>` and `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
-Not yet tested.
+Install Qt 6.9+ with the Qt online installer (MSVC 2022 kit). MuPDF has no vcpkg port:
+build its static libraries from the source release with
+`msbuild platform/win32/mupdf.sln /t:mutool /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143`,
+put `include/` and the `lib*.lib` files from `platform/win32/x64/Release/` in one folder
+(`include/`, `lib/`), and configure with `-DCMAKE_PREFIX_PATH=<Qt dir>` and
+`-DMUPDF_ROOT=<that folder>`. The Windows job in `.github/workflows/desktop.yml` does
+exactly this.
+
+### Flatpak (Linux)
+
+```bash
+flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+```
+
+Needs `org.kde.Sdk//6.10` from Flathub. The manifest builds MuPDF from source and runs
+the tests. CI builds the same Flatpak on every change to `desktop/`.
 
 ## Tests
 
@@ -114,7 +145,7 @@ system's window buttons in a frameless window, which also helps to try them by h
 | `src/WindowFrame.*`, `qml/WindowButtons.qml` | The tab bar as the title bar on Windows and Linux (QWindowKit) |
 | `src/IconProvider.*`, `icons/` | Lucide icons (ISC licence), tinted to the theme |
 | `tests/` | Engine and interface tests, test PDFs |
-| `qml/` | Interface: `Main`, `TabBar`, `HomeView`, `DocumentPane` (one tab), `DocumentView` (pages), `TopBar`, `Sidebar`, `AppActions`/`AppMenus`, `Theme`, `AppSettings` |
+| `qml/` | Interface: `Main`, `TabBar`, `HomeView`, `DocumentPane` (one tab), `DocumentView` (pages), `Presentation` (full screen), `TopBar`, `Sidebar`, `AppActions`/`AppMenus`, `Theme`, `AppSettings` |
 
 ## Checking the interface without a screen
 

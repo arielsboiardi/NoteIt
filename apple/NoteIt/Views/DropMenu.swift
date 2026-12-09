@@ -71,7 +71,7 @@ struct DropMenuRow: View {
                     .opacity(checked ? 1 : 0)
                     .frame(width: 14)
                 if let systemImage {
-                    Image(systemName: systemImage).frame(width: 18)
+                    Image(symbol: systemImage).frame(width: 18)
                 }
                 Text(title).font(titleFont).lineLimit(1)
                 Spacer(minLength: 16)

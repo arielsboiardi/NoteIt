@@ -103,6 +103,8 @@ struct WorkspaceCommands: Commands {
                 Printing.print(document.editor.document, title: document.title, in: NSApp.keyWindow)
             }
             .keyboardShortcut("p")
+            Button("Export Annotations…") { workspace.showExportPanel() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
         }
 
         // Each tab has its own undo history. Text fields keep their own undo.

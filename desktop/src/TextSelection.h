@@ -52,6 +52,10 @@ public:
     /// (one per page, one rectangle per line), as one undo step, and clears the
     /// selection. Returns false if nothing was marked.
     Q_INVOKABLE bool markup(const QString &kind, const QColor &color, qreal opacity = 1);
+    /// Replace Text: strikes the selected text out, with a caret at its end for the new
+    /// text, as one undo step, and clears the selection. Returns the caret: { page, id },
+    /// or null if nothing was marked.
+    Q_INVOKABLE QVariant replaceText(const QColor &color, qreal opacity = 1);
 
 signals:
     void documentChanged();

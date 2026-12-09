@@ -50,6 +50,12 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.pane.document.print()
     }
+    property Action exportAnnotations: Action {
+        text: qsTr("Export Annotations…")
+        shortcut: "Ctrl+Shift+E"
+        enabled: actions.hasDocument
+        onTriggered: actions.window.exportAnnotations(actions.pane.document)
+    }
     property Action preferences: Action {
         // "Settings…" goes to the app menu on macOS.
         text: Platform.isMac ? qsTr("Settings…") : qsTr("Preferences…")
@@ -167,6 +173,18 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.pane.overviewVisible = !actions.pane.overviewVisible
     }
+    property Action back: Action {
+        text: qsTr("Back")
+        shortcut: Shortcuts.back
+        enabled: actions.hasDocument && actions.view.canGoBack
+        onTriggered: actions.view.goBack()
+    }
+    property Action forward: Action {
+        text: qsTr("Forward")
+        shortcut: Shortcuts.forward
+        enabled: actions.hasDocument && actions.view.canGoForward
+        onTriggered: actions.view.goForward()
+    }
     property Action hand: Action {
         text: qsTr("Hand Tool")
         checkable: true
@@ -189,6 +207,12 @@ QtObject {
         checked: AppSettings.pageAppearance !== "normal"
         enabled: actions.hasDocument
         onTriggered: AppSettings.togglePageAppearance()
+    }
+    property Action presentation: Action {
+        text: qsTr("Start Presentation")
+        shortcut: Shortcuts.presentation
+        enabled: actions.hasDocument && actions.document.pageCount > 0
+        onTriggered: actions.window.startPresentation()
     }
     property Action zoomIn: Action {
         text: qsTr("Zoom In")
@@ -260,7 +284,7 @@ QtObject {
             onTriggered: actions.pane.selectTool("underline")
         },
         Action {
-            text: qsTr("Strikethrough")
+            text: qsTr("Proofreading")
             shortcut: Shortcuts.tool(3)
             checkable: true
             checked: actions.pane !== null && actions.pane.tool === "strikeOut"

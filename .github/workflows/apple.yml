@@ -1,0 +1,82 @@
+# The Mac app (apple/): build, test, and upload an unsigned NoteIt.app.
+name: Mac
+
+# Runs on pull requests that change the Mac app: the owner's own once they're ready for
+# review, anyone else's once the owner labels them "run ci". Also started by hand (Actions
+# tab, or `gh workflow run apple.yml --ref <branch>`).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths: ['apple/**', '.github/workflows/apple.yml']
+  workflow_dispatch:
+  # Run by release.yml for a version tag.
+  workflow_call:
+
+concurrency:
+  # Named here: when called, github.workflow is the caller's, which both builds share.
+  # Adding any other label starts a run that does nothing: it gets a group of its own, so
+  # it doesn't cancel a build in progress.
+  group: mac-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'run ci' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    # On a pull request: only once it's out of draft, and only for the owner's own PRs;
+    # anyone else's runs when the owner gives it the "run ci" label.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft &&
+       (github.event.action != 'labeled' || github.event.label.name == 'run ci') &&
+       (github.event.pull_request.user.login == github.repository_owner ||
+        contains(github.event.pull_request.labels.*.name, 'run ci')))
+    # Tested on macOS 27 (Xcode 27), and on macOS 26, where PDFKit saves files differently
+    # (see "Saving on macOS 26 and earlier" in the README). The app is packaged from the
+    # macOS 27 build.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-26]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      # No DEVELOPMENT_TEAM here (Local.xcconfig is not in git), so the app is signed
+      # to run locally: fine for testing, not for distribution.
+      - name: Build
+        if: matrix.runner == 'xcode-27'
+        run: |
+          xcodebuild build \
+            -project apple/NoteIt.xcodeproj -scheme NoteIt -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build/DerivedData
+
+      - name: Package
+        if: matrix.runner == 'xcode-27'
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/NoteIt.app dist/NoteIt-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.runner == 'xcode-27'
+        with:
+          name: NoteIt-macOS
+          path: dist/NoteIt-macOS.zip
+
+      - name: Test
+        run: |
+          xcodebuild test \
+            -project apple/NoteIt.xcodeproj -scheme NoteIt \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData
+
+      # What the tests saved and exported (apple/TestData/Output), to inspect a failure.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: TestData-Output-${{ matrix.runner }}
+          path: apple/TestData/Output
+          if-no-files-found: ignore

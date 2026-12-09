@@ -26,12 +26,19 @@ bool ask(QPrinter &printer, int pageCount, Choice *choice)
     auto *checkbox = new QCheckBox(QObject::tr("Print annotations"));
     checkbox->setChecked(choice->annotations);
     layout->addWidget(checkbox);
+    auto *margin = new QCheckBox(QObject::tr("Notes in margin"));
+    margin->setToolTip(QObject::tr("Each page on a wider page, with its annotations and edits written out beside it"));
+    margin->setChecked(choice->notesInMargin);
+    margin->setEnabled(choice->annotations);
+    QObject::connect(checkbox, &QCheckBox::toggled, margin, &QCheckBox::setEnabled);
+    layout->addWidget(margin);
     layout->addStretch();
     dialog.setOptionTabs({ &options });
 
     if (dialog.exec() != QDialog::Accepted)
         return false;
     choice->annotations = checkbox->isChecked();
+    choice->notesInMargin = margin->isChecked();
 
     choice->pages.clear();
     choice->allPages = printer.printRange() != QPrinter::PageRange;

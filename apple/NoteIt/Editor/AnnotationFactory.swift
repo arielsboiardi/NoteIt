@@ -51,6 +51,7 @@ enum AnnotationFactory {
     /// touches one of the new mark's lines.
     static func canMerge(_ existing: PDFAnnotation, with new: PDFAnnotation) -> Bool {
         guard existing !== new, existing.isTextMarkup, existing.subtypeName == new.subtypeName,
+              existing.replacingCaret == nil,
               sameColor(existing.color, new.color), abs(existing.opacity - new.opacity) < 0.01
         else { return false }
         let newLines = new.lineRects

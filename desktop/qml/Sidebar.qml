@@ -10,7 +10,7 @@ import NoteIt
 Item {
     id: sidebar
 
-    required property DocumentPane pane
+    required property Item pane // a DocumentPane, which contains this: Qt 6.10 refuses the cycle
     readonly property PdfDocument document: pane.document
     readonly property DocumentView view: pane.view
 
@@ -39,6 +39,16 @@ Item {
         border.color: Theme.islandEdge
         border.width: 0.5
         clip: true
+
+        // The sidebar floats over the pages: a wheel event its lists don't use (at
+        // their ends, a trackpad's momentum after reaching one, or over the tabs) would
+        // fall through and scroll the document beneath. Below the panels, it takes
+        // only what they leave.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            onWheel: wheel => wheel.accepted = true
+        }
 
         RowLayout {
             id: tabStrip
@@ -137,7 +147,7 @@ Item {
                 thumbWidth: thumbnails.thumbWidth
                 selected: thumbnails.current === cell.index
             }
-            TapHandler { onTapped: thumbnails.view.goTo(cell.index) }
+            TapHandler { onTapped: thumbnails.view.jumpTo(cell.index) }
         }
     }
 
@@ -219,7 +229,7 @@ Item {
                 TapHandler {
                     onTapped: {
                         if (row.page >= 0)
-                            outlinePanel.view.goTo(row.page, row.targetY)
+                            outlinePanel.view.jumpTo(row.page, row.targetY)
                         else if (row.hasChildren)
                             outlinePanel.document.outline.toggle(row.index)
                     }
@@ -245,7 +255,10 @@ Item {
             switch (kind) {
             case "highlight": return "highlighter"
             case "underline": return "underline"
+            case "squiggly": return "underline-squiggly"
             case "strikeout": return "strikethrough"
+            case "caret": return "caret"
+            case "replace": return "replace"
             case "note": return "sticky-note"
             case "ink": return "pencil"
             case "line": return "spline"
@@ -258,7 +271,7 @@ Item {
         }
 
         function reveal(page, item) {
-            view.goTo(page, Math.max(0, item.y - 80))
+            view.jumpTo(page, Math.max(0, item.y - 80))
             view.select(page, item.id)
         }
 
@@ -381,6 +394,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     name: annotationRow.panel.iconFor(annotationRow.view.isLine(annotationRow.item) ? "line"
                                                       : annotationRow.item.stampKind === "Signature" ? "signature"
+                                                      : annotationRow.item.kind === "caret" && annotationRow.item.replaces ? "replace"
                                                       : annotationRow.item.kind)
                     size: 13
                     color: Theme.secondaryText
@@ -575,7 +589,7 @@ Item {
             if (index < 0)
                 return
             const where = search.location(index)
-            view.goTo(where.page, Math.max(0, where.top - 60))
+            view.jumpTo(where.page, Math.max(0, where.top - 60))
             results.positionViewAtIndex(index, ListView.Contain)
         }
 

@@ -140,6 +140,31 @@ final class EditorState: ObservableObject {
         didSet { if penStroke != oldValue { pdfView?.finishLine() } }
     }
 
+    /// Whether the Underline tool draws a straight line or a squiggly one.
+    @Published var underlineStyle: UnderlineStyle = .straight
+    /// What the Proofreading tool does: strike out, replace or insert text.
+    @Published var textEdit: TextEdit = .strikeOut {
+        didSet { if textEdit != oldValue { pdfView?.toolDidChange() } }
+    }
+
+    /// The kind of markup a text-markup tool makes now (the Underline tool's style).
+    func markupSubtype(for tool: AnnotationTool) -> PDFAnnotationSubtype? {
+        tool == .underline ? underlineStyle.subtype : tool.markupSubtype
+    }
+
+    /// The tool's title as it is set now: "Squiggly", "Replace Text"...
+    func title(for tool: AnnotationTool) -> String {
+        switch tool {
+        case .ink: penStroke == .line ? PenStroke.line.title : tool.title
+        case .underline: underlineStyle.title
+        case .strikeOut: textEdit.title
+        default: tool.title
+        }
+    }
+
+    /// The Proofreading tool placing carets: a click between two characters inserts text.
+    var insertsText: Bool { tool == .strikeOut && textEdit == .insert }
+
     @Published private var styles: [AnnotationTool: ToolStyle] =
         Dictionary(uniqueKeysWithValues: AnnotationTool.allCases.map { ($0, $0.defaultStyle) })
 
@@ -223,6 +248,11 @@ final class EditorState: ObservableObject {
 
     init(document: PDFDocument) {
         self.document = document
+        // Replace marks as one mark each: PDFKit doesn't read their /IRT link. (Not an
+        // edit: nothing is saved for it.)
+        ReplaceLinks.linkPairs(in: document)
+        // Links that go to a /Dest, so saving keeps them so (see `LinkTargets`).
+        LinkTargets.noteDestinationLinks(on: (0..<document.pageCount).compactMap { document.page(at: $0) })
         // Opacity, fills and missing outlines, as stored in NoteIt's keys (PDFKit doesn't
         // read them back on its own).
         for index in 0..<document.pageCount {
@@ -323,17 +353,34 @@ final class EditorState: ObservableObject {
         tool = (tool == newTool) ? .select : newTool
     }
 
+    /// Picks an annotation tool, leaving it picked if it already is (choosing how it
+    /// works from its menu).
+    func pick(_ newTool: AnnotationTool) {
+        mode = .annotate
+        tool = newTool
+    }
+
     // MARK: - Navigation
 
     var pageCount: Int { document.pageCount }
 
-    func go(toPage index: Int) {
+    /// Goes to a page. A jump the user asked for is a step Back can undo; going back to
+    /// where a document was (reloading it) isn't.
+    func go(toPage index: Int, recordsHistory: Bool = true) {
         guard let page = document.page(at: index) else { return }
+        if recordsHistory { recordJump(to: page) }
         pdfView?.go(to: page)
+    }
+
+    /// Goes to an outline entry or a link's destination.
+    func go(to destination: PDFDestination) {
+        recordJump(to: destination.page)
+        pdfView?.go(to: destination)
     }
 
     func reveal(_ annotation: PDFAnnotation) {
         guard let page = annotation.page else { return }
+        recordJump(to: page)
         pdfView?.go(to: annotation.bounds.insetBy(dx: -40, dy: -80), on: page)
         selectedAnnotation = annotation
     }
@@ -353,6 +400,23 @@ final class EditorState: ObservableObject {
         pdfView?.autoScales = true
     }
 
+    #if os(macOS)
+    /// Presents the document full screen from the current page, on the window's screen.
+    /// Afterwards the editor shows the page presented last (a jump Back can undo).
+    @MainActor func startPresentation() {
+        guard !Presentation.shared.isActive, pageCount > 0,
+              let screen = pdfView?.window?.screen ?? NSScreen.main else { return }
+        // A line being drawn is finished first, so it shows in the presentation.
+        pdfView?.finishLine()
+        pdfView?.cancelLinkHover()
+        let start = pdfView?.currentPage ?? document.page(at: 0)
+        Presentation.shared.start(document, from: start, on: screen) { [weak self] page in
+            guard let self, let page, page != self.pdfView?.currentPage else { return }
+            self.go(toPage: self.document.index(for: page))
+        }
+    }
+    #endif
+
     // MARK: - Search
 
     func runSearch() {
@@ -370,6 +434,7 @@ final class EditorState: ObservableObject {
     }
 
     func show(_ result: PDFSelection) {
+        recordJump(to: result.pages.first)
         pdfView?.setCurrentSelection(result, animate: true)
         pdfView?.go(to: result)
     }
@@ -430,6 +495,86 @@ final class EditorState: ObservableObject {
         refreshOverlays()
     }
 
+    // MARK: - Back and Forward
+    // Jumps (links, outline, thumbnails, search, the page number, the annotation list)
+    // are kept as pages to go back to; scrolling and zooming aren't. The bar's Back and
+    // Forward buttons show after a jump and hide once reading goes on (a scroll a little
+    // later, or a while without one); ⌘[ and ⌘] work all the same.
+
+    private var backPages: [PDFPage] = []
+    private var forwardPages: [PDFPage] = []
+    @Published private(set) var canGoBack = false
+    @Published private(set) var canGoForward = false
+    @Published private(set) var showsHistoryButtons = false
+    private var lastHistoryStep = Date.distantPast
+    private var hideHistoryButtonsWork: DispatchWorkItem?
+    private static let historyLimit = 100
+    /// Scrolling within this long of a jump is the jump's own (or settling after it).
+    private static let historyScrollGrace: TimeInterval = 5
+    private static let historyButtonsTimeout: TimeInterval = 45
+
+    /// Called before a jump to `target`: the page being left becomes a step back.
+    func recordJump(to target: PDFPage?) {
+        guard let target, let from = pdfView?.currentPage, from != target else { return }
+        if backPages.last != from { backPages.append(from) }
+        if backPages.count > Self.historyLimit { backPages.removeFirst(backPages.count - Self.historyLimit) }
+        forwardPages.removeAll()
+        historyDidStep()
+    }
+
+    func goBack() {
+        guard let page = Self.popPage(of: document, from: &backPages) else { return refreshHistoryState() }
+        if let current = pdfView?.currentPage, current != page { forwardPages.append(current) }
+        pdfView?.go(to: page)
+        historyDidStep()
+    }
+
+    func goForward() {
+        guard let page = Self.popPage(of: document, from: &forwardPages) else { return refreshHistoryState() }
+        if let current = pdfView?.currentPage, current != page { backPages.append(current) }
+        pdfView?.go(to: page)
+        historyDidStep()
+    }
+
+    /// The last page of `pages` still in `document` (deleted pages are skipped).
+    private static func popPage(of document: PDFDocument, from pages: inout [PDFPage]) -> PDFPage? {
+        while let page = pages.popLast() {
+            if page.document === document, document.index(for: page) < document.pageCount { return page }
+        }
+        return nil
+    }
+
+    private func refreshHistoryState() {
+        let isInDocument: (PDFPage) -> Bool = { [document] in $0.document === document }
+        backPages.removeAll { !isInDocument($0) }
+        forwardPages.removeAll { !isInDocument($0) }
+        if canGoBack != !backPages.isEmpty { canGoBack = !backPages.isEmpty }
+        if canGoForward != !forwardPages.isEmpty { canGoForward = !forwardPages.isEmpty }
+        if !canGoBack && !canGoForward { setShowsHistoryButtons(false) }
+    }
+
+    private func historyDidStep() {
+        refreshHistoryState()
+        lastHistoryStep = Date()
+        setShowsHistoryButtons(canGoBack || canGoForward)
+        hideHistoryButtonsWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.setShowsHistoryButtons(false) }
+        hideHistoryButtonsWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.historyButtonsTimeout, execute: work)
+    }
+
+    /// Reading goes on after a jump: the buttons step aside.
+    private func historyNoteScroll() {
+        guard showsHistoryButtons, Date().timeIntervalSince(lastHistoryStep) > Self.historyScrollGrace else { return }
+        setShowsHistoryButtons(false)
+    }
+
+    private func setShowsHistoryButtons(_ shows: Bool) {
+        guard showsHistoryButtons != shows else { return }
+        // They fade in and out rather than pop.
+        withAnimation(.easeInOut(duration: shows ? 0.25 : 0.8)) { showsHistoryButtons = shows }
+    }
+
     // MARK: - Reading position
 
     /// Called by the view as it lays out: the first time it can scroll, it goes to where
@@ -463,6 +608,7 @@ final class EditorState: ObservableObject {
 
     private func didScroll() {
         scheduleReadingPositionSave()
+        historyNoteScroll()
         pdfView?.refreshLoupe()
         if previewLink != nil {
             pdfView?.cancelLinkHover()
@@ -542,7 +688,9 @@ final class EditorState: ObservableObject {
         var markers: [NoteMarker] = []
         for page in view.visiblePages {
             let noted = page.annotations
-                .filter { $0.isUserAnnotation && $0.subtypeName != "Text" && !$0.isTextBox && !note(of: $0).isEmpty }
+                // A Replace mark's note is its caret's: its strikeout's own (another app may
+                // write one) isn't shown, as the standard has a group show only its caret's.
+                .filter { $0.isListed && $0.subtypeName != "Text" && !$0.isTextBox && !note(of: $0).isEmpty }
                 .map { (annotation: $0, center: markerCenter(for: $0, on: page, in: view)) }
                 .sorted { $0.center.y < $1.center.y }
             // Each side stacks markers that would overlap (several notes on one line).
@@ -605,12 +753,14 @@ final class EditorState: ObservableObject {
         return edges
     }
 
-    /// Applies a markup to the current text selection (floating bar, menus).
-    func markupSelection(_ markupTool: AnnotationTool, color: MarkupColor? = nil) {
+    /// Applies a markup to the current text selection (floating bar, menus): `subtype`,
+    /// or the one the tool makes now.
+    func markupSelection(_ markupTool: AnnotationTool, subtype: PDFAnnotationSubtype? = nil,
+                         color: MarkupColor? = nil) {
         guard let selection = pdfView?.currentSelection,
               let text = selection.string,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        applyMarkup(markupTool, to: selection, color: color)
+        applyMarkup(markupTool, subtype: subtype ?? markupSubtype(for: markupTool), to: selection, color: color)
         pdfView?.clearSelection()
         hideTextBar()
     }
@@ -623,8 +773,16 @@ final class EditorState: ObservableObject {
 
     // MARK: - Creating annotations
 
-    func applyMarkup(_ markupTool: AnnotationTool, to selection: PDFSelection, color: MarkupColor? = nil) {
-        guard let subtype = markupTool.markupSubtype else { return }
+    /// Marks a selection with a markup tool: `subtype`, or as the tool is set now (the Text
+    /// Edits tool set to Replace strikes the text out and asks for the new text).
+    func applyMarkup(_ markupTool: AnnotationTool, subtype: PDFAnnotationSubtype? = nil, to selection: PDFSelection,
+                     color: MarkupColor? = nil) {
+        if subtype == nil, markupTool == .strikeOut, textEdit != .strikeOut {
+            if textEdit == .replace { replaceText(selection) }
+            return
+        }
+        guard let subtype = subtype ?? markupSubtype(for: markupTool) else { return }
+        let actionName = Self.markupTitle(subtype)
         var style = style(for: markupTool)
         if let color { style.color = color.platformColor }
         let items = AnnotationFactory.markup(subtype, for: selection, color: style.platformColor)
@@ -651,16 +809,57 @@ final class EditorState: ObservableObject {
             }
             let rects = TextLineGeometry.lineRects(for: combined, on: page)
             let notes = joining.map { note(of: $0) }.filter { !$0.isEmpty }
-            edit(keeper, actionName: markupTool.title) {
+            edit(keeper, actionName: actionName) {
                 AnnotationFactory.setLines(rects, of: $0)
                 $0.contents = notes.isEmpty ? nil : notes.joined(separator: "\n\n")
             }
             let others = joining.dropFirst().map { (page, $0) }
-            if !others.isEmpty { remove(others, actionName: markupTool.title) }
+            if !others.isEmpty { remove(others, actionName: actionName) }
             if let view = pdfView { view.annotationsChanged(on: page) }
         }
-        add(added, actionName: markupTool.title)
+        add(added, actionName: actionName)
         refreshOverlays()
+    }
+
+    private static func markupTitle(_ subtype: PDFAnnotationSubtype) -> String {
+        switch subtype {
+        case .underline: UnderlineStyle.straight.title
+        case .squiggly: UnderlineStyle.squiggly.title
+        case .strikeOut: TextEdit.strikeOut.title
+        default: AnnotationTool.highlight.title
+        }
+    }
+
+    /// Replace Text: strikes the selection out and opens the note of a caret at its end,
+    /// for the text that replaces it.
+    func replaceText(_ selection: PDFSelection) {
+        let style = style(for: .strikeOut)
+        let strikes = AnnotationFactory.markup(.strikeOut, for: selection, color: style.platformColor)
+        guard let (page, last) = strikes.last, let bounds = AnnotationFactory.replaceCaretBounds(after: last, on: page)
+        else { return }
+        strikes.forEach { style.apply(to: $0.1) }
+        let caret = AnnotationFactory.caret(bounds: bounds, replace: true, color: style.platformColor)
+        style.apply(to: caret)
+        // A selection over several pages: the strikeout beside the caret is its partner.
+        AnnotationFactory.link(last, to: caret)
+        add(strikes + [(page, caret)], actionName: TextEdit.replace.title)
+        selectedAnnotation = caret
+        noteEditingAnnotation = caret
+    }
+
+    /// Insert Text: a caret between the characters nearest `point` (page space), its note
+    /// open for the text to insert. False if there's no text there.
+    @discardableResult
+    func insertText(at point: CGPoint, on page: PDFPage) -> Bool {
+        guard let spot = AnnotationFactory.insertionPoint(near: point, on: page) else { return false }
+        let style = style(for: .insertText)
+        let caret = AnnotationFactory.caret(bounds: AnnotationFactory.caretBounds(at: spot.x, line: spot.line),
+                                            replace: false, color: style.platformColor)
+        style.apply(to: caret)
+        add([(page, caret)], actionName: TextEdit.insert.title)
+        selectedAnnotation = caret
+        noteEditingAnnotation = caret
+        return true
     }
 
     func addNote(at point: CGPoint, on page: PDFPage) {
@@ -851,22 +1050,35 @@ final class EditorState: ObservableObject {
         }
     }
 
-    /// A sticky note left empty when its editor closes (e.g. placed, then cancelled) is removed.
+    /// A sticky note or a caret left empty when its editor closes (e.g. placed, then
+    /// cancelled) is removed; so is the strikeout of an empty Replace.
     func noteEditorClosed(for annotation: PDFAnnotation) {
-        if annotation.subtypeName == "Text", note(of: annotation).isEmpty, annotation.page != nil {
+        if annotation.subtypeName == "Text" || annotation.isCaret, note(of: annotation).isEmpty, annotation.page != nil {
             delete(annotation)
         }
     }
 
+    /// Deletes an annotation; both halves of a Replace mark go together.
     func delete(_ annotation: PDFAnnotation) {
         guard let page = annotation.page else { return }
-        remove([(page, annotation)], actionName: "Delete \(annotation.displayName)")
+        var items = [(page, annotation)]
+        if let partner = annotation.textEditPartner, let partnerPage = partner.page {
+            items.append((partnerPage, partner))
+        }
+        remove(items, actionName: "Delete \(annotation.displayName)")
     }
 
     /// A one-shot, undoable property change.
     func edit(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
         let before = AnnotationSnapshot(annotation)
         change(annotation)
+        // Another app's caret takes the size, place and colour it's shown with, so the
+        // drawing PDFKit saves for it is the one on screen.
+        if annotation.isCaret, let page = annotation.page {
+            annotation.bounds = AnnotationFactory.displayBounds(of: annotation, on: page)
+            // A recolour gives both halves the new colour itself.
+            if annotation.color == before.color { annotation.color = annotation.caretColor }
+        }
         annotation.refreshAppearance()
         annotation.modificationDate = Date()
         guard before != AnnotationSnapshot(annotation) else { return }
@@ -1032,6 +1244,7 @@ final class EditorState: ObservableObject {
     func insertPages(fromData data: Data, at index: Int) throws -> Range<Int> {
         guard let source = PDFDocument(data: data) else { throw PageInsertError.notPDF }
         guard !source.isLocked else { throw PageInsertError.lockedData }
+        ReplaceLinks.linkPairs(in: source)
         return insertPages(from: [source], pages: nil, at: index, actionName: "Paste")
     }
 
@@ -1045,12 +1258,17 @@ final class EditorState: ObservableObject {
                              actionName verb: String) -> Range<Int> {
         var copies: [PDFPage] = []
         for source in sources {
+            // Copies of links as they came, not with actions PDFKit has given them.
+            LinkTargets.keepDestinations(in: source)
             for i in pages ?? Array(0..<source.pageCount) {
                 if let page = source.page(at: i)?.copy() as? PDFPage { copies.append(page) }
             }
         }
         let at = max(0, min(index, document.pageCount))
         guard !copies.isEmpty else { return at..<at }
+        // Pages copied within the document bring their carets' names along.
+        ReplaceLinks.renameCarets(on: copies, joining: document)
+        LinkTargets.noteDestinationLinks(on: copies)
         let items = copies.enumerated().map { (at + $0.offset, $0.element) }
         insertPages(items, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages")
         return at..<at + copies.count
@@ -1062,17 +1280,19 @@ final class EditorState: ObservableObject {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let source = PDFDocument(url: url) else { throw PageInsertError.unreadable(url) }
         guard !source.isLocked else { throw PageInsertError.locked(url) }
+        ReplaceLinks.linkPairs(in: source)
         return source
     }
 
     /// These pages (with their annotations) as a PDF of their own: for copying them.
     func pdfData(ofPages indices: [Int]) -> Data? {
         let copy = PDFDocument()
+        LinkTargets.keepDestinations(in: document)
         for index in Array(Set(indices)).sorted() {
             guard let page = document.page(at: index)?.copy() as? PDFPage else { continue }
             copy.insert(page, at: copy.pageCount)
         }
-        return copy.pageCount > 0 ? copy.dataRepresentation() : nil
+        return copy.pageCount > 0 ? ReplaceLinks.standardData(of: copy) : nil
     }
 
     /// These pages, with their annotations, as a new document of their own.
@@ -1130,7 +1350,7 @@ final class EditorState: ObservableObject {
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
             let items = page.annotations
-                .filter(\.isUserAnnotation)
+                .filter(\.isListed)
                 .sorted { $0.bounds.maxY > $1.bounds.maxY }
                 .map { annotation in
                     AnnotationItem(annotation: annotation, pageIndex: index, text: Self.text(for: annotation, on: page))
@@ -1142,11 +1362,13 @@ final class EditorState: ObservableObject {
 
     var annotationCount: Int {
         (0..<document.pageCount).reduce(0) { count, index in
-            count + (document.page(at: index)?.annotations.filter(\.isUserAnnotation).count ?? 0)
+            count + (document.page(at: index)?.annotations.filter(\.isListed).count ?? 0)
         }
     }
 
     static func text(for annotation: PDFAnnotation, on page: PDFPage) -> String {
+        // A Replace: the text it replaces (the new text is its note).
+        if let struck = annotation.replacedText { return text(for: struck, on: page) }
         if annotation.isTextMarkup {
             // Read each marked line separately, so text outside the marked
             // part of the first and last lines isn't included.

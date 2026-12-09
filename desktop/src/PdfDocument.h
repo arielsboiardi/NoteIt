@@ -156,6 +156,12 @@ public:
     /// `opacity` is the annotation's, 0–1.
     Q_INVOKABLE int addMarkup(int page, const QString &kind, const QVariantList &lines, const QColor &color,
                               qreal opacity = 1);
+    /// Insert Text: a caret at the nearer edge of the character at page point (x, y), for
+    /// the text to insert (its contents). 0 when there's no text there.
+    Q_INVOKABLE int insertText(int page, qreal x, qreal y, const QColor &color, qreal opacity = 1);
+    /// Replace Text: a strikeout over `lines` and a caret at their end, as one mark (see
+    /// MuDocument::replaceText). Returns the caret's id.
+    Q_INVOKABLE int replaceText(int page, const QVariantList &lines, const QColor &color, qreal opacity = 1);
     Q_INVOKABLE int addNote(int page, QPointF centre, const QColor &color, const QString &text = {},
                             qreal opacity = 1);
     /// `strokes`: a list of lists of points.
@@ -307,6 +313,11 @@ public:
     /// Writes a copy to another file. The document stays with its own file, unsaved
     /// changes included.
     Q_INVOKABLE bool saveCopy(const QUrl &url);
+
+    /// File ▸ Export Annotations: the annotations written to a new file, `format`
+    /// "markdown" (a numbered list) or "pdf" (a proof: each page beside a margin where
+    /// they're written out; see AnnotationExport.h). The document isn't changed.
+    Q_INVOKABLE bool exportAnnotations(const QUrl &url, const QString &format);
 
     /// File ▸ Print, through the system's print dialog, which has a "Print annotations"
     /// checkbox. Printing all pages to a PDF file writes a flattened copy instead (the

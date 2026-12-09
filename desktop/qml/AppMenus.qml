@@ -49,6 +49,7 @@ QtObject {
             MenuItem { action: appMenus.actions.saveCopy }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.printDocument }
+            MenuItem { action: appMenus.actions.exportAnnotations }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.documentInfo }
             MenuSeparator {}
@@ -72,9 +73,14 @@ QtObject {
             MenuItem { action: appMenus.actions.sidebar }
             MenuItem { action: appMenus.actions.overview }
             MenuSeparator {}
+            MenuItem { action: appMenus.actions.back }
+            MenuItem { action: appMenus.actions.forward }
+            MenuSeparator {}
             MenuItem { action: appMenus.actions.hand }
             MenuItem { action: appMenus.actions.loupe }
             MenuItem { action: appMenus.actions.pageColours }
+            MenuSeparator {}
+            MenuItem { action: appMenus.actions.presentation }
             MenuSeparator {}
             MenuItem { action: appMenus.actions.zoomIn }
             MenuItem { action: appMenus.actions.zoomOut }

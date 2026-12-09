@@ -10,7 +10,7 @@ import NoteIt
 Item {
     id: topBar
 
-    required property DocumentPane pane
+    required property Item pane // a DocumentPane, which contains this: Qt 6.10 refuses the cycle
     readonly property DocumentView view: pane.view
     readonly property PdfDocument document: pane.document
 
@@ -46,6 +46,27 @@ Item {
             view: topBar.view
             document: topBar.document
             showCount: topBar.density === "regular"
+        }
+        // After a jump, until reading goes on (the shortcuts work all the time).
+        // They fade in and out rather than pop.
+        ChromeButton {
+            objectName: "backButton"
+            opacity: topBar.view.showsHistoryButtons ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: topBar.view.showsHistoryButtons ? 250 : 800; easing.type: Easing.InOutQuad } }
+            iconName: "chevron-left"
+            enabled: topBar.view.canGoBack
+            tip: Shortcuts.tip(qsTr("Back"), Shortcuts.back)
+            onClicked: topBar.view.goBack()
+        }
+        ChromeButton {
+            opacity: topBar.view.showsHistoryButtons ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: topBar.view.showsHistoryButtons ? 250 : 800; easing.type: Easing.InOutQuad } }
+            iconName: "chevron-right"
+            enabled: topBar.view.canGoForward
+            tip: Shortcuts.tip(qsTr("Forward"), Shortcuts.forward)
+            onClicked: topBar.view.goForward()
         }
     }
 
@@ -220,7 +241,7 @@ Item {
             onAccepted: {
                 const page = parseInt(text) - 1
                 if (page >= 0 && page < field.document.pageCount)
-                    field.view.goTo(page)
+                    field.view.jumpTo(page)
                 text = Qt.binding(() => String(field.view.currentPage + 1))
                 field.view.forceActiveFocus()
             }

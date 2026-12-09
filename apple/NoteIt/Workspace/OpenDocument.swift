@@ -286,7 +286,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         pendingSave?.cancel()
         pendingSave = nil
         guard hasUnsavedChanges || force, let url else { return }
-        guard let data = editor.document.dataRepresentation() else {
+        guard let data = ReplaceLinks.standardData(of: editor.document) else {
             saveError = "The document couldn't be converted to PDF data."
             return
         }
@@ -324,7 +324,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// saves go there; the old file is left as it was).
     func save(as newURL: URL) {
         if let url, newURL.standardizedFileURL == url.standardizedFileURL { return writeChanges(force: true) }
-        guard let data = editor.document.dataRepresentation() else {
+        guard let data = ReplaceLinks.standardData(of: editor.document) else {
             saveError = "The document couldn't be converted to PDF data."
             return
         }
@@ -353,7 +353,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// File ▸ Save a Copy…: writes the document to `copyURL`. It stays with its own
     /// file, unsaved changes included. Returns an error message if that failed.
     func saveCopy(to copyURL: URL) -> String? {
-        guard let data = editor.document.dataRepresentation() else {
+        guard let data = ReplaceLinks.standardData(of: editor.document) else {
             return "The document couldn't be converted to PDF data."
         }
         do {

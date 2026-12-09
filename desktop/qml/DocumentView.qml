@@ -54,9 +54,26 @@ ListView {
     /// True while a drag is selecting text.
     property bool selectingText: false
 
-    /// The PDF kind of a text-markup tool.
+    /// The PDF kind of a text-markup tool, as it is set (Underline: straight or squiggly).
     function markupKind(tool) {
+        if (tool === "underline")
+            return AppSettings.underlineStyle === "squiggly" ? "squiggly" : "underline"
         return tool === "strikeOut" ? "strikeout" : tool
+    }
+    /// The Proofreading tool placing carets: a click between two characters inserts text.
+    readonly property bool insertsText: tool === "strikeOut" && AppSettings.textEdit === "insert"
+    /// The Proofreading tool replacing text: selected text is struck out and a caret asks
+    /// for the new text.
+    readonly property bool replacesText: tool === "strikeOut" && AppSettings.textEdit === "replace"
+
+    /// Replace Text on the selected text: strikes it out and opens the note of the caret
+    /// at its end, for the new text.
+    function replaceSelection(color, opacity) {
+        const caret = selection.replaceText(color, opacity)
+        if (caret) {
+            select(caret.page, caret.id)
+            editNote(caret.page, caret.id, true)
+        }
     }
 
     onToolChanged: {
@@ -390,7 +407,8 @@ ListView {
                     visible: a && a.kind !== "highlight"
                     width: parent.width
                     height: parent.thickness
-                    y: a && a.kind === "underline" ? parent.height - 1.5 * height : (parent.height - height) / 2
+                    y: a && (a.kind === "underline" || a.kind === "squiggly") ? parent.height - 1.5 * height
+                                                                               : (parent.height - height) / 2
                     color: a ? a.color : "transparent"
                     opacity: a ? a.opacity : 1
                 }
@@ -1053,6 +1071,26 @@ ListView {
                     return
                 }
 
+                if (view.insertsText) {
+                    // Clicking a caret opens its text instead of adding another; elsewhere
+                    // on text, a new caret between the characters nearest the click.
+                    view.selection.clear()
+                    const caret = view.annotationAt(pageView.annotations.filter(a => a.kind === "caret"), x, y)
+                    if (caret) {
+                        view.select(pageView.page, caret.id)
+                        view.editNote(pageView.page, caret.id, false)
+                        return
+                    }
+                    view.selectedAnnotation = null
+                    const insertStyle = AppSettings.toolStyle("insertText")
+                    const id = view.document.insertText(pageView.page, x, y, insertStyle.color, insertStyle.opacity)
+                    if (id > 0) {
+                        view.select(pageView.page, id)
+                        view.editNote(pageView.page, id, true)
+                    }
+                    return
+                }
+
                 if (view.textTool) {
                     // On a text box: selects it, and moves it with a drag or types in it
                     // with a click (see finishDrag). Elsewhere: a new box (see finishTextPress).
@@ -1095,6 +1133,9 @@ ListView {
                         return
                     }
                     view.select(pageView.page, hit.id)
+                    // A caret's text opens straight away.
+                    if (hit.kind === "caret")
+                        view.editNote(pageView.page, hit.id, false)
                     // Notes, drawings and areas move with a drag; a note opens with a click.
                     if (view.isMovable(hit))
                         startDrag("move", hit, x, y)
@@ -1169,6 +1210,8 @@ ListView {
                 }
                 if (link >= 0)
                     view.followLink(pageView.page, link)
+                else if (markup && view.selection.hasSelection && view.replacesText)
+                    view.replaceSelection(drawStyle.color, drawStyle.opacity)
                 else if (markup && view.selection.hasSelection)
                     view.selection.markup(view.markupKind(view.tool), drawStyle.color, drawStyle.opacity)
             }
@@ -1269,19 +1312,25 @@ ListView {
             }
         }
 
-        // Post-its in the margin for marks that carry a note; a click opens the note.
+        // Post-its in the margin for marks that carry a note; a click opens the note. A
+        // caret's is a tile in its colour with the edit's symbol (^ to insert, a text cursor
+        // to replace), as in the Apple app.
         Repeater {
             model: view.noteMarkers(pageView.page, pageView.annotations)
             PostItIcon {
                 required property var modelData
+                readonly property bool caret: modelData.kind === "caret"
                 objectName: "noteMarker"
                 x: modelData.x * view.zoom - width / 2
                 y: modelData.y * view.zoom - height / 2
                 size: view.markerSize
                 color: Qt.alpha(modelData.color, 1)
+                symbol: !caret ? "" : modelData.replaces ? "text-cursor" : "caret"
                 ToolTip.visible: markerArea.containsMouse && !view.openNote
                 ToolTip.delay: 400
-                ToolTip.text: modelData.contents
+                ToolTip.text: !caret ? modelData.contents
+                    : modelData.replaces ? qsTr("%1 → %2").arg(modelData.replacedText).arg(modelData.contents)
+                    : qsTr("Insert: %1").arg(modelData.contents)
                 MouseArea {
                     id: markerArea
                     anchors.fill: parent
@@ -1341,7 +1390,7 @@ ListView {
         if (link.uri !== "")
             Qt.openUrlExternally(link.uri)
         else
-            goTo(link.page, link.targetY)
+            jumpTo(link.page, link.targetY)
     }
 
     /// The link being hovered ({ page, index }), shown in a preview after a short pause.
@@ -1394,7 +1443,11 @@ ListView {
             ? view.linkAnchor.y + view.linkAnchor.height + 6
             : Math.max(view.chromeInset, view.linkAnchor.y - height - 6)
     }
-    onContentYChanged: if (hoveredLink) linkHovered(-1, -1)
+    onContentYChanged: {
+        if (hoveredLink)
+            linkHovered(-1, -1)
+        historyNoteScroll()
+    }
 
     // ---- Loupe --------------------------------------------------------------------
     // A magnified view of the page centred on the pointer. The page is drawn once at the
@@ -1547,7 +1600,9 @@ ListView {
         return document.removeAnnotation(s.page, s.id)
     }
 
-    function isMarkup(a) { return a.kind === "highlight" || a.kind === "underline" || a.kind === "strikeout" }
+    function isMarkup(a) {
+        return a.kind === "highlight" || a.kind === "underline" || a.kind === "squiggly" || a.kind === "strikeout"
+    }
     /// Notes, drawings, areas and text boxes move; marks stay on their text.
     function isMovable(a) {
         return a.kind === "note" || a.kind === "ink" || a.kind === "area" || a.kind === "text" || a.kind === "stamp"
@@ -1556,7 +1611,9 @@ ListView {
         switch (a.kind) {
         case "highlight": return qsTr("Highlight")
         case "underline": return qsTr("Underline")
-        case "strikeout": return qsTr("Strikethrough")
+        case "squiggly": return qsTr("Squiggly")
+        case "strikeout": return a.partner > 0 ? qsTr("Replace Text") : qsTr("Strikethrough")
+        case "caret": return a.replaces ? qsTr("Replace Text") : qsTr("Insert Text")
         case "note": return qsTr("Note")
         case "ink": return isLine(a) ? qsTr("Line") : qsTr("Drawing")
         case "area": return qsTr("Area")
@@ -1805,7 +1862,9 @@ ListView {
             // A sticky note is its note: it opens with a click; a text box's text is its own.
             visible: annotationBar.item !== null && annotationBar.item.kind !== "note" && annotationBar.item.kind !== "text"
             iconName: "sticky-note"
-            tip: annotationBar.hasNote ? qsTr("Edit Note") : qsTr("Add Note")
+            // A caret's note is the text it inserts.
+            tip: annotationBar.item && annotationBar.item.kind === "caret" ? qsTr("Edit Text")
+               : annotationBar.hasNote ? qsTr("Edit Note") : qsTr("Add Note")
             onClicked: {
                 const s = view.selectedAnnotation
                 if (s)
@@ -2024,8 +2083,10 @@ ListView {
             font.pixelSize: Math.max(1, (style ? style.size : 14) * textEditor.zoom)
             font.bold: !!style && style.bold
             font.italic: !!style && style.italic
-            // Drawn without kerning, as the box is.
+            // Drawn without kerning or hinting, as the box is: hinting rounds each letter's
+            // width to whole pixels (Windows), so lines would wrap elsewhere.
             font.kerning: false
+            font.hintingPreference: Font.PreferNoHinting
             color: style ? view.document.shownColor(style.color, textEditor.appearance) : "black"
             selectByMouse: true
             selectionColor: Theme.textSelection
@@ -2394,9 +2455,13 @@ ListView {
     function noteMarkers(page, annotations) {
         const markers = []
         for (const a of annotations) {
-            if (a.kind !== "note" && a.kind !== "text" && a.contents.trim() !== "") {
+            // A Replace mark's note is its caret's: its strikeout's own (another app may
+            // write one) isn't shown, as the standard has a group show only its caret's.
+            const replaceStrike = a.partner && a.kind !== "caret"
+            if (a.kind !== "note" && a.kind !== "text" && !replaceStrike && a.contents.trim() !== "") {
                 const centre = markerCentre(page, a)
-                markers.push({ id: a.id, x: centre.x, y: centre.y, color: a.color, contents: a.contents })
+                markers.push({ id: a.id, x: centre.x, y: centre.y, color: a.color, contents: a.contents,
+                               kind: a.kind, replaces: !!a.replaces, replacedText: a.replacedText || "" })
             }
         }
         markers.sort((p, q) => p.y - q.y)
@@ -2421,7 +2486,7 @@ ListView {
     }
 
     /// The open note: { page, id, kind, fresh (just placed), rect (its anchor), text,
-    /// color }, or null.
+    /// color, placedAs (the undo step that placed it) }, or null.
     property var openNote: null
 
     function editNote(page, id, fresh) {
@@ -2429,8 +2494,10 @@ ListView {
         const note = document.annotations(page).find(a => a.id === id)
         if (!note)
             return
+        // A just-placed note or caret, emptied, is taken back by undoing this step.
+        const placedAs = note.kind === "note" ? "Add Note" : note.replaces ? "Replace Text" : "Insert Text"
         openNote = { page: page, id: id, kind: note.kind, fresh: fresh === true, rect: noteAnchor(page, note),
-                     text: note.contents, color: note.color }
+                     text: note.contents, color: note.color, placedAs: placedAs }
         noteCard.text = note.contents
         Qt.callLater(noteCard.focusText)
     }
@@ -2441,13 +2508,14 @@ ListView {
             return
         openNote = null
         const text = noteCard.text.trim() === "" ? "" : noteCard.text
-        if (text === "" && note.kind !== "note") {
+        if (text === "" && note.kind !== "note" && note.kind !== "caret") {
             // A mark's note emptied: the mark stays.
             if (note.text.trim() !== "")
                 document.setAnnotationContents(note.page, note.id, "")
         } else if (text === "") {
-            // An empty note goes. Just placed and untouched: take back placing it.
-            if (note.fresh && document.undoName === "Add Note" && document.canUndo)
+            // An empty note or caret goes (with a Replace's strikeout). Just placed and
+            // untouched: take back placing it.
+            if (note.fresh && document.undoName === note.placedAs && document.canUndo)
                 document.undo()
             else
                 document.removeAnnotation(note.page, note.id)
@@ -2544,9 +2612,12 @@ ListView {
         Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
         ChromeButton {
             objectName: "markup-underline"
-            iconName: "underline"
-            tip: qsTr("Underline")
-            onClicked: view.selection.markup("underline", AppSettings.toolStyle("underline").color, AppSettings.toolStyle("underline").opacity)
+            // As the Underline tool is set: straight or squiggly.
+            readonly property bool squiggly: AppSettings.underlineStyle === "squiggly"
+            iconName: squiggly ? "underline-squiggly" : "underline"
+            tip: squiggly ? qsTr("Squiggly") : qsTr("Underline")
+            onClicked: view.selection.markup(view.markupKind("underline"), AppSettings.toolStyle("underline").color,
+                                             AppSettings.toolStyle("underline").opacity)
         }
         ChromeButton {
             objectName: "markup-strikeout"
@@ -2718,10 +2789,22 @@ ListView {
             onTriggered: view.selection.markup("underline", AppSettings.toolStyle("underline").color, AppSettings.toolStyle("underline").opacity)
         }
         MenuItem {
+            text: qsTr("Squiggly")
+            visible: view.selection.hasSelection
+            height: visible ? implicitHeight : 0
+            onTriggered: view.selection.markup("squiggly", AppSettings.toolStyle("underline").color, AppSettings.toolStyle("underline").opacity)
+        }
+        MenuItem {
             text: qsTr("Strikethrough")
             visible: view.selection.hasSelection
             height: visible ? implicitHeight : 0
             onTriggered: view.selection.markup("strikeout", AppSettings.toolStyle("strikeOut").color, AppSettings.toolStyle("strikeOut").opacity)
+        }
+        MenuItem {
+            text: qsTr("Replace Text…")
+            visible: view.selection.hasSelection
+            height: visible ? implicitHeight : 0
+            onTriggered: view.replaceSelection(AppSettings.toolStyle("strikeOut").color, AppSettings.toolStyle("strikeOut").opacity)
         }
         MenuItem {
             text: qsTr("Select All")
@@ -2772,6 +2855,92 @@ ListView {
         const maxY = Math.max(minY, originY + contentHeight + bottomMargin - height)
         contentY = Math.max(minY, Math.min(maxY, item.y + offset - chromeInset - 8))
         currentPageFallback = page
+    }
+
+    // ---- Back and Forward ---------------------------------------------------------
+    // Jumps (links, outline, thumbnails, search, the page number, the annotation list,
+    // the page overview) are kept as pages to go back to; scrolling and zooming aren't.
+    // The bar's Back and Forward buttons show after a jump and hide once reading goes on
+    // (a scroll a little later, or a while without one); the shortcuts work all the same.
+
+    property var backPages: []
+    property var forwardPages: []
+    readonly property bool canGoBack: backPages.length > 0
+    readonly property bool canGoForward: forwardPages.length > 0
+    property bool showsHistoryButtons: false
+    property real lastHistoryStep: 0
+    readonly property int historyLimit: 100
+    /// Scrolling within this long of a jump (ms) is the jump's own, or settling after it.
+    readonly property int historyScrollGrace: 5000
+
+    /// A jump the user asked for: the page left becomes a step back.
+    function jumpTo(page, y) {
+        if (page < 0 || page >= pageCount)
+            return
+        const from = currentPage
+        if (page !== from) {
+            const back = backPages.slice()
+            if (back[back.length - 1] !== from)
+                back.push(from)
+            backPages = back.slice(-historyLimit)
+            forwardPages = []
+        }
+        goTo(page, y)
+        historyDidStep()
+    }
+
+    function goBack() { stepHistory(true) }
+    function goForward() { stepHistory(false) }
+
+    function stepHistory(back) {
+        const from = (back ? backPages : forwardPages).slice()
+        const to = (back ? forwardPages : backPages).slice()
+        let page = -1
+        while (from.length > 0 && (page < 0 || page >= pageCount))
+            page = from.pop()
+        if (page < 0 || page >= pageCount) {
+            if (back) backPages = from; else forwardPages = from
+            return
+        }
+        if (currentPage !== page)
+            to.push(currentPage)
+        if (back) { backPages = from; forwardPages = to } else { forwardPages = from; backPages = to }
+        goTo(page)
+        historyDidStep()
+    }
+
+    function historyDidStep() {
+        lastHistoryStep = Date.now()
+        showsHistoryButtons = canGoBack || canGoForward
+        historyButtonsTimer.restart()
+    }
+
+    Timer {
+        id: historyButtonsTimer
+        interval: 45000
+        onTriggered: view.showsHistoryButtons = false
+    }
+    /// Reading goes on after a jump: the buttons step aside.
+    function historyNoteScroll() {
+        if (showsHistoryButtons && Date.now() - lastHistoryStep > historyScrollGrace)
+            showsHistoryButtons = false
+    }
+
+    // Pages moved, added or removed: the numbers kept no longer name the same pages.
+    Connections {
+        target: view.document
+        function onLayoutChanged() { view.clearHistory() }
+    }
+    function clearHistory() {
+        backPages = []
+        forwardPages = []
+        showsHistoryButtons = false
+    }
+
+    // A mouse's back and forward buttons, as in a browser.
+    TapHandler {
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton
+        onTapped: (eventPoint, button) => button === Qt.BackButton ? view.goBack() : view.goForward()
     }
 
     /// Where the reading is: the page and the point on it just below the toolbar, as

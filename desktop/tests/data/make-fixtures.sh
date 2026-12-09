@@ -72,6 +72,16 @@ mutool create -o columns.pdf "$work/columns.txt"
 #              380: "日本語のテキスト", Helvetica 14, growing;
 #              440: "Avenir", AvenirNext-Bold 16, growing;
 #              500: "Ελληνικά café", Helvetica-BoldOblique 14, growing.
+# replace-edge-cases.pdf is not made here either: a hand-made file of Replace marks that
+#              are easy to read wrongly, also read by the Apple app's tests. Each page
+#              says what it tests; a strikeout's note names the caret it goes with:
+#              1  two pairs with identical bounds, linked crosswise (Strike A → REPLACE
+#                 ALPHA, Strike B → REPLACE BETA);
+#              2  two pairs whose carets share one /NM (C → CHARLIE, D → DELTA);
+#              3, 4  the same /NM on two pages (E → ECHO, F → FOXTROT);
+#              5  two strikeouts grouped with one caret (G1 → GOLF; G2 is unpaired);
+#              6  unpaired: a caret alone, a plain strikeout, one whose /IRT is a sticky
+#                 note and one whose /IRT is the caret on page 3.
 cat > "$work/outline.pdf" <<'PDF'
 %PDF-1.7
 1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >> endobj

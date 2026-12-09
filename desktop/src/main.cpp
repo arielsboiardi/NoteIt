@@ -31,8 +31,11 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationName(QStringLiteral("NoteIt"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("NoteIt"));
     QGuiApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    // Settings live under org.noteit.NoteIt (the Apple app uses its own, separate domain).
-    QGuiApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
+    // Settings live under io.github.arielsboiardi.NoteIt on macOS (the Apple app's own are
+    // separate: a sandboxed app keeps them in its container).
+    QGuiApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
+    // The app's ID on Linux: Wayland matches the window to its .desktop file and icon by it.
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.arielsboiardi.NoteIt"));
 
     // For automated checks: keep settings (recents, open tabs) in a throwaway folder.
     if (const QString dir = qEnvironmentVariable("NOTEIT_SETTINGS_DIR"); !dir.isEmpty()) {

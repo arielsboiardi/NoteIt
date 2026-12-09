@@ -8,20 +8,27 @@ import NoteIt
 // its colour (which is the toolbar's dot, or the colours in a selected annotation's bar),
 // for the selected one (or the text box being typed in) or for the active tool when
 // nothing is selected. A change to a selected
-// annotation also becomes its tool's style, for the next one. Simpler tools need none:
-// their colour is all. As FormatBar in the Apple app.
+// annotation also becomes its tool's style, for the next one. The Underline and
+// Proofreading tools show how they mark text (Squiggly, Replace Text...). Simpler tools
+// need none: their colour is all. As FormatBar in the Apple app.
 Island {
     id: bar
 
-    required property DocumentPane pane
+    required property Item pane // a DocumentPane, which contains this: Qt 6.10 refuses the cycle
     readonly property DocumentView view: pane.view
 
     /// The text box being typed in, or the selected annotation, if any.
     readonly property var item: view.textEdit ? view.textEditItem : view.selectedAnnotation ? view.selectedItem : null
-    /// "ink", "area" or "text": what the bar shows settings for; "" for none.
+    /// "ink", "area" or "text": what the bar shows settings for; "underline" or
+    /// "strikeOut" for those tools' ways of working (with nothing selected); "" for none.
     readonly property string kind: item ? (item.kind === "ink" || item.kind === "area" || item.kind === "text" ? item.kind : "")
-                                        : pane.mode === "annotate" && (pane.tool === "ink" || pane.tool === "area" || pane.tool === "text")
+                                        : pane.mode === "annotate" && ["ink", "area", "text", "underline", "strikeOut"].includes(pane.tool)
                                           ? pane.tool : ""
+    /// The ways the tool works, for the Underline and Proofreading tools; null otherwise.
+    readonly property var modes: kind === "underline" ? AppSettings.underlineStyles
+                                 : kind === "strikeOut" ? AppSettings.textEdits : null
+    readonly property string mode: kind === "underline" ? AppSettings.underlineStyle
+                                   : kind === "strikeOut" ? AppSettings.textEdit : ""
     readonly property bool shown: kind !== ""
     /// The tool's style (re-read when the stored styles change).
     readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle(kind || "ink")
@@ -128,6 +135,33 @@ Island {
     }
     Divider {}
 
+    // ---- How the Underline or Proofreading tool works -----------------------------
+    Row {
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+        visible: bar.modes !== null
+
+        Repeater {
+            model: bar.modes || []
+            ChromeButton {
+                required property var modelData
+                objectName: "formatMode-" + modelData.id
+                iconName: modelData.icon
+                text: modelData.title
+                fontSize: Theme.smallFontSize
+                padding: 6
+                active: bar.mode === modelData.id
+                tip: modelData.help ? modelData.title + ": " + modelData.help : modelData.title
+                onClicked: {
+                    if (bar.kind === "underline")
+                        AppSettings.underlineStyle = modelData.id
+                    else
+                        AppSettings.textEdit = modelData.id
+                }
+            }
+        }
+    }
+
     // ---- Line (a drawing, a Line, an area's outline) -------------------------------
     Row {
         anchors.verticalCenter: parent.verticalCenter
@@ -148,7 +182,7 @@ Island {
     Row {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
-        visible: bar.kind === "ink" || bar.outlined
+        visible: bar.kind === "ink" || (bar.kind === "area" && bar.outlined)
 
         PanelButton {
             objectName: "formatWidth"

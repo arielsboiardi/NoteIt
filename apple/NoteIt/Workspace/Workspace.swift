@@ -23,6 +23,10 @@ final class Workspace: ObservableObject {
 
     private let sessionKey = "openTabs"
     private let activeKey = "activeTab"
+    /// False until the last session's tabs are back. A file opened from the Finder at
+    /// launch arrives before that, and saving the session then would replace the saved
+    /// tabs with that one file.
+    private var sessionRestored = false
 
     var activeDocument: OpenDocument? {
         guard case .document(let id) = selection else { return nil }
@@ -101,7 +105,7 @@ final class Workspace: ObservableObject {
             document.onReloadRequest = { [weak self] in self?.reload($0) }
             document.onMoved = { [weak self] in self?.documentMoved($0) }
             // Its view is created when shown: go to the page once it is.
-            DispatchQueue.main.async { document.editor.go(toPage: page) }
+            DispatchQueue.main.async { document.editor.go(toPage: page, recordsHistory: false) }
             documents[index] = document
             if wasSelected { selection = .document(document.id) }
         } catch {
@@ -143,6 +147,37 @@ final class Workspace: ObservableObject {
             } else {
                 // Notes it as recent and remembers the tab (documentMoved).
                 document.save(as: url)
+            }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
+        }
+    }
+
+    /// File ▸ Export Annotations…: the annotations as a PDF with notes in the margin or as
+    /// Markdown, in a new file. The document isn't changed.
+    func showExportPanel() {
+        guard let document = activeDocument else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export Annotations"
+        panel.prompt = "Export"
+        panel.canCreateDirectories = true
+        panel.directoryURL = document.url?.deletingLastPathComponent()
+        let chooser = ExportFormatChooser(panel: panel, title: document.title)
+        panel.accessoryView = chooser.view
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self, weak document] response in
+            guard response == .OK, let url = panel.url, let document, let self else { return }
+            let format = chooser.format
+            guard let data = AnnotationExport.data(for: document.editor.document, format: format, title: document.title) else {
+                self.alertMessage = "The annotations couldn't be exported."
+                return
+            }
+            do {
+                try data.write(to: url, options: .atomic)
+            } catch {
+                self.alertMessage = "The annotations couldn't be exported. \(error.localizedDescription)"
             }
         }
         if let window = NSApp.keyWindow {
@@ -217,6 +252,7 @@ final class Workspace: ObservableObject {
 
     /// Remembers the open tabs so they come back at the next launch.
     func persistSession() {
+        guard sessionRestored else { return }
         // Untitled tabs have no file to come back to.
         let bookmarks = documents.compactMap { $0.url.flatMap { RecentStore.bookmark(for: $0) } }
         UserDefaults.standard.set(bookmarks, forKey: sessionKey)
@@ -224,9 +260,14 @@ final class Workspace: ObservableObject {
     }
 
     func restoreSession() {
+        guard !sessionRestored else { return }
         let bookmarks = UserDefaults.standard.array(forKey: sessionKey) as? [Data] ?? []
         let activePath = UserDefaults.standard.string(forKey: activeKey)
         let earlierAlert = alertMessage
+        // Files opened from the Finder at launch: they go after the restored tabs, and
+        // the last one stays in front.
+        let openedAtLaunch = documents
+        let selectedAtLaunch = selection
         for bookmark in bookmarks {
             var stale = false
             guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope],
@@ -235,11 +276,62 @@ final class Workspace: ObservableObject {
         }
         // Files that vanished since last time aren't worth an alert at launch.
         alertMessage = earlierAlert
-        if let activePath, let active = documents.first(where: { $0.url?.path == activePath }) {
+        documents = documents.filter { document in !openedAtLaunch.contains { $0 === document } } + openedAtLaunch
+        if !openedAtLaunch.isEmpty {
+            selection = selectedAtLaunch
+        } else if let activePath, let active = documents.first(where: { $0.url?.path == activePath }) {
             selection = .document(active.id)
         } else {
             selection = .home
         }
+        sessionRestored = true
+        persistSession()
+    }
+}
+/// The save panel's "Format" menu for Export Annotations: PDF with notes in the margin, or
+/// Markdown. Remembers the last choice.
+private final class ExportFormatChooser: NSObject {
+    static let key = "annotationExportFormat"
+
+    let view: NSView
+    private weak var panel: NSSavePanel?
+    private let popUp: NSPopUpButton
+    private let title: String
+
+    private(set) var format: AnnotationExport.Format {
+        didSet { UserDefaults.standard.set(format.rawValue, forKey: Self.key) }
+    }
+
+    init(panel: NSSavePanel, title: String) {
+        self.panel = panel
+        self.title = title
+        format = UserDefaults.standard.string(forKey: Self.key).flatMap(AnnotationExport.Format.init(rawValue:)) ?? .marginPDF
+        popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+        popUp.addItems(withTitles: AnnotationExport.Format.allCases.map(\.title))
+        let label = NSTextField(labelWithString: "Format:")
+        let stack = NSStackView(views: [label, popUp])
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+        view = stack
+        super.init()
+        popUp.selectItem(at: AnnotationExport.Format.allCases.firstIndex(of: format) ?? 0)
+        popUp.target = self
+        popUp.action = #selector(changed(_:))
+        apply(rename: false)
+        panel.nameFieldStringValue = format.fileName(for: title)
+    }
+
+    @objc private func changed(_ sender: NSPopUpButton) {
+        format = AnnotationExport.Format.allCases[max(0, sender.indexOfSelectedItem)]
+        apply(rename: true)
+    }
+
+    /// Sets the panel's file type, and the name's extension to match.
+    private func apply(rename: Bool) {
+        guard let panel else { return }
+        panel.allowedContentTypes = [format.contentType]
+        guard rename else { return }
+        let base = (panel.nameFieldStringValue as NSString).deletingPathExtension
+        panel.nameFieldStringValue = base + "." + format.fileExtension
     }
 }
 #endif

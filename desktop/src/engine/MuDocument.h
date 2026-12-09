@@ -25,6 +25,7 @@
 struct fz_context;
 struct fz_document;
 struct fz_display_list;
+struct fz_device;
 struct fz_outline;
 
 /// Owns MuPDF's root context. Every thread gets its own clone of it, which is what
@@ -66,6 +67,10 @@ public:
     /// Renders a page at `scale` pixels per point. Returns a null image on failure.
     /// `annotations: false` leaves out the annotations (form fields are still drawn).
     QImage render(int index, double scale, QString *error, bool annotations = true) const;
+    /// Draws a page, annotations included, as render() does, onto `device` (a PDF writer's
+    /// page, say): in page points, the page's top-left corner at the origin. False, with
+    /// `error` set, on failure.
+    bool drawPage(int index, fz_device *device, QString *error) const;
 
     // ---- Text ------------------------------------------------------------------
     // Points are in page coordinates: points from the page's top-left corner.
@@ -74,6 +79,11 @@ public:
 
     /// Whether there is text at `point` (within `tolerance` points).
     bool hasTextAt(int index, QPointF point, qreal tolerance = 2) const;
+    /// Where text would be inserted for a click at `point`: the nearer edge (x) of the
+    /// character under it (spaces too), or nearest to it on its line, and that
+    /// character's box, as tall as its line. False
+    /// when there's no line of text there (within `tolerance` points).
+    bool insertionPoint(int index, QPointF point, qreal *x, QRectF *character, qreal tolerance = 2) const;
     /// `point` moved onto the middle of the nearest line of text, or unchanged when the
     /// page has none. MuPDF can find a far-off character for a point between lines,
     /// beside a column or near a line's bottom, which made a dragged selection flick to
@@ -135,7 +145,7 @@ public:
     // Standard PDF annotations, as the Apple app writes them (see AnnotationFactory.swift).
     // Every change is one undo step; changes are saved with save().
 
-    enum class AnnotationKind { Highlight, Underline, StrikeOut, Note, Ink, Area, TextBox, Stamp, Other };
+    enum class AnnotationKind { Highlight, Underline, Squiggly, StrikeOut, Caret, Note, Ink, Area, TextBox, Stamp, Other };
     /// How a line is drawn: dashes in proportion to its width (/BS /D), as in the Apple app.
     enum class LineDash { Solid, Dashed, Dotted };
 
@@ -193,6 +203,10 @@ public:
         /// A stamp's /NoteItStamp: "Signature", "Text", "Image" or a standard stamp's
         /// name (see "Stamps" in MuDocument.cpp); empty for stamps from other apps.
         QString stampKind;
+        /// The other half of a Replace Text mark (its strikeout, or its caret), 0: none.
+        int partner = 0;
+        /// A caret that replaces text (as opposed to inserting it).
+        bool replaces = false;
     };
 
     /// A stamp's or signature's picture, in its own space (points, y down, from the
@@ -252,6 +266,19 @@ public:
     /// `opacity` is the whole annotation's, 0–1.
     int addMarkup(int index, AnnotationKind kind, const QList<QRectF> &lines, const QColor &color,
                   qreal opacity = 1);
+    /// Proofreading marks, stored as Acrobat stores them (see "Proofreading" in
+    /// MuDocument.cpp). Insert Text: a caret in `rect`, whose /Contents is the text to
+    /// insert. Returns its id.
+    int addCaret(int index, QRectF rect, const QColor &color, qreal opacity = 1);
+    /// Replace Text: a strikeout over `lines` and a caret at the end of the last one,
+    /// linked as one mark, one undo step. Returns the caret's id (its /Contents is the new
+    /// text).
+    int replaceText(int index, const QList<QRectF> &lines, const QColor &color, qreal opacity = 1);
+    /// Where a caret goes for an insertion at `x` on a line of text (`line`, page points):
+    /// its point at about the baseline, the caret below it, as in the Apple app.
+    static QRectF caretRect(qreal x, const QRectF &line);
+    /// Where a Replace caret goes for a strikeout over `lines` (page points, reading order).
+    QRectF replaceCaretRect(int index, const QList<QRectF> &lines) const;
     /// A sticky note centred on `centre`.
     int addNote(int index, QPointF centre, const QColor &color, const QString &text = {}, qreal opacity = 1);
     int addInk(int index, const QList<QList<QPointF>> &strokes, const QColor &color, qreal width,
@@ -318,6 +345,7 @@ public:
     bool setMarkupLines(int index, int id, const QList<QRectF> &lines, const char *name = "Change Range");
     /// Hides an annotation from the page's drawing (its Hidden flag), or shows it again.
     bool setAnnotationHidden(int index, int id, bool hidden);
+    /// Removes an annotation; both halves of a Replace Text mark go together.
     bool removeAnnotation(int index, int id, const char *name = "Delete");
 
     /// Turns pages by `degrees` (a multiple of 90), one undo step.

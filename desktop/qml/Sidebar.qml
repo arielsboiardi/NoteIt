@@ -40,6 +40,16 @@ Item {
         border.width: 0.5
         clip: true
 
+        // The sidebar floats over the pages: a wheel event its lists don't use (at
+        // their ends, a trackpad's momentum after reaching one, or over the tabs) would
+        // fall through and scroll the document beneath. Below the panels, it takes
+        // only what they leave.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            onWheel: wheel => wheel.accepted = true
+        }
+
         RowLayout {
             id: tabStrip
             x: 7

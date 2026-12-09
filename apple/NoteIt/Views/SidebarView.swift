@@ -85,6 +85,13 @@ private struct ThumbnailList: View {
             .onChange(of: editor.currentPageIndex) { _, index in
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(index, anchor: .center) }
             }
+            // The list is rebuilt whenever it is shown (tab switch, sidebar reopened):
+            // start on the current page rather than the first. Deferred a tick so the
+            // lazy grid has laid out before it is asked to scroll.
+            .onAppear {
+                let index = editor.currentPageIndex
+                DispatchQueue.main.async { proxy.scrollTo(index, anchor: .center) }
+            }
         }
     }
 }

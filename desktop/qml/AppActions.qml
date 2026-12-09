@@ -298,6 +298,22 @@ QtObject {
             checked: actions.pane !== null && actions.pane.tool === "text"
             enabled: actions.hasDocument
             onTriggered: actions.pane.selectTool("text")
+        },
+        Action {
+            text: qsTr("Signature")
+            shortcut: Shortcuts.tool(8)
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "signature"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("signature")
+        },
+        Action {
+            text: qsTr("Stamp")
+            shortcut: Shortcuts.tool(9)
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "stamp"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("stamp")
         }
     ]
 

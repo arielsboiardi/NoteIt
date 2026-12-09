@@ -35,6 +35,10 @@ QtObject {
     /// How the Pen draws: "freehand", or "line" (a smooth line through points placed one
     /// by one, which can be bent and reshaped later).
     property string penStroke: "freehand"
+    /// What the Signature and Stamp tools place: a StampLibrary choice, e.g.
+    /// "signature:<id>" or "standard:Approved" ("" for the Signature tool: the first saved).
+    property string activeSignature: ""
+    property string activeStamp: "standard:Approved"
 
     readonly property var pageAppearances: [
         { id: "normal", title: qsTr("Normal"), paper: "#ffffff", ink: "#000000", canvas: "" },
@@ -114,6 +118,8 @@ QtObject {
         property alias pageLayout: settings.pageLayout
         property alias showsMenuBar: settings.showsMenuBar
         property alias penStroke: settings.penStroke
+        property alias activeSignature: settings.activeSignature
+        property alias activeStamp: settings.activeStamp
         property alias autosave: settings.autosave
         property alias autoReload: settings.autoReload
         property alias loupeShape: settings.loupeShape

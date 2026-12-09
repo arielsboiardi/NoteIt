@@ -19,10 +19,14 @@ struct TabBar: View {
     /// 19–79 pt from the window's left edge; this leaves a gap after them like the one
     /// before, plus room for the selected tab's flare.
     private let windowButtonsWidth: CGFloat = 104
+    /// In full screen the window buttons are hidden (they slide in with the menu bar,
+    /// over the bar), so the tabs start near the edge.
+    private let fullScreenLeading: CGFloat = 12
+    @State private var isFullScreen = false
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
-            Color.clear.frame(width: windowButtonsWidth, height: 1)
+            Color.clear.frame(width: isFullScreen ? fullScreenLeading : windowButtonsWidth, height: 1)
 
             HomeTab(isSelected: workspace.selection == .home) {
                 workspace.selection = .home
@@ -69,6 +73,7 @@ struct TabBar: View {
                 .gesture(WindowDragGesture())
                 .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
         }
+        .background(FullScreenReader(isFullScreen: $isFullScreen))
     }
 
     /// Whether the tab at `index` among the documents (-1 is Home) is selected.
@@ -235,12 +240,59 @@ private struct SelectedTabShape: Shape {
     }
 }
 
+/// Reports whether the bar's window is in full screen.
+private struct FullScreenReader: NSViewRepresentable {
+    @Binding var isFullScreen: Bool
+
+    func makeNSView(context: Context) -> ReaderView { ReaderView(isFullScreen: $isFullScreen) }
+    func updateNSView(_ view: ReaderView, context: Context) { view.isFullScreen = $isFullScreen }
+
+    final class ReaderView: NSView {
+        var isFullScreen: Binding<Bool>
+        private var observers: [NSObjectProtocol] = []
+
+        init(isFullScreen: Binding<Bool>) {
+            self.isFullScreen = isFullScreen
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            report(window.styleMask.contains(.fullScreen))
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.report(true)
+                },
+                center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.report(false)
+                },
+            ]
+        }
+
+        private func report(_ value: Bool) {
+            guard isFullScreen.wrappedValue != value else { return }
+            DispatchQueue.main.async { [isFullScreen] in isFullScreen.wrappedValue = value }
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+    }
+}
+
 /// Makes the title bar transparent and the content run underneath it, so the tab bar
 /// can sit in the title bar. An empty `.unified` toolbar sets its height (52 pt).
 ///
 /// SwiftUI re-applies its own window styling after the window appears (and at other
 /// times), which can turn the title bar opaque again and hide the tabs underneath it.
 /// So the settings are re-applied whenever they change, not just once.
+///
+/// In full screen macOS draws the title bar and toolbar as an opaque strip of their own,
+/// which would cover the tab bar: there the window has no toolbar, and the tab bar sits
+/// at the top of the screen.
 struct WindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { ConfiguratorView() }
     func updateNSView(_ nsView: NSView, context: Context) {
@@ -249,12 +301,29 @@ struct WindowConfigurator: NSViewRepresentable {
 
     final class ConfiguratorView: NSView {
         private var observations: [NSKeyValueObservation] = []
+        private var fullScreenObservers: [NSObjectProtocol] = []
+        /// From the start of entering full screen until it has been left.
+        private var inFullScreen = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observations = []
+            fullScreenObservers.forEach(NotificationCenter.default.removeObserver)
+            fullScreenObservers = []
             guard let window else { return }
+            inFullScreen = window.styleMask.contains(.fullScreen)
             configure()
+            let center = NotificationCenter.default
+            fullScreenObservers = [
+                center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.inFullScreen = true
+                    self?.configure()
+                },
+                center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    self?.inFullScreen = false
+                    self?.configure()
+                },
+            ]
             observations = [
                 window.observe(\.titlebarAppearsTransparent) { [weak self] window, _ in
                     if !window.titlebarAppearsTransparent { DispatchQueue.main.async { self?.configure() } }
@@ -273,13 +342,17 @@ struct WindowConfigurator: NSViewRepresentable {
             if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
             if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
             if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
-            if window.toolbar == nil {
+            if inFullScreen {
+                if window.toolbar != nil { window.toolbar = nil }
+            } else if window.toolbar == nil {
                 window.toolbar = NSToolbar(identifier: "NoteItMainWindow")
             }
             if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
             if window.toolbarStyle != .unified { window.toolbarStyle = .unified }
             window.tabbingMode = .disallowed
         }
+
+        deinit { fullScreenObservers.forEach(NotificationCenter.default.removeObserver) }
     }
 }
 #endif

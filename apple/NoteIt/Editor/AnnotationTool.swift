@@ -16,12 +16,12 @@ enum EditorMode: String, CaseIterable, Identifiable {
 }
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
-    case select, hand, highlight, underline, strikeOut, ink, note, area, text
+    case select, hand, highlight, underline, strikeOut, ink, note, area, text, signature, stamp
 
     var id: String { rawValue }
 
     /// The tools shown in the Annotate pill, in order.
-    static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note, .area, .text]
+    static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note, .area, .text, .signature, .stamp]
     /// The pointer tools shown in the View pill.
     static let viewTools: [AnnotationTool] = [.select, .hand]
 
@@ -39,6 +39,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .note: "Note"
         case .area: "Area"
         case .text: "Text"
+        case .signature: "Signature"
+        case .stamp: "Stamp"
         }
     }
 
@@ -53,6 +55,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .note: "note.text"
         case .area: "rectangle.dashed"
         case .text: "character.textbox"
+        case .signature: "signature"
+        case .stamp: "seal"
         }
     }
 
@@ -67,6 +71,10 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     }
 
     var isTextMarkup: Bool { markupSubtype != nil }
+    /// Tools with which a click on a form field fills it in (the others draw over it).
+    var fillsForms: Bool { self != .ink && self != .area && self != .note && !placesStamps }
+    /// Tools that place a stamp or signature where clicked.
+    var placesStamps: Bool { self == .signature || self == .stamp }
     var usesWidth: Bool { self == .ink || self == .area }
     /// Tools that draw by dragging on the page (rather than selecting text).
     var drawsByDragging: Bool { self == .ink || self == .area }
@@ -81,6 +89,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .note: "5"
         case .area: "6"
         case .text: "7"
+        case .signature: "8"
+        case .stamp: "9"
         }
     }
 
@@ -92,7 +102,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .ink: ToolStyle(.blue, width: 2)
         case .area: ToolStyle(.red, width: 2)
         case .text: ToolStyle(color: .black, width: 1)
-        case .note, .select, .hand: ToolStyle(.yellow, width: 1)
+        case .note, .select, .hand, .signature, .stamp: ToolStyle(.yellow, width: 1)
         }
     }
 }

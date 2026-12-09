@@ -21,10 +21,16 @@ Built with SwiftUI and Apple's PDFKit. Annotations are saved as standard PDF ann
   - **Copy and paste** pages between documents, and to and from Preview on the Mac
   - **New document** from the selected pages
   - Pages keep their annotations, and each change is one undo step
+- **Fill in forms**: click a text field to type (Tab and ⇧Tab move between fields), tick
+  checkboxes and radio buttons, pick from combo boxes and lists; each change is one undo step
+- **Signatures**: draw one or type your name in a handwriting font, keep it, and place it with
+  the Signature tool (click, or drag to size) or by clicking an empty signature field
+- **Stamps**: the standard ones (Approved, Draft, Confidential…), your own text stamps
+  (optionally with the date and time) and image stamps; resizing keeps their proportions
 - Sidebar: thumbnails, outline, annotation list, search
 - Standard PDF annotations, autosave, undo/redo, password-protected PDFs
 
-Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–6 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
+Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–9 tools, ⌘F search, ⌃⌘S sidebar, ⌥⌘I properties,
 ⌥⌘G page overview, ⌘+ / ⌘− / ⌘0 zoom.
 
 ## How it compares
@@ -48,7 +54,8 @@ corrections are welcome.
 | Ellipse, straight line, arrow             |  ◐ no ellipse yet     |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
 | Dashed outlines, separate fill colour     |           ✅           |    —    |       ✅        |     ✅      |  —   |       —        |          —          |
 | Text box                                  |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
-| Stamps and signatures                     |           —           |    ✅    |       ✅        |     ✅      |  —   |       ✅        |          —          |
+| Stamps and visible signatures             |           ✅           |    ✅    |       ✅        |     ✅      |  —   |       ✅        |          —          |
+| Fill in forms                             |           ✅           |    ✅    |       ✅        |     ✅      |  —   |       ✅        |          —          |
 | Annotation list in the sidebar            |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
 | Export annotations as text or Markdown    |           —           |    —    |      paid      |     ✅      |  ✅   |       —        |          —          |
 | Print, with or without annotations        |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          ✅          |
@@ -57,6 +64,7 @@ corrections are welcome.
 | Rotate, delete and rearrange pages        |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
 | Insert or merge pages                     |           ✅           |    ✅    |      paid      |     ✅      |  —   |       —        |          ✅          |
 | Reloads when the file changes on disk     |           ✅           |    —    |       —        |     —      |  ✅   |       ✅        |          —          |
+| Reopens a file where you left off         |           ✅           |    ✅    |       ✅        |     ✅      |  ✅   |       ✅        |          —          |
 | macOS, iPadOS, Windows and Linux          |           ✅           |   Mac   |  Mac, Windows  | Mac, iPad  | Mac  | Linux, Windows | Mac, Windows, Linux |
 
 ## Build

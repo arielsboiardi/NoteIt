@@ -135,7 +135,9 @@ Item {
                     // The Pen has a choice of stroke: freehand, or a Line through points; the
                     // Area tool, of an outline or a filled area.
                     sourceComponent: modelData.id === "ink" ? penButton
-                                   : modelData.id === "area" ? areaButton : toolButton
+                                   : modelData.id === "area" ? areaButton
+                                   : modelData.id === "signature" || modelData.id === "stamp" ? stampButton
+                                   : toolButton
 
                     Component {
                         id: toolButton
@@ -163,6 +165,43 @@ Item {
                                                      : qsTr("Area: drag to outline an area"),
                                                Shortcuts.tool(toolLoader.index + 1))
                             onClicked: modeSwitch.pane.selectTool("area")
+                        }
+                    }
+                    Component {
+                        id: stampButton
+                        // The Signature and Stamp tools: the ▾ picks what they place, or
+                        // makes a new one.
+                        SplitButton {
+                            id: stampTool
+                            readonly property string kind: toolLoader.modelData.id
+                            objectName: kind + "Button"
+                            iconName: toolLoader.modelData.icon
+                            active: modeSwitch.pane.tool === kind
+                            tip: Shortcuts.tip(kind === "signature" ? qsTr("Signature: click or drag to sign")
+                                                                    : qsTr("Stamp: click or drag to stamp"),
+                                               Shortcuts.tool(toolLoader.index + 1))
+                            externalMenu: stampMenu
+                            onClicked: modeSwitch.pane.selectTool(kind)
+
+                            StampMenu {
+                                id: stampMenu
+                                kind: stampTool.kind
+                                current: stampTool.kind === "signature" ? modeSwitch.pane.view.signatureChoice
+                                                                        : AppSettings.activeStamp
+                                onChosen: choice => {
+                                    if (stampTool.kind === "signature")
+                                        AppSettings.activeSignature = choice
+                                    else
+                                        AppSettings.activeStamp = choice
+                                    if (modeSwitch.pane.tool !== stampTool.kind)
+                                        modeSwitch.pane.selectTool(stampTool.kind)
+                                }
+                                onCreate: what => {
+                                    if (modeSwitch.pane.tool !== stampTool.kind)
+                                        modeSwitch.pane.selectTool(stampTool.kind)
+                                    modeSwitch.pane.view.createStamp(what)
+                                }
+                            }
                         }
                     }
                     Component {
@@ -204,6 +243,8 @@ Item {
 
             ChromeButton {
                 id: colourButton
+                // Stamps and signatures have their own colours.
+                visible: modeSwitch.pane.tool !== "signature" && modeSwitch.pane.tool !== "stamp"
                 readonly property string styleTool: modeSwitch.pane.isAnnotateTool(modeSwitch.pane.tool)
                     ? modeSwitch.pane.tool : "highlight"
                 // Re-read when the stored styles change.

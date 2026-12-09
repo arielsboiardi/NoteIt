@@ -3,6 +3,7 @@
 #include "IconProvider.h"
 #include "PageImageProvider.h"
 #include "Platform.h"
+#include "Stamps.h"
 
 #include <QDir>
 #include <QApplication>
@@ -46,6 +47,7 @@ int main(int argc, char *argv[])
     engine.addImageProvider(QStringLiteral("pages"), new PageImageProvider);
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
+    engine.addImageProvider(QStringLiteral("stamps"), new StampImageProvider);
 
     QUrl initialFile;
     const QStringList args = QGuiApplication::arguments();

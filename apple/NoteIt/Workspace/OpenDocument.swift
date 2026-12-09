@@ -70,6 +70,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// Leaves security-scoped access to a replacement (reading the file again), which
     /// takes over closing it.
     func handOverAccess() -> Bool {
+        editor.saveReadingPosition()
         pendingSave?.cancel()
         watcher = nil
         return scopedAccess
@@ -85,6 +86,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         self.scopedAccess = scopedAccess
         protectsSignatures = SignedPDF.isSigned(data)
         editor = EditorState(document: pdf)
+        editor.readingURL = url
         editor.undoManager = undoManager
         stamp = FileStamp(url)
         editor.onChange = { [weak self] in self?.didEdit() }
@@ -337,6 +339,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         if scopedAccess { url?.stopAccessingSecurityScopedResource() }
         scopedAccess = false
         url = newURL
+        editor.readingURL = newURL
         stamp = FileStamp(newURL)
         watcher = FileWatcher(url: newURL) { [weak self] in self?.fileChanged() }
         changedOnDisk = false
@@ -363,6 +366,7 @@ final class OpenDocument: ObservableObject, Identifiable {
 
     /// Gives up file access. Call when the tab closes, after `saveBeforeClosing()`.
     func close() {
+        editor.saveReadingPosition()
         pendingSave?.cancel()
         watcher = nil
         if scopedAccess { url?.stopAccessingSecurityScopedResource() }

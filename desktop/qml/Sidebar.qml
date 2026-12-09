@@ -113,6 +113,16 @@ Item {
 
         readonly property int current: view.currentPage
         onCurrentChanged: if (!moving) positionViewAtIndex(current, GridView.Contain)
+        // Shown again (tab switch, sidebar reopened) or laid out anew: bring the
+        // current page into view instead of starting at the top.
+        function centreOnCurrent() {
+            if (visible && height > 0 && count > 0) positionViewAtIndex(current, GridView.Center)
+        }
+        onVisibleChanged: Qt.callLater(centreOnCurrent)
+        onHeightChanged: Qt.callLater(centreOnCurrent)
+        onColumnsChanged: Qt.callLater(centreOnCurrent)
+        onCountChanged: Qt.callLater(centreOnCurrent)
+        Component.onCompleted: Qt.callLater(centreOnCurrent)
 
         delegate: Item {
             id: cell
@@ -241,6 +251,8 @@ Item {
             case "line": return "spline"
             case "area": return "square-dashed"
             case "text": return "type"
+            case "stamp": return "stamp"
+            case "signature": return "signature"
             default: return "square"
             }
         }
@@ -367,7 +379,9 @@ Item {
                 spacing: 5
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
-                    name: annotationRow.panel.iconFor(annotationRow.view.isLine(annotationRow.item) ? "line" : annotationRow.item.kind)
+                    name: annotationRow.panel.iconFor(annotationRow.view.isLine(annotationRow.item) ? "line"
+                                                      : annotationRow.item.stampKind === "Signature" ? "signature"
+                                                      : annotationRow.item.kind)
                     size: 13
                     color: Theme.secondaryText
                 }

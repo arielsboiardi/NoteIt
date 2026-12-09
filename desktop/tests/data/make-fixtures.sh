@@ -125,3 +125,59 @@ trailer << /Root 1 0 R >>
 %%EOF
 PDF
 mutool clean "$work/links.pdf" links.pdf
+
+# form.pdf     A form (AcroForm) on two pages. Page 1, labels at x = 72 and fields from
+#              x = 150, from the top: "name" (text; a second widget of the same field is on
+#              page 2), "address" (multi-line text), "subscribe" (checkbox, on state Yes),
+#              "size" (radio buttons S, M, L), "country" (combo box: Japan, Italy, France,
+#              Germany), "colour" (list box: Red, Green, Blue, Yellow), "id" (read-only
+#              text, A-1234), "zip" (text, at most 5 characters) and "signature" (an
+#              empty signature field). Values are empty unless given.
+cat > "$work/form.pdf" <<'PDF'
+%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj
+5 0 obj << /Fields [10 0 R 13 0 R 14 0 R 15 0 R 19 0 R 20 0 R 21 0 R 22 0 R 23 0 R]
+  /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 6 0 R /ZaDb 7 0 R >> >> /NeedAppearances true >> endobj
+6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj
+7 0 obj << /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >>
+  /Contents 8 0 R /Annots [11 0 R 13 0 R 14 0 R 16 0 R 17 0 R 18 0 R 19 0 R 20 0 R 21 0 R 22 0 R 23 0 R] >> endobj
+8 0 obj << >> stream
+BT /F1 12 Tf 72 698 Td (Name) Tj 0 -50 Td (Address) Tj 0 -84 Td (Subscribe) Tj 0 -40 Td (Size) Tj
+0 -50 Td (Country) Tj 0 -60 Td (Colour) Tj 0 -80 Td (ID) Tj 0 -40 Td (ZIP) Tj 0 -70 Td (Signature) Tj ET
+BT /F1 10 Tf 172 528 Td (S) Tj 50 0 Td (M) Tj 50 0 Td (L) Tj ET
+endstream endobj
+4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >>
+  /Contents 9 0 R /Annots [12 0 R] >> endobj
+9 0 obj << >> stream
+BT /F1 12 Tf 72 698 Td (Name again) Tj ET
+endstream endobj
+10 0 obj << /FT /Tx /T (name) /DA (/Helv 12 Tf 0 g) /Kids [11 0 R 12 0 R] >> endobj
+11 0 obj << /Type /Annot /Subtype /Widget /Parent 10 0 R /Rect [150 692 400 712] /P 3 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+12 0 obj << /Type /Annot /Subtype /Widget /Parent 10 0 R /Rect [150 692 400 712] /P 4 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+13 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (address) /Ff 4096 /DA (/Helv 10 Tf 0 g) /Rect [150 600 400 660] /P 3 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+14 0 obj << /Type /Annot /Subtype /Widget /FT /Btn /T (subscribe) /V /Off /AS /Off /Rect [150 560 166 576] /P 3 0 R /F 4 /DA (/ZaDb 0 Tf 0 g) /MK << /BC [0.5 0.5 0.5] /CA (4) >>
+  /AP << /N << /Yes 30 0 R /Off 31 0 R >> >> >> endobj
+15 0 obj << /FT /Btn /T (size) /Ff 49152 /V /Off /Kids [16 0 R 17 0 R 18 0 R] >> endobj
+16 0 obj << /Type /Annot /Subtype /Widget /Parent 15 0 R /AS /Off /Rect [150 522 166 538] /P 3 0 R /F 4 /DA (/ZaDb 0 Tf 0 g) /MK << /BC [0.5 0.5 0.5] /CA (l) >> /AP << /N << /S 32 0 R /Off 31 0 R >> >> >> endobj
+17 0 obj << /Type /Annot /Subtype /Widget /Parent 15 0 R /AS /Off /Rect [200 522 216 538] /P 3 0 R /F 4 /DA (/ZaDb 0 Tf 0 g) /MK << /BC [0.5 0.5 0.5] /CA (l) >> /AP << /N << /M 32 0 R /Off 31 0 R >> >> >> endobj
+18 0 obj << /Type /Annot /Subtype /Widget /Parent 15 0 R /AS /Off /Rect [250 522 266 538] /P 3 0 R /F 4 /DA (/ZaDb 0 Tf 0 g) /MK << /BC [0.5 0.5 0.5] /CA (l) >> /AP << /N << /L 32 0 R /Off 31 0 R >> >> >> endobj
+19 0 obj << /Type /Annot /Subtype /Widget /FT /Ch /T (country) /Ff 131072 /Opt [(Japan) (Italy) (France) (Germany)] /DA (/Helv 12 Tf 0 g) /Rect [150 470 300 490] /P 3 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+20 0 obj << /Type /Annot /Subtype /Widget /FT /Ch /T (colour) /Opt [(Red) (Green) (Blue) (Yellow)] /DA (/Helv 12 Tf 0 g) /Rect [150 380 300 440] /P 3 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+21 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (id) /Ff 1 /V (A-1234) /DA (/Helv 12 Tf 0 g) /Rect [150 330 300 350] /P 3 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+22 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (zip) /MaxLen 5 /DA (/Helv 12 Tf 0 g) /Rect [150 290 230 310] /P 3 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+23 0 obj << /Type /Annot /Subtype /Widget /FT /Sig /T (signature) /Rect [150 200 350 250] /P 3 0 R /F 4 /MK << /BC [0.5 0.5 0.5] >> >> endobj
+30 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Resources << /Font << /ZaDb 7 0 R >> >> >> stream
+0.5 G 0.5 0.5 15 15 re S BT /ZaDb 12 Tf 0 g 2.5 3.5 Td (4) Tj ET
+endstream endobj
+31 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 16 16] >> stream
+0.5 G 0.5 0.5 15 15 re S
+endstream endobj
+32 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Resources << /Font << /ZaDb 7 0 R >> >> >> stream
+0.5 G 0.5 0.5 15 15 re S BT /ZaDb 10 Tf 0 g 3.5 4.5 Td (l) Tj ET
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF
+PDF
+mutool clean "$work/form.pdf" form.pdf

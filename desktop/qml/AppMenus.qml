@@ -103,6 +103,8 @@ QtObject {
             MenuItem { action: appMenus.actions.tools[4] }
             MenuItem { action: appMenus.actions.tools[5] }
             MenuItem { action: appMenus.actions.tools[6] }
+            MenuItem { action: appMenus.actions.tools[7] }
+            MenuItem { action: appMenus.actions.tools[8] }
         },
         Menu {
             title: qsTr("&Window")

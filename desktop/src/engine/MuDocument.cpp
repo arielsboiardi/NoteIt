@@ -8,6 +8,7 @@ extern "C" {
 #include <mupdf/pdf.h>
 }
 
+#include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
@@ -1032,6 +1033,7 @@ MuDocument::AnnotationKind kindOf(enum pdf_annot_type type)
         return MuDocument::AnnotationKind::Ink;
     case PDF_ANNOT_SQUARE: return MuDocument::AnnotationKind::Area;
     case PDF_ANNOT_FREE_TEXT: return MuDocument::AnnotationKind::TextBox;
+    case PDF_ANNOT_STAMP: return MuDocument::AnnotationKind::Stamp;
     default: return MuDocument::AnnotationKind::Other;
     }
 }
@@ -2058,6 +2060,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
         fz_matrix ctm = fz_identity;
         int id = 0;
         int flags = 0;
+        const char *stampKind = nullptr;
         bool ok = true;
         fz_try(ctx)
         {
@@ -2105,6 +2108,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 }
                 if (type == PDF_ANNOT_FREE_TEXT)
                     readTextBoxFields(ctx, annot, &textFields);
+                if (type == PDF_ANNOT_STAMP)
+                    stampKind = pdf_to_name(ctx, pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), "NoteItStamp"));
             }
         }
         fz_catch(ctx)
@@ -2126,6 +2131,8 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 item.fillColor = colorFrom(fillCount, fillColor);
             item.contents = QString::fromUtf8(contents);
             item.hidden = flags & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE);
+            if (stampKind)
+                item.stampKind = QString::fromUtf8(stampKind);
             if (modified > 0)
                 item.modified = QDateTime::fromSecsSinceEpoch(modified);
 
@@ -2285,10 +2292,15 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
         // `edit` makes MuPDF calls only: no C++ objects that a MuPDF error would skip.
         ok = edit(ctx, page);
         if (ok) {
-            // Text boxes that changed are drawn here, not by MuPDF.
+            // Text boxes that changed are drawn here, not by MuPDF. A stamp with a picture
+            // keeps it when moved or resized: readers scale it to its rectangle (MuPDF would
+            // draw its own in place of a signature or image).
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
                 if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT && pdf_annot_needs_resynthesis(ctx, a))
                     drawTextBox(ctx, pdf, a);
+                else if (pdf_annot_type(ctx, a) == PDF_ANNOT_STAMP && pdf_annot_needs_resynthesis(ctx, a)
+                         && pdf_dict_get(ctx, pdf_dict_get(ctx, pdf_annot_obj(ctx, a), PDF_NAME(AP)), PDF_NAME(N)))
+                    pdf_set_annot_resynthesised(ctx, a);
             }
             pdf_update_page(ctx, page);
             for (pdf_annot *a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a)) {
@@ -2830,6 +2842,342 @@ bool MuDocument::setMarkupLines(int index, int id, const QList<QRectF> &lines, c
     return editAnnotation(index, id, name, [&](fz_context *ctx, pdf_annot *annot) {
         if (pdf_annot_has_quad_points(ctx, annot))
             pdf_set_annot_quad_points(ctx, annot, int(quads.size()), quads.data());
+    });
+}
+
+// ---- Form fields --------------------------------------------------------------------
+//
+// Filled in with MuPDF's own form calls, which keep a field's value (/V) and its widgets'
+// states and appearances in step, radio groups included. Each change is an undo step.
+
+namespace {
+
+pdf_annot *findWidget(fz_context *ctx, pdf_page *page, int id)
+{
+    for (pdf_annot *w = pdf_first_widget(ctx, page); w; w = pdf_next_widget(ctx, w)) {
+        if (pdf_to_num(ctx, pdf_annot_obj(ctx, w)) == id)
+            return w;
+    }
+    return nullptr;
+}
+
+MuDocument::FieldType fieldTypeOf(enum pdf_widget_type type)
+{
+    switch (type) {
+    case PDF_WIDGET_TYPE_CHECKBOX: return MuDocument::FieldType::Checkbox;
+    case PDF_WIDGET_TYPE_RADIOBUTTON: return MuDocument::FieldType::Radio;
+    case PDF_WIDGET_TYPE_COMBOBOX: return MuDocument::FieldType::Combo;
+    case PDF_WIDGET_TYPE_LISTBOX: return MuDocument::FieldType::List;
+    case PDF_WIDGET_TYPE_SIGNATURE: return MuDocument::FieldType::Signature;
+    case PDF_WIDGET_TYPE_TEXT: return MuDocument::FieldType::Text;
+    default: return MuDocument::FieldType::Button;
+    }
+}
+
+} // namespace
+
+QList<MuDocument::Field> MuDocument::fields(int index) const
+{
+    QMutexLocker lock(&m_mutex);
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *pdf = pdfDocument(ctx, m_doc);
+    if (!pdf || m_locked || index < 0 || std::size_t(index) >= m_sizes.size())
+        return {};
+    const QPointF o = m_origins[std::size_t(index)];
+
+    pdf_page *page = nullptr;
+    pdf_annot *first = nullptr;
+    fz_var(page);
+    fz_try(ctx)
+    {
+        page = pdf_load_page(ctx, pdf, index);
+        first = pdf_first_widget(ctx, page);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+        return {};
+    }
+
+    QList<Field> result;
+    for (pdf_annot *w = first; w;) {
+        enum pdf_widget_type type = PDF_WIDGET_TYPE_UNKNOWN;
+        fz_rect rect = fz_empty_rect;
+        int id = 0, flags = 0, fieldFlags = 0, maxLength = 0, quadding = 0;
+        bool readOnly = false, isSigned = false, on = false;
+        char *name = nullptr;
+        const char *value = nullptr;
+        std::vector<const char *> options;
+        float fontSize = 0;
+        bool ok = true;
+        fz_var(name);
+        fz_try(ctx)
+        {
+            pdf_obj *obj = pdf_annot_obj(ctx, w);
+            type = pdf_widget_type(ctx, w);
+            id = pdf_to_num(ctx, obj);
+            flags = pdf_annot_flags(ctx, w);
+            rect = pdf_annot_rect(ctx, w);
+            name = pdf_load_field_name(ctx, obj);
+            value = pdf_field_value(ctx, obj);
+            fieldFlags = pdf_field_flags(ctx, obj);
+            readOnly = pdf_widget_is_readonly(ctx, w);
+            quadding = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, obj, PDF_NAME(Q)));
+            if (type == PDF_WIDGET_TYPE_TEXT)
+                maxLength = pdf_text_widget_max_len(ctx, w);
+            if (type == PDF_WIDGET_TYPE_SIGNATURE)
+                isSigned = pdf_widget_is_signed(ctx, w);
+            if (type == PDF_WIDGET_TYPE_CHECKBOX || type == PDF_WIDGET_TYPE_RADIOBUTTON) {
+                const char *state = pdf_to_name(ctx, pdf_dict_get(ctx, obj, PDF_NAME(AS)));
+                on = state && *state && strcmp(state, "Off") != 0;
+            }
+            if (type == PDF_WIDGET_TYPE_COMBOBOX || type == PDF_WIDGET_TYPE_LISTBOX) {
+                const int count = pdf_choice_widget_options(ctx, w, 0, nullptr);
+                options.resize(std::size_t(std::max(count, 0)));
+                if (count > 0)
+                    pdf_choice_widget_options(ctx, w, 0, options.data());
+            }
+        }
+        fz_catch(ctx)
+            ok = false;
+        // A default appearance that can't be read only loses the font size.
+        if (ok && type != PDF_WIDGET_TYPE_SIGNATURE) {
+            const char *font = nullptr;
+            int n = 0;
+            float color[4] = {};
+            fz_try(ctx)
+                pdf_annot_default_appearance(ctx, w, &font, &fontSize, &n, color);
+            fz_catch(ctx)
+                fontSize = 0;
+        }
+
+        if (ok && !(flags & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE))) {
+            Field field;
+            field.id = id;
+            field.type = fieldTypeOf(type);
+            field.name = QString::fromUtf8(name ? name : "");
+            field.rect = QRectF(rect.x0 - o.x(), rect.y0 - o.y(), rect.x1 - rect.x0, rect.y1 - rect.y0);
+            field.value = QString::fromUtf8(value ? value : "");
+            field.on = on;
+            field.readOnly = readOnly;
+            field.multiline = fieldFlags & PDF_TX_FIELD_IS_MULTILINE;
+            field.maxLength = std::max(maxLength, 0);
+            for (const char *option : options)
+                field.options.append(QString::fromUtf8(option ? option : ""));
+            field.fontSize = fontSize;
+            field.align = std::clamp(quadding, 0, 2);
+            field.signedField = isSigned;
+            result.append(field);
+        }
+        fz_free(ctx, name);
+
+        fz_try(ctx)
+            w = pdf_next_widget(ctx, w);
+        fz_catch(ctx)
+            w = nullptr;
+    }
+    fz_drop_page(ctx, reinterpret_cast<fz_page *>(page));
+    return result;
+}
+
+bool MuDocument::setFieldValue(int index, int id, const QString &value)
+{
+    const QByteArray utf8 = value.toUtf8();
+    bool choice = false;
+    for (const Field &f : fields(index)) {
+        if (f.id == id)
+            choice = f.type == FieldType::Combo || f.type == FieldType::List;
+    }
+    const bool ok = editPage(index, choice ? "Choose Option" : "Fill Field", [&](fz_context *ctx, pdf_page *page) {
+        pdf_annot *w = findWidget(ctx, page, id);
+        if (!w || pdf_widget_is_readonly(ctx, w))
+            return false;
+        const enum pdf_widget_type type = pdf_widget_type(ctx, w);
+        if (type == PDF_WIDGET_TYPE_TEXT)
+            return pdf_set_text_field_value(ctx, w, utf8.constData()) != 0;
+        if (type == PDF_WIDGET_TYPE_COMBOBOX || type == PDF_WIDGET_TYPE_LISTBOX)
+            return pdf_set_choice_field_value(ctx, w, utf8.constData()) != 0;
+        return false;
+    });
+    if (ok) {
+        // Widgets of the same field on other pages show the value too.
+        QMutexLocker textLock(&m_textMutex);
+        QMutexLocker lock(&m_mutex);
+        pageChanged(-1);
+    }
+    return ok;
+}
+
+bool MuDocument::toggleField(int index, int id)
+{
+    const char *name = "Tick Box";
+    for (const Field &f : fields(index)) {
+        if (f.id == id)
+            name = f.type == FieldType::Radio ? "Choose Option" : f.on ? "Untick Box" : "Tick Box";
+    }
+    const bool ok = editPage(index, name, [&](fz_context *ctx, pdf_page *page) {
+        pdf_annot *w = findWidget(ctx, page, id);
+        if (!w || pdf_widget_is_readonly(ctx, w))
+            return false;
+        const enum pdf_widget_type type = pdf_widget_type(ctx, w);
+        if (type != PDF_WIDGET_TYPE_CHECKBOX && type != PDF_WIDGET_TYPE_RADIOBUTTON)
+            return false;
+        return pdf_toggle_widget(ctx, w) != 0;
+    });
+    if (ok) {
+        QMutexLocker textLock(&m_textMutex);
+        QMutexLocker lock(&m_mutex);
+        pageChanged(-1);
+    }
+    return ok;
+}
+
+// ---- Stamps -------------------------------------------------------------------------
+//
+// Stamps and signatures are /Stamp annotations with their own picture (/AP), as the Apple
+// app writes them: text as filled outlines (no fonts to embed), signatures as strokes or
+// outlines, images as images. /NoteItStamp says what each is. Moved or resized, a stamp
+// keeps its picture, which readers scale to its rectangle (see editPage()).
+
+namespace {
+
+void appendNumber(std::string &out, double v)
+{
+    char buffer[32];
+    fz_snprintf(buffer, sizeof buffer, "%g ", std::abs(v) < 0.0005 ? 0.0 : std::round(v * 1000) / 1000);
+    out += buffer;
+}
+
+/// Path operators for `path` (y already flipped by the stream's matrix).
+std::string pathOperators(const QPainterPath &path)
+{
+    std::string out;
+    for (int i = 0; i < path.elementCount(); ++i) {
+        const QPainterPath::Element e = path.elementAt(i);
+        switch (e.type) {
+        case QPainterPath::MoveToElement:
+            appendNumber(out, e.x); appendNumber(out, e.y); out += "m\n";
+            break;
+        case QPainterPath::LineToElement:
+            appendNumber(out, e.x); appendNumber(out, e.y); out += "l\n";
+            break;
+        case QPainterPath::CurveToElement:
+            if (i + 2 < path.elementCount()) {
+                const QPainterPath::Element c2 = path.elementAt(i + 1), end = path.elementAt(i + 2);
+                appendNumber(out, e.x); appendNumber(out, e.y);
+                appendNumber(out, c2.x); appendNumber(out, c2.y);
+                appendNumber(out, end.x); appendNumber(out, end.y);
+                out += "c\n";
+                i += 2;
+            }
+            break;
+        case QPainterPath::CurveToDataElement:
+            break;
+        }
+    }
+    return out;
+}
+
+std::string colorOperator(const QColor &color, const char *op)
+{
+    const QColor rgb = color.toRgb();
+    std::string out;
+    appendNumber(out, rgb.redF());
+    appendNumber(out, rgb.greenF());
+    appendNumber(out, rgb.blueF());
+    return out + op + "\n";
+}
+
+} // namespace
+
+int MuDocument::addStamp(int index, QRectF rect, const StampDrawing &drawing)
+{
+    if (rect.isEmpty() || drawing.size.isEmpty())
+        return 0;
+    const fz_rect box = fzRect(rect, origin(index));
+    const double w = drawing.size.width(), h = drawing.size.height();
+    std::string stream = "q\n";
+    if (!drawing.image.isNull()) {
+        appendNumber(stream, w); stream += "0 0 "; appendNumber(stream, h); stream += "0 0 cm /Im0 Do Q q\n";
+    }
+    stream += "1 0 0 -1 0 "; appendNumber(stream, h); stream += "cm\n";
+    if (!drawing.fill.isEmpty())
+        stream += colorOperator(drawing.color, "rg") + pathOperators(drawing.fill) + "f\n";
+    if (!drawing.stroke.isEmpty()) {
+        stream += colorOperator(drawing.color, "RG");
+        appendNumber(stream, drawing.strokeWidth);
+        stream += "w 1 J 1 j\n" + pathOperators(drawing.stroke) + "S\n";
+    }
+    stream += "Q\n";
+    QByteArray png;
+    if (!drawing.image.isNull()) {
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        drawing.image.convertToFormat(drawing.image.hasAlphaChannel() ? QImage::Format_RGBA8888 : QImage::Format_RGB888)
+            .save(&buffer, "PNG");
+    }
+    const QByteArray kind = drawing.kind.toUtf8();
+    const QByteArray standard = drawing.standardName.toUtf8();
+
+    int id = 0;
+    editPage(index, kind == "Signature" ? "Add Signature" : "Add Stamp", [&](fz_context *ctx, pdf_page *page) {
+        pdf_document *pdf = page->doc;
+        pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_STAMP);
+        fz_buffer *contents = nullptr, *pngData = nullptr;
+        fz_image *image = nullptr;
+        pdf_obj *res = nullptr, *form = nullptr;
+        fz_var(contents);
+        fz_var(pngData);
+        fz_var(image);
+        fz_var(res);
+        fz_var(form);
+        fz_try(ctx)
+        {
+            pdf_set_annot_rect(ctx, annot, box);
+            if (!standard.isEmpty())
+                pdf_set_annot_icon_name(ctx, annot, standard.constData());
+            pdf_dict_puts_drop(ctx, pdf_annot_obj(ctx, annot), "NoteItStamp", pdf_new_name(ctx, kind.constData()));
+            pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
+            contents = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(stream.data()),
+                                                      stream.size());
+            res = pdf_new_dict(ctx, pdf, 1);
+            if (!png.isEmpty()) {
+                pngData = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(png.constData()),
+                                                         std::size_t(png.size()));
+                image = fz_new_image_from_buffer(ctx, pngData);
+                pdf_obj *xobjects = pdf_dict_put_dict(ctx, res, PDF_NAME(XObject), 1);
+                pdf_dict_puts_drop(ctx, xobjects, "Im0", pdf_add_image(ctx, pdf, image));
+            }
+            form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, float(w), float(h)), fz_identity, res, contents);
+            pdf_obj *ap = pdf_dict_put_dict(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(AP), 1);
+            pdf_dict_put(ctx, ap, PDF_NAME(N), form);
+            pdf_set_annot_resynthesised(ctx, annot);
+            id = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
+        }
+        fz_always(ctx)
+        {
+            pdf_drop_obj(ctx, form);
+            pdf_drop_obj(ctx, res);
+            fz_drop_image(ctx, image);
+            fz_drop_buffer(ctx, pngData);
+            fz_drop_buffer(ctx, contents);
+            pdf_drop_annot(ctx, annot);
+        }
+        fz_catch(ctx)
+            fz_rethrow(ctx);
+        return true;
+    });
+    return id;
+}
+
+bool MuDocument::setStampRect(int index, int id, QRectF rect)
+{
+    if (rect.isEmpty())
+        return false;
+    const fz_rect box = fzRect(rect, origin(index));
+    return editAnnotation(index, id, "Resize", [&](fz_context *ctx, pdf_annot *annot) {
+        if (pdf_annot_type(ctx, annot) == PDF_ANNOT_STAMP)
+            pdf_set_annot_rect(ctx, annot, box);
     });
 }
 

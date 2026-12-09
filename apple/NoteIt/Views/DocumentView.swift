@@ -150,6 +150,7 @@ struct DocumentView: View {
             SidebarView(editor: editor) { editor.showsSidebar = false }
                 .presentationDetents([.medium, .large])
         }
+        .modifier(StampSheets(editor: editor))
         .sheet(isPresented: $editor.showsDocumentInfo) {
             NavigationStack {
                 DocumentInfoView(editor: editor)

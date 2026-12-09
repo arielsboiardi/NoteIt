@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Effects
 import QtQuick.Shapes
 import NoteIt
@@ -45,7 +46,11 @@ ListView {
     /// Tools that draw on the page rather than select text.
     readonly property bool drawTool: tool === "ink" || tool === "area" || tool === "note"
     readonly property bool textTool: tool === "text"
-    readonly property bool annotating: markupTool || drawTool || textTool
+    /// The Signature and Stamp tools: a click places one, a drag sizes it.
+    readonly property bool stampTool: tool === "signature" || tool === "stamp"
+    readonly property bool annotating: markupTool || drawTool || textTool || stampTool
+    /// Clicks on form fields fill them in, except with the tools that draw or place.
+    readonly property bool fillsForms: !drawTool && !stampTool
     /// True while a drag is selecting text.
     property bool selectingText: false
 
@@ -89,7 +94,8 @@ ListView {
     /// (x, y): with that tool a click on one selects it instead of drawing, as markup
     /// tools do. (A drag still draws, over it if need be.)
     function ownAnnotationAt(annotations, x, y) {
-        const kind = tool === "ink" || tool === "area" || tool === "note" || tool === "text" ? tool : ""
+        const kind = tool === "ink" || tool === "area" || tool === "note" || tool === "text" ? tool
+                   : stampTool ? "stamp" : ""
         return kind ? annotationAt(annotations.filter(a => a.kind === kind), x, y) : null
     }
     function isLine(a) { return !!a && a.kind === "ink" && !!a.linePoints && a.linePoints.length >= 2 }
@@ -224,6 +230,9 @@ ListView {
         readonly property var annotations: view.document.status === PdfDocument.Ready && view.document.revision >= 0
                                            ? view.document.annotations(page) : []
         /// The selected annotation, when it is on this page.
+        /// The page's form fields (see PdfDocument.fields).
+        readonly property var fields: view.document.status === PdfDocument.Ready && view.document.revision >= 0
+            ? view.document.fields(page) : []
         readonly property var selected: view.selectedAnnotation && view.selectedAnnotation.page === page
                                         ? view.selectedItem : null
         /// `selected` as it is drawn: while its range is dragged, with the new lines.
@@ -488,6 +497,28 @@ ListView {
                           : Math.max(1, pointer.drawStyle.width * view.zoom)
         }
 
+        // The stamp or signature being placed, in the box it will fill.
+        Image {
+            objectName: "stampPreview"
+            visible: pointer.stampPress !== null && pointer.stampRect.width > 0
+            x: pointer.stampRect.x * view.zoom
+            y: pointer.stampRect.y * view.zoom
+            width: pointer.stampRect.width * view.zoom
+            height: pointer.stampRect.height * view.zoom
+            opacity: 0.75
+            fillMode: Image.PreserveAspectFit
+            source: pointer.stampPress ? "image://stamps/" + encodeURIComponent(pointer.stampPress.choice) + "?" + StampLibrary.revision : ""
+            sourceSize.height: Math.min(512, Math.max(16, Math.round(height * 1.5)))
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -2
+                color: "transparent"
+                border.color: Theme.accent
+                border.width: 1
+                radius: 2
+            }
+        }
+
         // The box being dragged out with the text tool: its width.
         Shape {
             anchors.fill: parent
@@ -517,7 +548,7 @@ ListView {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             cursorShape: dragCursor >= 0 ? dragCursor
                        : hoverCursor >= 0 ? hoverCursor
-                       : view.drawTool ? Qt.CrossCursor
+                       : view.drawTool || view.stampTool ? Qt.CrossCursor
                        : view.textTool ? Qt.IBeamCursor
                        : (overLink >= 0 || overAnnotation) && !selecting ? Qt.PointingHandCursor
                        : selecting || (overText && (!view.handTool || view.handSelectsText)) ? Qt.IBeamCursor
@@ -563,6 +594,10 @@ ListView {
             /// it's released: a click places a box growing with its text, a drag one as
             /// wide as the drag (`textRect`).
             property var textPress: null
+            /// With the Signature or Stamp tool, a press off any stamp: { x, y, choice, size }
+            /// (page points; the size it has by default), and the box it would fill.
+            property var stampPress: null
+            property rect stampRect
             property rect textRect
             /// The line being drawn as it would be added now, as polylines to draw: the curve,
             /// then its arrowheads.
@@ -722,7 +757,7 @@ ListView {
                 if ((view.tool === "select" || view.drawsLines) && isOverLineHandle(x, y))
                     return Qt.OpenHandCursor
                 const selected = pageView.selected
-                if (selected && (view.tool === "select" || view.tool === "area" || view.tool === "text")) {
+                if (selected && (view.tool === "select" || view.tool === "area" || view.tool === "text" || view.stampTool)) {
                     const handle = view.resizeHandleAt(selected, x, y)
                     if (handle)
                         return handle.cursor
@@ -800,6 +835,8 @@ ListView {
                     if (a.kind === "text") {
                         // A width: the text wraps to it, the height follows.
                         doc.setTextBoxWidth(pageView.page, a.id, r.x, r.width)
+                    } else if (a.kind === "stamp") {
+                        doc.setStampRect(pageView.page, a.id, r)
                     } else {
                         const w = a.lineWidth
                         doc.setAreaRect(pageView.page, a.id, Qt.rect(r.x + w / 2, r.y + w / 2, r.width - w, r.height - w))
@@ -882,6 +919,10 @@ ListView {
                                        Math.abs(p.x - textPress.x), Math.abs(p.y - textPress.y))
                     return
                 }
+                if (stampPress) {
+                    stampRect = view.stampBox(stampPress, clamped(x, y), pageView.points)
+                    return
+                }
                 if (drawingArea) {
                     const p = clamped(x, y)
                     areaRect = Qt.rect(Math.min(p.x, areaStart.x), Math.min(p.y, areaStart.y),
@@ -920,6 +961,7 @@ ListView {
                 // in a text box.
                 view.closeNote()
                 view.endTextEdit(false)
+                view.endFieldEdit(true)
 
                 // With the Line stroke: points of a line, and of the selected Line.
                 if (view.drawsLines) {
@@ -931,7 +973,7 @@ ListView {
 
                 // The selected annotation's grips and handles, with the tools that show them.
                 const selected = pageView.selected
-                if (selected && (view.tool === "select" || view.tool === "area" || view.tool === "text")) {
+                if (selected && (view.tool === "select" || view.tool === "area" || view.tool === "text" || view.stampTool)) {
                     const handle = view.resizeHandleAt(selected, x, y)
                     if (handle) {
                         startDrag("resize", selected, x, y, { handle: handle })
@@ -981,6 +1023,33 @@ ListView {
                     view.select(pageView.page, id)
                     if (id > 0)
                         view.editNote(pageView.page, id, true)
+                    return
+                }
+
+                if (view.stampTool) {
+                    // On a stamp: selects it, and moves it with a drag. Elsewhere: places
+                    // one, as big as dragged (see finishStampPress).
+                    view.selection.clear()
+                    const stamp = view.ownAnnotationAt(pageView.annotations, x, y)
+                    if (stamp) {
+                        view.select(pageView.page, stamp.id)
+                        startDrag("move", stamp, x, y)
+                        return
+                    }
+                    view.selectedAnnotation = null
+                    const choice = view.stampChoice
+                    if (choice === "") {
+                        // No signature yet: make one, then place it here.
+                        const page = pageView.page, at = clamped(x, y), points = pageView.points
+                        view.createStamp("signature", made => {
+                            const size = StampLibrary.naturalSize(made)
+                            view.placeStamp(page, view.stampBox({ x: at.x, y: at.y, size: size }, at, points), made)
+                        })
+                        return
+                    }
+                    stampPress = { x: clamped(x, y).x, y: clamped(x, y).y, choice: choice,
+                                   size: StampLibrary.naturalSize(choice) }
+                    stampRect = view.stampBox(stampPress, clamped(x, y), pageView.points)
                     return
                 }
 
@@ -1071,6 +1140,10 @@ ListView {
                     finishTextPress(true)
                     return
                 }
+                if (stampPress) {
+                    finishStampPress(true)
+                    return
+                }
                 // A click (not a drag) with the Pen or Area tool on one of its own kind
                 // selects it instead of drawing.
                 const own = drawPress && drawPress.item
@@ -1102,6 +1175,7 @@ ListView {
             onCanceled: {
                 drawPress = null
                 finishTextPress(false)
+                finishStampPress(false)
                 if (drag)
                     finishDrag()
                 finishDrawing(false)
@@ -1136,6 +1210,16 @@ ListView {
                 }
             }
 
+            /// Ends a Signature or Stamp tool press: with `place`, puts it in the box shown.
+            function finishStampPress(place) {
+                const press = stampPress
+                const rect = Qt.rect(stampRect.x, stampRect.y, stampRect.width, stampRect.height)
+                stampPress = null
+                stampRect = Qt.rect(0, 0, 0, 0)
+                if (place && press)
+                    view.placeStamp(pageView.page, rect, press.choice)
+            }
+
             /// Adds what the pen or the area tool drew to the page (or drops it).
             function finishDrawing(keep) {
                 if (keep && inkPoints.length > 1)
@@ -1151,6 +1235,37 @@ ListView {
                 inkPoints = []
                 drawingArea = false
                 areaRect = Qt.rect(0, 0, 0, 0)
+            }
+        }
+
+        // Form fields, over the page: a click fills one in (see pressField). A faint tint
+        // shows where they are, stronger under the pointer.
+        Repeater {
+            model: view.fillsForms ? pageView.fields : []
+            MouseArea {
+                id: fieldArea
+                required property var modelData
+                readonly property var field: modelData
+                objectName: "field-" + field.name
+                visible: !field.readOnly && field.type !== "button" && !(field.type === "signature" && field.signed)
+                x: field.x * view.zoom
+                y: field.y * view.zoom
+                width: field.width * view.zoom
+                height: field.height * view.zoom
+                hoverEnabled: true
+                cursorShape: field.type === "text" ? Qt.IBeamCursor : Qt.PointingHandCursor
+                Rectangle {
+                    anchors.fill: parent
+                    color: Theme.accent
+                    opacity: fieldArea.containsMouse ? 0.16 : 0.06
+                    radius: fieldArea.field.type === "radio" ? Math.min(width, height) / 2 : 1
+                }
+                onClicked: {
+                    // Later: what it does redraws the page, and this with it.
+                    const page = pageView.page, field = fieldArea.field
+                    const under = fieldArea.mapToItem(view, 0, fieldArea.height)
+                    Qt.callLater(() => view.pressField(page, field, under))
+                }
             }
         }
 
@@ -1434,7 +1549,9 @@ ListView {
 
     function isMarkup(a) { return a.kind === "highlight" || a.kind === "underline" || a.kind === "strikeout" }
     /// Notes, drawings, areas and text boxes move; marks stay on their text.
-    function isMovable(a) { return a.kind === "note" || a.kind === "ink" || a.kind === "area" || a.kind === "text" }
+    function isMovable(a) {
+        return a.kind === "note" || a.kind === "ink" || a.kind === "area" || a.kind === "text" || a.kind === "stamp"
+    }
     function displayName(a) {
         switch (a.kind) {
         case "highlight": return qsTr("Highlight")
@@ -1444,6 +1561,7 @@ ListView {
         case "ink": return isLine(a) ? qsTr("Line") : qsTr("Drawing")
         case "area": return qsTr("Area")
         case "text": return qsTr("Text Box")
+        case "stamp": return a.stampKind === "Signature" ? qsTr("Signature") : qsTr("Stamp")
         }
         return qsTr("Annotation")
     }
@@ -1516,7 +1634,8 @@ ListView {
     /// The grips annotation `a` has: an area's eight; a text box's left and right ones,
     /// which set its width (its height follows its text).
     function handlesOf(a) {
-        return a.kind === "area" ? resizeHandles : a.kind === "text" ? resizeHandles.filter(h => h.y === 0) : []
+        return a.kind === "area" ? resizeHandles : a.kind === "text" ? resizeHandles.filter(h => h.y === 0)
+             : a.kind === "stamp" ? resizeHandles.filter(h => h.x !== 0 && h.y !== 0) : []
     }
 
     /// The grip of area or text box `a` at page point (x, y), or null.
@@ -1529,6 +1648,16 @@ ListView {
     /// Area `a`'s outer rectangle with grip `h`'s sides moved by (dx, dy). Sides stop a
     /// little apart (they don't cross over) and stay on the page.
     function resized(a, h, dx, dy, page) {
+        if (a.kind === "stamp") {
+            // From a corner, keeping its proportions; the opposite corner stays.
+            const ax = h.x < 0 ? a.x + a.width : a.x, ay = h.y < 0 ? a.y + a.height : a.y
+            let scale = Math.max((a.width + h.x * dx) / a.width, (a.height + h.y * dy) / a.height)
+            scale = Math.max(scale, 8 / Math.min(a.width, a.height))
+            scale = Math.min(scale, (h.x < 0 ? ax : page.width - ax) / a.width,
+                             (h.y < 0 ? ay : page.height - ay) / a.height)
+            const w = a.width * scale, hh = a.height * scale
+            return Qt.rect(h.x < 0 ? ax - w : ax, h.y < 0 ? ay - hh : ay, w, hh)
+        }
         const minimum = a.kind === "text" ? Math.max(a.textStyle.size * 1.5, 12) : 4 + a.lineWidth * 2
         let left = a.x, right = a.x + a.width, top = a.y, bottom = a.y + a.height
         if (h.x < 0) left = Math.min(Math.max(left + dx, 0), right - minimum)
@@ -1612,7 +1741,9 @@ ListView {
             ? (view.viewPoint(page, item.x, item.y) || Qt.point(-1000, -1000))
             : Qt.point(-1000, -1000)
         readonly property bool hasNote: item !== null && item.contents.trim() !== ""
-        readonly property var colours: Theme.colorsFor(item ? item.kind : "")
+        readonly property bool isStamp: item !== null && item.kind === "stamp"
+        // Stamps and signatures keep their own colours.
+        readonly property var colours: isStamp ? [] : Theme.colorsFor(item ? item.kind : "")
         /// Marks and notes: their opacity is part of their colour.
         readonly property bool colourHasOpacity: item !== null && !view.usesLineWidth(item) && item.kind !== "text"
         readonly property bool presetColour: item !== null && (!colourHasOpacity || item.opacity >= 0.999)
@@ -1654,6 +1785,7 @@ ListView {
         }
         ColorWell {
             objectName: "annotationCustomColour"
+            visible: !annotationBar.isStamp
             anchors.verticalCenter: parent.verticalCenter
             size: 15
             allowsOpacity: annotationBar.colourHasOpacity
@@ -1664,7 +1796,10 @@ ListView {
                 : "transparent"
             onChosen: color => view.colourSelected(color)
         }
-        Rectangle { width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
+        Rectangle {
+            visible: !annotationBar.isStamp
+            width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator
+        }
         ChromeButton {
             objectName: "annotationNote"
             // A sticky note is its note: it opens with a click; a text box's text is its own.
@@ -1909,6 +2044,321 @@ ListView {
             id: lines
             document: input.textDocument
             lineHeight: textEditor.metrics.lineHeight * textEditor.zoom
+        }
+    }
+
+    // ---- Signatures and stamps --------------------------------------------------------
+    // The Signature and Stamp tools place what their ▾ picked (StampLibrary choices): a
+    // click places it at its usual size, centred there; a drag sizes it, keeping its
+    // proportions. A click on an empty signature field signs it. As in the Apple app.
+
+    /// What the Signature tool places: the one picked, else the first saved; "" if none.
+    readonly property string signatureChoice: {
+        const signatures = StampLibrary.signatures
+        if (signatures.some(s => s.id === AppSettings.activeSignature))
+            return AppSettings.activeSignature
+        return signatures.length > 0 ? signatures[0].id : ""
+    }
+    readonly property string stampChoice: tool === "signature" ? signatureChoice
+        : (StampLibrary.revision >= 0 && StampLibrary.exists(AppSettings.activeStamp)) ? AppSettings.activeStamp
+        : "standard:Approved"
+
+    /// Makes a new signature ("signature"), text stamp ("text") or image stamp ("image"),
+    /// which the tool then places; `then` gets a new signature's choice.
+    function createStamp(what, then) {
+        if (what === "signature") {
+            signatureDialog.show(choice => {
+                AppSettings.activeSignature = choice
+                if (then)
+                    then(choice)
+            })
+        } else if (what === "text") {
+            textStampDialog.show(choice => AppSettings.activeStamp = choice)
+        } else {
+            imageStampDialog.open()
+        }
+    }
+
+    /// The box a stamp press at `press` ({ x, y, size }) fills with the pointer at `p`:
+    /// a click (pointer still near) its usual size centred there; a drag from the press
+    /// to the pointer, keeping its proportions. Kept on the page.
+    function stampBox(press, p, page) {
+        const size = press.size
+        if (!size || size.width <= 0 || size.height <= 0)
+            return Qt.rect(press.x, press.y, 0, 0)
+        const dx = p.x - press.x, dy = p.y - press.y
+        let w, h, x, y
+        if (Math.hypot(dx, dy) * zoom < 6) {
+            const fit = Math.min(1, page.width / size.width, page.height / size.height)
+            w = size.width * fit
+            h = size.height * fit
+            x = press.x - w / 2
+            y = press.y - h / 2
+        } else {
+            let scale = Math.max(Math.abs(dx) / size.width, Math.abs(dy) / size.height)
+            scale = Math.min(scale, (dx < 0 ? press.x : page.width - press.x) / size.width,
+                             (dy < 0 ? press.y : page.height - press.y) / size.height)
+            w = size.width * scale
+            h = size.height * scale
+            x = dx < 0 ? press.x - w : press.x
+            y = dy < 0 ? press.y - h : press.y
+        }
+        return Qt.rect(Math.max(0, Math.min(page.width - w, x)), Math.max(0, Math.min(page.height - h, y)), w, h)
+    }
+
+    /// Puts `choice` on page `page` in `rect` and selects it.
+    function placeStamp(page, rect, choice) {
+        if (rect.width < 2 || rect.height < 2)
+            return 0
+        const id = document.addStamp(page, rect, choice)
+        if (id > 0)
+            select(page, id)
+        return id
+    }
+
+    /// Signs signature field `field` with `choice`: as big as fits in it, centred.
+    function signField(page, field, choice) {
+        const size = StampLibrary.naturalSize(choice)
+        if (size.width <= 0 || size.height <= 0)
+            return
+        const scale = Math.min(field.width / size.width, field.height / size.height)
+        const w = size.width * scale, h = size.height * scale
+        placeStamp(page, Qt.rect(field.x + (field.width - w) / 2, field.y + (field.height - h) / 2, w, h), choice)
+    }
+
+    SignatureDialog { id: signatureDialog; objectName: "signatureDialog" }
+    TextStampDialog { id: textStampDialog; objectName: "textStampDialog" }
+    FileDialog {
+        id: imageStampDialog
+        title: qsTr("Choose an Image for the Stamp")
+        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff)")]
+        fileMode: FileDialog.OpenFile
+        onAccepted: {
+            const choice = StampLibrary.addImageStamp(selectedFile)
+            if (choice !== "")
+                AppSettings.activeStamp = choice
+        }
+    }
+
+    // ---- Form fields ----------------------------------------------------------------
+    // A click on a field fills it in: a text field is typed in (an editor over it; Tab
+    // and Shift+Tab go to the next and previous ones, Return or a click elsewhere keeps
+    // what was typed, Esc drops it), a checkbox or radio button turns on or off, a combo
+    // box or list shows its options, an empty signature field offers the saved signatures.
+    // Each change is one undo step. Fields aren't added or removed.
+
+    /// The text field being typed in: { page, field (as PdfDocument.fields has it) }, or null.
+    property var fieldEdit: null
+
+    /// What a click on `field` of page `page` does; `under` is the view point under it.
+    function pressField(page, field, under) {
+        endFieldEdit(true)
+        forceActiveFocus()
+        closeNote()
+        endTextEdit(false)
+        selectedAnnotation = null
+        selection.clear()
+        switch (field.type) {
+        case "text":
+            beginFieldEdit(page, field)
+            break
+        case "checkbox":
+        case "radio":
+            document.toggleField(page, field.id)
+            break
+        case "combo":
+        case "list":
+            fieldMenu.field = { page: page, field: field }
+            fieldMenu.popup(view, under.x, under.y + 2)
+            break
+        case "signature":
+            if (StampLibrary.signatures.length === 0) {
+                createStamp("signature", choice => signField(page, field, choice))
+            } else {
+                fieldSignatureMenu.field = { page: page, field: field }
+                fieldSignatureMenu.popup(view, under.x, under.y + 2)
+            }
+            break
+        }
+    }
+
+    function beginFieldEdit(page, field) {
+        endFieldEdit(true)
+        fieldEdit = { page: page, field: field }
+        fieldEditor.start(field.value)
+    }
+
+    /// Stops typing in a field: `commit` keeps the text (one undo step).
+    function endFieldEdit(commit) {
+        const edit = fieldEdit
+        if (!edit)
+            return
+        const text = fieldEditor.text()
+        fieldEdit = null
+        fieldEditor.stop()
+        if (commit && text !== edit.field.value)
+            document.setFieldValue(edit.page, edit.field.id, text)
+        forceActiveFocus()
+    }
+
+    /// Tab and Shift+Tab: the next or previous text field, on any page.
+    function moveFieldEdit(forward) {
+        const edit = fieldEdit
+        if (!edit)
+            return
+        endFieldEdit(true)
+        const order = document.textFieldOrder()
+        if (order.length === 0)
+            return
+        let index = order.findIndex(f => f.page === edit.page && f.id === edit.field.id)
+        if (index < 0)
+            index = forward ? -1 : 0
+        const next = order[(index + (forward ? 1 : -1) + order.length) % order.length]
+        const field = document.fields(next.page).find(f => f.id === next.id)
+        if (!field)
+            return
+        const at = viewPoint(next.page, field.x, field.y)
+        if (!at || at.y < chromeInset || at.y + field.height * zoom > height)
+            goTo(next.page, Math.max(0, field.y - 60))
+        Qt.callLater(() => beginFieldEdit(next.page, field))
+    }
+
+    Menu {
+        id: fieldMenu
+        objectName: "fieldMenu"
+        property var field: null
+        Repeater {
+            model: fieldMenu.field ? fieldMenu.field.field.options : []
+            MenuItem {
+                required property string modelData
+                text: modelData
+                checkable: true
+                checked: fieldMenu.field !== null && fieldMenu.field.field.value === modelData
+                onTriggered: {
+                    const f = fieldMenu.field
+                    view.document.setFieldValue(f.page, f.field.id, modelData)
+                }
+            }
+        }
+    }
+
+    StampMenu {
+        id: fieldSignatureMenu
+        objectName: "fieldSignatureMenu"
+        property var field: null
+        kind: "signature"
+        onChosen: choice => {
+            const f = field
+            AppSettings.activeSignature = choice
+            view.signField(f.page, f.field, choice)
+        }
+        onCreate: {
+            const f = field
+            view.createStamp("signature", choice => view.signField(f.page, f.field, choice))
+        }
+    }
+
+    Item {
+        id: fieldEditor
+        objectName: "fieldEditor"
+        parent: view
+        z: 8
+        readonly property var edit: view.fieldEdit
+        readonly property var field: edit ? edit.field : null
+        readonly property bool multiline: field !== null && field.multiline
+        readonly property point at: edit ? (view.viewPoint(edit.page, field.x, field.y) || Qt.point(-10000, -10000))
+                                         : Qt.point(-10000, -10000)
+        /// The text size: the field's, or one that fits its height (as auto-sized fields draw).
+        readonly property real fontSize: !field ? 12 : field.fontSize > 0 ? field.fontSize
+            : multiline ? 12 : Math.max(6, Math.min(field.height * 0.7, 24))
+
+        visible: edit !== null
+        x: at.x
+        y: at.y
+        width: field ? field.width * view.zoom : 0
+        height: field ? field.height * view.zoom : 0
+
+        function start(text) {
+            const input = multiline ? area : line
+            input.text = text
+            input.cursorPosition = input.length
+            input.forceActiveFocus()
+        }
+        function text() { return multiline ? area.text : line.text }
+        function stop() {
+            line.focus = false
+            area.focus = false
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -2
+            color: "white"
+            border.color: Theme.accent
+            border.width: 2
+            radius: 2
+        }
+        TextInput {
+            id: line
+            objectName: "fieldEditorLine"
+            visible: !fieldEditor.multiline
+            anchors.fill: parent
+            leftPadding: 2 * view.zoom
+            rightPadding: 2 * view.zoom
+            verticalAlignment: TextInput.AlignVCenter
+            horizontalAlignment: !fieldEditor.field || fieldEditor.field.align === 0 ? TextInput.AlignLeft
+                                 : fieldEditor.field.align === 1 ? TextInput.AlignHCenter : TextInput.AlignRight
+            font.family: "Helvetica"
+            font.pixelSize: Math.max(1, fieldEditor.fontSize * view.zoom)
+            maximumLength: fieldEditor.field && fieldEditor.field.maxLength > 0 ? fieldEditor.field.maxLength : 32767
+            color: "black"
+            clip: true
+            selectByMouse: true
+            selectionColor: Theme.textSelection
+            selectedTextColor: "black"
+            onAccepted: view.endFieldEdit(true)
+            Keys.onEscapePressed: view.endFieldEdit(false)
+            Keys.onTabPressed: view.moveFieldEdit(true)
+            Keys.onBacktabPressed: view.moveFieldEdit(false)
+        }
+        Flickable {
+            visible: fieldEditor.multiline
+            anchors.fill: parent
+            contentWidth: width
+            contentHeight: area.implicitHeight
+            clip: true
+            interactive: false
+            TextEdit {
+                id: area
+                objectName: "fieldEditorArea"
+                width: parent.width
+                padding: 2 * view.zoom
+                wrapMode: TextEdit.Wrap
+                font.family: "Helvetica"
+                font.pixelSize: Math.max(1, fieldEditor.fontSize * view.zoom)
+                color: "black"
+                selectByMouse: true
+                selectionColor: Theme.textSelection
+                selectedTextColor: "black"
+                onCursorRectangleChanged: {
+                    const f = parent.parent
+                    if (cursorRectangle.y < f.contentY)
+                        f.contentY = cursorRectangle.y
+                    else if (cursorRectangle.y + cursorRectangle.height > f.contentY + f.height)
+                        f.contentY = cursorRectangle.y + cursorRectangle.height - f.height
+                }
+                Keys.onEscapePressed: view.endFieldEdit(false)
+                Keys.onTabPressed: view.moveFieldEdit(true)
+                Keys.onBacktabPressed: view.moveFieldEdit(false)
+                Keys.onPressed: event => {
+                    // Ctrl+Return (⌘Return) stops typing; Return starts a new line.
+                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                            && (event.modifiers & Qt.ControlModifier)) {
+                        view.endFieldEdit(true)
+                        event.accepted = true
+                    }
+                }
+            }
         }
     }
 
@@ -2322,6 +2772,13 @@ ListView {
         const maxY = Math.max(minY, originY + contentHeight + bottomMargin - height)
         contentY = Math.max(minY, Math.min(maxY, item.y + offset - chromeInset - 8))
         currentPageFallback = page
+    }
+
+    /// Where the reading is: the page and the point on it just below the toolbar, as
+    /// goTo takes them.
+    function readingPosition() {
+        const point = pagePoint(Qt.point(width / 2, chromeInset + 8))
+        return point ? { page: point.page, y: Math.max(0, point.y) } : { page: currentPage, y: 0 }
     }
 
     function fitWidthZoom() {

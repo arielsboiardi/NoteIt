@@ -53,6 +53,7 @@ private slots:
     // Interface
     void interfaceShowsHomeThenDocument();
     void outlineClickJumps();
+    void reopensWhereItWasRead();
     void searchFromKeyboard();
     void modeAndToolSwitching();
     void pageColours();
@@ -344,6 +345,30 @@ void WorkspaceTest::outlineClickJumps()
     document->outline()->toggle(0);
     QMetaObject::invokeMethod(view(), "goTo", Q_ARG(QVariant, 1), Q_ARG(QVariant, 292.0));
     QTRY_COMPARE(view()->property("currentPage").toInt(), 1);
+}
+
+void WorkspaceTest::reopensWhereItWasRead()
+{
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QTRY_VERIFY(pane()->property("positionShown").toBool());
+    QCOMPARE(view()->property("currentPage").toInt(), 0); // never read: from the start
+
+    // Read down to page 6; once the scrolling settles, the position is kept.
+    QMetaObject::invokeMethod(view(), "goTo", Q_ARG(QVariant, 5), Q_ARG(QVariant, 300.0));
+    QTRY_VERIFY_WITH_TIMEOUT(QSettings().contains(QStringLiteral("readingPositions")), 3000);
+
+    // Opened again, it is back on page 6, with the same point under the toolbar.
+    m_engine.reset();
+    m_window = nullptr;
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("positionShown").toBool());
+    QTRY_COMPARE(view()->property("currentPage").toInt(), 5);
+    QVariant position;
+    QMetaObject::invokeMethod(view(), "readingPosition", Q_RETURN_ARG(QVariant, position));
+    const QVariantMap map = position.toMap();
+    QCOMPARE(map.value(QStringLiteral("page")).toInt(), 5);
+    QVERIFY2(qAbs(map.value(QStringLiteral("y")).toDouble() - 300) < 2, qPrintable(map.value(QStringLiteral("y")).toString()));
 }
 
 void WorkspaceTest::searchFromKeyboard()

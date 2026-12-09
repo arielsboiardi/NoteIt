@@ -88,7 +88,7 @@ extension PDFAnnotation {
     /// Annotation kinds the user creates and manages (as opposed to links and form fields).
     static let userEditableSubtypes: Set<String> = [
         "Highlight", "Underline", "StrikeOut", "Squiggly",
-        "Text", "FreeText", "Ink", "Square", "Circle", "Line",
+        "Text", "FreeText", "Ink", "Square", "Circle", "Line", "Stamp",
     ]
 
     var isUserAnnotation: Bool { Self.userEditableSubtypes.contains(subtypeName) }
@@ -350,6 +350,7 @@ extension PDFAnnotation {
         case "Square": "Area"
         case "Circle": "Oval"
         case "Line": "Line"
+        case "Stamp": isSignature ? "Signature" : "Stamp"
         default: subtypeName
         }
     }
@@ -364,6 +365,7 @@ extension PDFAnnotation {
         case "Ink": isSpline ? PenStroke.line.systemImage : "scribble"
         case "Line": PenStroke.line.systemImage
         case "Square": "rectangle.dashed"
+        case "Stamp": isSignature ? "signature" : "seal"
         default: "pencil"
         }
     }

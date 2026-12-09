@@ -268,6 +268,20 @@ private struct AnnotateTools: View {
                             }
                         }
                     }
+                } else if tool == .signature {
+                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
+                                    help: "\(help(for: tool)): click to place your signature") {
+                        editor.toggle(tool)
+                    } menu: {
+                        SignatureMenu(editor: editor)
+                    }
+                } else if tool == .stamp {
+                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
+                                    help: "\(help(for: tool)): click to place a stamp") {
+                        editor.toggle(tool)
+                    } menu: {
+                        StampMenu(editor: editor)
+                    }
                 } else {
                     // The Area tool shows whether it draws an outline, a fill or both.
                     let image = tool == .area ? editor.style(for: .area).areaSystemImage : tool.systemImage
@@ -278,6 +292,8 @@ private struct AnnotateTools: View {
             }
 
             let target = FormatTarget(editor: editor)
+            // Stamps and signatures keep their own colours.
+            if !(target.annotation?.isStamp ?? editor.tool.placesStamps) {
             Button { showsColour.toggle() } label: {
                 Circle()
                     .fill(Color(ColourPopover.colour(of: target, editor: editor).withAlphaComponent(1)))
@@ -289,6 +305,7 @@ private struct AnnotateTools: View {
             .help("Colour")
             .dropDown(isPresented: $showsColour) {
                 ColourPopover(editor: editor)
+            }
             }
         }
     }

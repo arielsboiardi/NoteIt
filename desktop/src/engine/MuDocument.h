@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QDateTime>
 #include <QImage>
+#include <QPainterPath>
 #include <QList>
 #include <QtNumeric>
 #include <QMutex>
@@ -11,6 +12,7 @@
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <list>
@@ -133,7 +135,7 @@ public:
     // Standard PDF annotations, as the Apple app writes them (see AnnotationFactory.swift).
     // Every change is one undo step; changes are saved with save().
 
-    enum class AnnotationKind { Highlight, Underline, StrikeOut, Note, Ink, Area, TextBox, Other };
+    enum class AnnotationKind { Highlight, Underline, StrikeOut, Note, Ink, Area, TextBox, Stamp, Other };
     /// How a line is drawn: dashes in proportion to its width (/BS /D), as in the Apple app.
     enum class LineDash { Solid, Dashed, Dotted };
 
@@ -188,7 +190,57 @@ public:
         bool growsWithText = false;
         QDateTime modified;
         bool hidden = false;           ///< left out of the page's drawing
+        /// A stamp's /NoteItStamp: "Signature", "Text", "Image" or a standard stamp's
+        /// name (see "Stamps" in MuDocument.cpp); empty for stamps from other apps.
+        QString stampKind;
     };
+
+    /// A stamp's or signature's picture, in its own space (points, y down, from the
+    /// top-left of a box `size` big): filled shapes (text as outlines), stroked lines
+    /// and an image, in that order under one another.
+    struct StampDrawing
+    {
+        QString kind;          ///< written as /NoteItStamp
+        QString standardName;  ///< a standard stamp's /Name, e.g. "Approved"
+        QSizeF size;
+        QPainterPath fill;
+        QPainterPath stroke;
+        qreal strokeWidth = 1;
+        QColor color = Qt::black;
+        QImage image;          ///< drawn over the whole box
+    };
+
+    // ---- Form fields ----
+    enum class FieldType { Text, Checkbox, Radio, Combo, List, Signature, Button };
+    /// A form field's widget (one of possibly several of the same field).
+    struct Field
+    {
+        int id = 0;            ///< the widget's PDF object number
+        FieldType type = FieldType::Text;
+        QString name;          ///< the field's full name
+        QRectF rect;
+        QString value;         ///< a text or choice field's value
+        bool on = false;       ///< a checkbox or radio button that is on
+        bool readOnly = false;
+        bool multiline = false;
+        int maxLength = 0;     ///< 0: no limit
+        QStringList options;   ///< a choice field's
+        qreal fontSize = 0;    ///< 0: fits the field
+        int align = 0;         ///< 0 left, 1 centre, 2 right
+        bool signedField = false; ///< a signature field that is already signed
+    };
+    /// The page's form field widgets, hidden ones left out.
+    QList<Field> fields(int index) const;
+    /// Sets a text or choice field's value (every widget of the field shows it).
+    bool setFieldValue(int index, int id, const QString &value);
+    /// Ticks or unticks a checkbox, or turns a radio button on (the others of its group off).
+    bool toggleField(int index, int id);
+
+    /// A stamp or signature in `rect` (page coordinates), drawn from `drawing`, which
+    /// is scaled to fill it. Returns its id, or 0.
+    int addStamp(int index, QRectF rect, const StampDrawing &drawing);
+    /// Moves and sizes a stamp: its picture is scaled to the new rectangle.
+    bool setStampRect(int index, int id, QRectF rect);
 
     /// Whether annotations can be added (PDFs only, not other formats MuPDF opens).
     bool canAnnotate() const;

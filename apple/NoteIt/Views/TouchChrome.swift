@@ -224,6 +224,19 @@ struct AnnotatePalette: View {
 
             PaletteDivider()
 
+            if styledTool.placesStamps {
+                // Which signature or stamp a tap places.
+                DropMenuButton(help: styledTool == .signature ? "Signatures" : "Stamps") {
+                    HStack(spacing: 4) {
+                        Text(styledTool == .signature ? "Signatures" : "Stamps")
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                    }
+                    .font(.system(size: 15))
+                    .frame(height: 40)
+                } content: {
+                    if styledTool == .signature { SignatureMenu(editor: editor) } else { StampMenu(editor: editor) }
+                }
+            } else {
             HStack(spacing: 4) {
                 ForEach(presets) { color in
                     Swatch(color: color.color, isSelected: selectedPreset?.id == color.id, title: color.title) {
@@ -233,6 +246,7 @@ struct AnnotatePalette: View {
                 OtherColourWell(selection: style.color, isSelected: selectedPreset == nil) { color in
                     updateStyle { $0.color = color }
                 }
+            }
             }
 
             if styledTool.usesWidth {

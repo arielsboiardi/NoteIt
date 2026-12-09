@@ -14,6 +14,9 @@ Row {
     /// The options, shown under the ▾.
     default property alias menuContent: menu.contentData
     readonly property alias menu: menu
+    /// A menu of its own to open instead (e.g. a StampMenu).
+    property Menu externalMenu: null
+    readonly property Menu shownMenu: externalMenu ? externalMenu : menu
 
     signal clicked()
 
@@ -34,14 +37,14 @@ Row {
         iconSize: 10
         foreground: Theme.secondaryText
         // Not over its own open menu.
-        tip: menu.visible ? "" : qsTr("Options")
+        tip: split.shownMenu.visible ? "" : qsTr("Options")
         background: Rectangle {
             implicitWidth: 13
             implicitHeight: 28
             radius: 5
-            color: chevron.pressed || menu.visible ? Theme.pressed : chevron.hovered ? Theme.hover : "transparent"
+            color: chevron.pressed || split.shownMenu.visible ? Theme.pressed : chevron.hovered ? Theme.hover : "transparent"
         }
-        onClicked: menu.popup(chevron, 0, chevron.height + 4)
+        onClicked: split.shownMenu.popup(chevron, 0, chevron.height + 4)
     }
 
     Menu {

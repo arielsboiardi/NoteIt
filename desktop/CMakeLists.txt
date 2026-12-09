@@ -127,6 +127,12 @@ qt_add_qml_module(noteit_core
         qml/PageRangeDialog.qml
         qml/ToggleSwitch.qml
         qml/PreferencesWindow.qml
+        qml/DialogButton.qml
+        qml/ColorChoice.qml
+        qml/StampMenuItem.qml
+        qml/StampMenu.qml
+        qml/SignatureDialog.qml
+        qml/TextStampDialog.qml
     SOURCES
         src/PdfDocument.h src/PdfDocument.cpp
         src/PageImageProvider.h src/PageImageProvider.cpp
@@ -141,6 +147,7 @@ qt_add_qml_module(noteit_core
         src/engine/TextLayout.h src/engine/TextLayout.cpp
         src/Workspace.h src/Workspace.cpp
         src/RecentFiles.h src/RecentFiles.cpp
+        src/ReadingPositions.h src/ReadingPositions.cpp
         src/OutlineModel.h src/OutlineModel.cpp
         src/SearchModel.h src/SearchModel.cpp
         src/IconProvider.h src/IconProvider.cpp
@@ -148,6 +155,7 @@ qt_add_qml_module(noteit_core
         src/Platform.h src/Platform.cpp
         src/WindowFrame.h src/WindowFrame.cpp
         src/Printing.h src/Printing.cpp
+        src/Stamps.h src/Stamps.cpp
 )
 
 file(GLOB NOTEIT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS icons/*.svg)
@@ -198,7 +206,7 @@ option(NOTEIT_BUILD_TESTS "Build the tests" ON)
 if(NOTEIT_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    foreach(name selection workspace annotating)
+    foreach(name selection workspace annotating forms)
         qt_add_executable(tst_${name} tests/tst_${name}.cpp)
         target_link_libraries(tst_${name} PRIVATE noteit_core noteit_coreplugin Qt6::Test)
         target_compile_definitions(tst_${name} PRIVATE

@@ -32,6 +32,7 @@ jobs:
           mkdir dist
           cp artifacts/NoteIt-macOS/NoteIt-macOS.zip "dist/NoteIt-$TAG-macOS.zip"
           cp artifacts/NoteIt-x86_64.flatpak/NoteIt.flatpak "dist/NoteIt-$TAG-Linux-x86_64.flatpak"
+          cp artifacts/NoteIt-aarch64.flatpak/NoteIt.flatpak "dist/NoteIt-$TAG-Linux-aarch64.flatpak"
           mv artifacts/NoteIt-Windows artifacts/NoteIt
           (cd artifacts && zip -qr "../dist/NoteIt-$TAG-Windows-x64.zip" NoteIt)
           ls -l dist
@@ -47,8 +48,9 @@ jobs:
             time, open it, then allow it in System Settings ▸ Privacy & Security ▸ Open Anyway.
           - **Windows 10 or later (x64):** `NoteIt-…-Windows-x64.zip`. Unzip it and run
             `NoteIt\NoteIt.exe`. Not signed yet, so SmartScreen may ask: More info ▸ Run anyway.
-          - **Linux (x86_64):** `NoteIt-…-Linux-x86_64.flatpak`. Install it with
-            `flatpak install --user NoteIt-…-Linux-x86_64.flatpak` (it fetches the KDE
+          - **Linux:** `NoteIt-…-Linux-x86_64.flatpak` for Intel and AMD processors,
+            `NoteIt-…-Linux-aarch64.flatpak` for ARM ones (`uname -m` says which). Install it
+            with `flatpak install --user NoteIt-…-Linux-<arch>.flatpak` (it fetches the KDE
             runtime from Flathub).
           NOTES
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \

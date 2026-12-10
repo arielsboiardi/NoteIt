@@ -3820,6 +3820,28 @@ bool MuDocument::isModified() const
     return pdfDocument(MuContext::forThisThread(), m_doc) && undoPosition() != m_savedPosition;
 }
 
+namespace {
+// Writes the open document in full without disturbing its undo history.
+// pdf_write_document() ends by marking the incremental xref sections saved
+// (num_incremental_sections = 0), but the journal's undo and redo always swap
+// objects in the newest section: with none left, the next undo or redo first
+// makes a new, empty one and swaps there, so it changes nothing visible and
+// the one after it seems to undo two steps. Our edits stay in memory, so the
+// sections still hold them: keep the count, as MuPDF does when it reads a
+// journal back (pdf_deserialise_journal).
+void writeKeepingHistory(fz_context *ctx, pdf_document *pdf, fz_output *out,
+                         const pdf_write_options &options)
+{
+    const int sections = pdf->num_incremental_sections;
+    fz_try(ctx)
+        pdf_write_document(ctx, pdf, out, &options);
+    fz_always(ctx)
+        pdf->num_incremental_sections = sections;
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+} // namespace
+
 bool MuDocument::save(const QString &path, QString *error, bool markSaved)
 {
     QByteArray bytes;
@@ -3842,10 +3864,11 @@ bool MuDocument::save(const QString &path, QString *error, bool markSaved)
             pdf_write_options options = pdf_default_write_options;
             options.do_encrypt = PDF_ENCRYPT_KEEP;
             // Drop what edits left unused (replaced appearances, deleted annotations).
+            // Only 1: higher levels renumber objects, which the undo history refers to.
             options.do_garbage = 1;
             buffer = fz_new_buffer(ctx, 1 << 20);
             out = fz_new_output_with_buffer(ctx, buffer);
-            pdf_write_document(ctx, pdf, out, &options);
+            writeKeepingHistory(ctx, pdf, out, options);
             fz_close_output(ctx, out);
         }
         fz_always(ctx)
@@ -3906,7 +3929,7 @@ bool MuDocument::saveFlattened(const QString &path, QString *error, bool annotat
             options.do_encrypt = PDF_ENCRYPT_NONE;
             copy = fz_new_buffer(ctx, 1 << 20);
             out = fz_new_output_with_buffer(ctx, copy);
-            pdf_write_document(ctx, pdf, out, &options);
+            writeKeepingHistory(ctx, pdf, out, options);
             fz_close_output(ctx, out);
             fz_drop_output(ctx, out);
             out = nullptr;

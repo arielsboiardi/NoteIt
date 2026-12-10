@@ -276,6 +276,110 @@ final class FillSignTests: XCTestCase {
         }
     }
 
+    // MARK: - Form fields
+
+    /// A list box's chosen row is shown, saved and printed in the light selection grey,
+    /// also in Dark Mode: pages are paper, the viewer's page colours come from its filters.
+    func testListBoxRowIsDrawnAsOnPaperInDarkMode() throws {
+        StickyNoteDrawing.install()
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        let list = PDFAnnotation(bounds: CGRect(x: 150, y: 380, width: 150, height: 60), forType: .widget,
+                                 withProperties: nil)
+        list.widgetFieldType = .choice
+        list.isListChoice = true
+        list.choices = ["Red", "Green", "Blue", "Yellow"]
+        list.fieldName = "colour"
+        list.font = NSFont(name: "Helvetica", size: 12)
+        list.widgetStringValue = "Blue"
+        document.page(at: 0)?.addAnnotation(list)
+
+        var saved: Data?
+        var printed: Data?
+        var shown: UInt8 = 0
+        NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+            saved = ReplaceLinks.standardData(of: document)
+            printed = Printing.flattened(document)
+            shown = Self.listBand(drawing: { document.page(at: 0)?.draw(with: .mediaBox, to: $0) })
+        }
+        // Shown: PDFKit draws the field live.
+        XCTAssertEqual(Int(shown), 220, accuracy: 4)
+        // Saved: the field's appearance stream.
+        let appearance = try XCTUnwrap(Self.appearanceStream(of: "colour", in: try XCTUnwrap(saved)))
+        XCTAssertTrue(appearance.contains("0.8627451 0.8627451 0.8627451 sc"), appearance)
+        XCTAssertFalse(appearance.contains("0.2745098"), appearance)
+        // Printed: drawn into the page.
+        let page = try XCTUnwrap(CGPDFDocument(CGDataProvider(data: try XCTUnwrap(printed) as CFData)!)?.page(at: 1))
+        XCTAssertEqual(Int(Self.listBand(drawing: { $0.drawPDFPage(page) })), 220, accuracy: 4)
+    }
+
+    /// A signature field is signed once a signature covers its middle (then it isn't drawn,
+    /// and has no tint or "Sign here"); one beside it doesn't count.
+    func testSignatureOverAFieldSignsIt() throws {
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        let page = try XCTUnwrap(document.page(at: 0))
+        let field = PDFAnnotation(bounds: CGRect(x: 150, y: 200, width: 200, height: 50), forType: .widget,
+                                  withProperties: nil)
+        field.widgetFieldType = .signature
+        page.addAnnotation(field)
+        XCTAssertFalse(field.isSignedField)
+        let signature = Signature(strokes: [[CGPoint(x: 10, y: 10), CGPoint(x: 90, y: 30)]],
+                                  size: CGSize(width: 100, height: 40), color: .blue)
+        let beside = StampAnnotation(content: .signature(signature), bounds: CGRect(x: 400, y: 205, width: 100, height: 40))
+        page.addAnnotation(beside)
+        XCTAssertFalse(field.isSignedField)
+        page.addAnnotation(StampAnnotation(content: .signature(signature), bounds: CGRect(x: 200, y: 205, width: 100, height: 40)))
+        XCTAssertTrue(field.isSignedField)
+    }
+
+    /// The red of the list box's chosen row (its third, "Blue"), right of the text, or of
+    /// another point of the page, as `draw` draws the page.
+    private static func listBand(drawing draw: (CGContext) -> Void,
+                                 at point: CGPoint = CGPoint(x: 270, y: 402)) -> UInt8 {
+        guard let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        context.translateBy(x: -point.x, y: -point.y)
+        draw(context)
+        return pixels[0]
+    }
+
+    /// The decoded normal appearance stream of a form field on the first page, by name.
+    private static func appearanceStream(of field: String, in data: Data) -> String? {
+        // The first page through the catalog: a CGPDFPage's dictionary leaves out /Annots.
+        var pages: CGPDFDictionaryRef?
+        var kids: CGPDFArrayRef?
+        var first: CGPDFDictionaryRef?
+        // Kept while its dictionaries are read: they belong to it.
+        guard let document = CGPDFDocument(CGDataProvider(data: data as CFData)!) else { return nil }
+        defer { withExtendedLifetime(document) {} }
+        guard let catalog = document.catalog,
+              CGPDFDictionaryGetDictionary(catalog, "Pages", &pages), let pages,
+              CGPDFDictionaryGetArray(pages, "Kids", &kids), let kids,
+              CGPDFArrayGetDictionary(kids, 0, &first), let page = first else { return nil }
+        var annotations: CGPDFArrayRef?
+        guard CGPDFDictionaryGetArray(page, "Annots", &annotations), let annotations else { return nil }
+        for index in 0..<CGPDFArrayGetCount(annotations) {
+            var annotation: CGPDFDictionaryRef?
+            var name: CGPDFStringRef?
+            guard CGPDFArrayGetDictionary(annotations, index, &annotation), let annotation,
+                  CGPDFDictionaryGetString(annotation, "T", &name), let name,
+                  CGPDFStringCopyTextString(name) as String? == field else { continue }
+            var ap: CGPDFDictionaryRef?
+            var normal: CGPDFStreamRef?
+            guard CGPDFDictionaryGetDictionary(annotation, "AP", &ap), let ap,
+                  CGPDFDictionaryGetStream(ap, "N", &normal), let normal else { return nil }
+            var format = CGPDFDataFormat.raw
+            guard let bytes = CGPDFStreamCopyData(normal, &format) else { return nil }
+            return String(decoding: bytes as Data, as: UTF8.self)
+        }
+        return nil
+    }
+
     // MARK: - Helpers
 
     /// A photo of a signature: off-white paper, a dark grey scrawl, margins to crop. 600 by

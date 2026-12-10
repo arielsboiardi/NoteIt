@@ -49,6 +49,20 @@ enum Printing {
     /// A copy of the document with its annotations drawn into the pages (or, with
     /// `annotations: false`, left out), which have none.
     static func flattened(_ document: PDFDocument, annotations: Bool = true) -> Data? {
+        #if os(macOS)
+        // Burnt in, form fields aren't drawn through `PDFAnnotation.draw(with:in:)`, where
+        // `StickyNoteDrawing` draws them as paper: drawn as paper here, then.
+        var data: Data?
+        PageAppearanceFilters.paper.performAsCurrentDrawingAppearance {
+            data = burntIn(document, annotations: annotations)
+        }
+        return data
+        #else
+        return burntIn(document, annotations: annotations)
+        #endif
+    }
+
+    private static func burntIn(_ document: PDFDocument, annotations: Bool) -> Data? {
         if annotations {
             return document.dataRepresentation(options: [PDFDocumentWriteOption.burnInAnnotationsOption: true])
         }

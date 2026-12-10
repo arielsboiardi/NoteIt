@@ -105,6 +105,17 @@ struct CanvasOverlay: View {
             RangeHandle(line: ends.end, isStart: false, color: color)
         }
 
+        // A faint tint on the fields to fill in, as the Windows and Linux app shows them:
+        // PDFKit draws fields as on paper (`StickyNoteDrawing`), plain white. Clicks go
+        // through to the field.
+        ForEach(overlay.fieldTints) { tint in
+            RoundedRectangle(cornerRadius: tint.isRound ? min(tint.frame.width, tint.frame.height) / 2 : 1)
+                .fill(Color.accentColor.opacity(0.08))
+                .frame(width: tint.frame.width, height: tint.frame.height)
+                .position(x: tint.frame.midX, y: tint.frame.midY)
+                .allowsHitTesting(false)
+        }
+
         // "Sign here" on empty signature fields: a click opens the signatures (as a click
         // on the field does).
         ForEach(overlay.signHere) { flag in

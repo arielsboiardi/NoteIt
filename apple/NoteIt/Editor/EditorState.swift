@@ -688,6 +688,7 @@ final class EditorState: ObservableObject {
         let markers = noteMarkers(in: view)
         overlay.updateNotes(markers)
         overlay.updateSignHere(signHereFlags(in: view))
+        overlay.updateFieldTints(fieldTints(in: view))
         overlay.updateNoteCard(noteCardAnchor(in: view, markers: markers))
     }
 
@@ -713,6 +714,16 @@ final class EditorState: ObservableObject {
             }
         }
         return markers
+    }
+
+    /// A faint tint on the visible pages' fields that can be filled in (and signature
+    /// fields not yet signed), so a form shows where to click.
+    private func fieldTints(in view: AnnotatingPDFView) -> [FieldTint] {
+        view.visiblePages.flatMap { page in
+            page.annotations
+                .filter { ($0.isFillableField || ($0.isSignatureField && !$0.isSignedField)) && $0.shouldDisplay }
+                .map { FieldTint(field: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
+        }
     }
 
     /// "Sign here" on the visible pages' empty signature fields, at their top-left corner.
@@ -1522,6 +1533,13 @@ final class OverlayState: ObservableObject {
     func updateSignHere(_ flags: [SignHereFlag]) {
         if flags != signHere { signHere = flags }
     }
+
+    /// Tints on the fields to fill in.
+    @Published private(set) var fieldTints: [FieldTint] = []
+
+    func updateFieldTints(_ tints: [FieldTint]) {
+        if tints != fieldTints { fieldTints = tints }
+    }
     var showsTextBar = false
 
     /// The magnifying lens, if shown.
@@ -1554,6 +1572,18 @@ struct LinePoints: Equatable {
 }
 
 /// A post-it beside the page for an annotation that has a note.
+/// The tint on a field to fill in: the field and its frame (SwiftUI coordinates).
+struct FieldTint: Identifiable, Equatable {
+    let field: PDFAnnotation
+    let frame: CGRect
+
+    var id: ObjectIdentifier { ObjectIdentifier(field) }
+    /// Radio buttons are round.
+    var isRound: Bool { field.isRadioButton }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.field === rhs.field && lhs.frame == rhs.frame }
+}
+
 /// A "Sign here" flag: an empty signature field and its frame (SwiftUI coordinates).
 struct SignHereFlag: Identifiable, Equatable {
     let field: PDFAnnotation

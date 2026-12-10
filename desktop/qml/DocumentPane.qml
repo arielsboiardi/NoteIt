@@ -27,7 +27,7 @@ Item {
     }
 
     // ---- Editing state --------------------------------------------------------
-    /// "view" or "annotate".
+    /// "view", "annotate" or "sign" (Fill & Sign).
     property string mode: "view"
     property string tool: "select"
     property string lastViewTool: "select"
@@ -43,23 +43,37 @@ Item {
         { id: "ink", title: qsTr("Pen"), icon: "pencil" },
         { id: "note", title: qsTr("Note"), icon: "sticky-note" },
         { id: "area", title: qsTr("Area"), icon: "square-dashed" },
-        { id: "text", title: qsTr("Text"), icon: "type" },
-        { id: "signature", title: qsTr("Signature"), icon: "signature" },
-        { id: "stamp", title: qsTr("Stamp"), icon: "stamp" }
+        { id: "text", title: qsTr("Text"), icon: "type" }
+    ]
+    /// Fill & Sign: with none picked, a click fills in form fields. Text and Date make text
+    /// boxes (in the Text tool's style); Checkmark, Cross, Signature, Stamp and Image place
+    /// stamps (see DocumentView).
+    readonly property var signTools: [
+        { id: "formText", title: qsTr("Text"), icon: "text-cursor-input" },
+        { id: "signature", title: qsTr("Signature"), icon: "signature", shortcut: 8 },
+        { id: "date", title: qsTr("Date"), icon: "calendar" },
+        { id: "check", title: qsTr("Checkmark"), icon: "square-check" },
+        { id: "cross", title: qsTr("Cross"), icon: "square-x" },
+        { id: "stamp", title: qsTr("Stamp"), icon: "stamp", shortcut: 9 },
+        { id: "image", title: qsTr("Image"), icon: "image" }
     ]
 
     function isAnnotateTool(id) { return annotateTools.some(t => t.id === id) }
+    function isSignTool(id) { return signTools.some(t => t.id === id) }
+    /// The mode a tool belongs to.
+    function modeOf(id) { return isAnnotateTool(id) ? "annotate" : isSignTool(id) ? "sign" : "view" }
     function toolTitle(id) {
         if (id === "insertText")
             return qsTr("Insert Text")
-        const found = annotateTools.find(t => t.id === id)
+        const found = annotateTools.concat(signTools).find(t => t.id === id)
         return found ? found.title : ""
     }
 
-    /// View tools switch to View; annotation tools switch to Annotate, and picking the
-    /// active one again goes back to Select.
+    /// Tools switch to their mode; picking the active annotation or signing tool again
+    /// puts it down (Select, in the same mode).
     function selectTool(id) {
-        if (!isAnnotateTool(id)) {
+        const toolMode = modeOf(id)
+        if (toolMode === "view") {
             tool = id
             lastViewTool = id
             mode = "view"
@@ -67,7 +81,7 @@ Item {
             tool = "select"
         } else {
             tool = id
-            mode = "annotate"
+            mode = toolMode
         }
     }
 
@@ -75,12 +89,10 @@ Item {
         if (newMode === mode)
             return
         mode = newMode
-        if (newMode === "annotate") {
-            if (!isAnnotateTool(tool))
-                tool = "select"
-        } else {
+        if (newMode === "view")
             tool = lastViewTool
-        }
+        else if (modeOf(tool) !== newMode)
+            tool = "select"
     }
 
     function showSearch() {
@@ -114,6 +126,7 @@ Item {
         chromeInset: pane.topInset + topBar.height
         leftInset: pane.sidebarSpace
         tool: pane.tool
+        signing: pane.mode === "sign"
         requestedLayout: AppSettings.pageLayout
         loupeEnabled: pane.loupeVisible
         handSelectsText: AppSettings.handSelectsText

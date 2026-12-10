@@ -45,9 +45,14 @@ ListView {
     readonly property bool markupTool: tool === "highlight" || tool === "underline" || tool === "strikeOut"
     /// Tools that draw on the page rather than select text.
     readonly property bool drawTool: tool === "ink" || tool === "area" || tool === "note"
-    readonly property bool textTool: tool === "text"
-    /// The Signature and Stamp tools: a click places one, a drag sizes it.
-    readonly property bool stampTool: tool === "signature" || tool === "stamp"
+    /// Text boxes: the Text tool's, and Fill & Sign's Text and Date (prefilled with today).
+    readonly property bool textTool: tool === "text" || tool === "formText" || tool === "date"
+    /// The tools that place stamps (Signature, Stamp, Checkmark, Cross, Image): a click
+    /// places one, a drag sizes it.
+    readonly property bool stampTool: tool === "signature" || tool === "stamp" || tool === "check"
+                                      || tool === "cross" || tool === "image"
+    /// Fill & Sign is the mode: unsigned signature fields are flagged "Sign here".
+    property bool signing: false
     readonly property bool annotating: markupTool || drawTool || textTool || stampTool
     /// Clicks on form fields fill them in, except with the tools that draw or place.
     readonly property bool fillsForms: !drawTool && !stampTool
@@ -111,8 +116,8 @@ ListView {
     /// (x, y): with that tool a click on one selects it instead of drawing, as markup
     /// tools do. (A drag still draws, over it if need be.)
     function ownAnnotationAt(annotations, x, y) {
-        const kind = tool === "ink" || tool === "area" || tool === "note" || tool === "text" ? tool
-                   : stampTool ? "stamp" : ""
+        const kind = tool === "ink" || tool === "area" || tool === "note" ? tool
+                   : textTool ? "text" : stampTool ? "stamp" : ""
         return kind ? annotationAt(annotations.filter(a => a.kind === kind), x, y) : null
     }
     function isLine(a) { return !!a && a.kind === "ink" && !!a.linePoints && a.linePoints.length >= 2 }
@@ -1056,6 +1061,11 @@ ListView {
                     }
                     view.selectedAnnotation = null
                     const choice = view.stampChoice
+                    if (choice === "" && view.tool === "image") {
+                        // No picture yet: pick one, then place it with another click.
+                        view.createStamp("image")
+                        return
+                    }
                     if (choice === "") {
                         // No signature yet: make one, then place it here.
                         const page = pageView.page, at = clamped(x, y), points = pageView.points
@@ -1245,11 +1255,12 @@ ListView {
                 textRect = Qt.rect(0, 0, 0, 0)
                 if (!place || !start)
                     return
+                const text = view.tool === "date" ? AppSettings.dateString(AppSettings.dateStyle) : ""
                 if (rect.width >= 12) {
-                    view.newTextBox(pageView.page, Qt.point(rect.x, rect.y), rect.width)
+                    view.newTextBox(pageView.page, Qt.point(rect.x, rect.y), rect.width, text)
                 } else {
                     const m = view.document.textMetrics(view.toolTextStyle())
-                    view.newTextBox(pageView.page, Qt.point(start.x - m.side, start.y - m.top - m.lineHeight / 2), 0)
+                    view.newTextBox(pageView.page, Qt.point(start.x - m.side, start.y - m.top - m.lineHeight / 2), 0, text)
                 }
             }
 
@@ -1307,6 +1318,59 @@ ListView {
                     // Later: what it does redraws the page, and this with it.
                     const page = pageView.page, field = fieldArea.field
                     const under = fieldArea.mapToItem(view, 0, fieldArea.height)
+                    Qt.callLater(() => view.pressField(page, field, under))
+                }
+            }
+        }
+
+        // "Sign here" by each unsigned signature field, in Fill & Sign: a click signs it,
+        // with the saved signatures to choose from (or a new one), as a click on the field.
+        Repeater {
+            model: view.signing ? pageView.fields.filter(f => f.type === "signature" && !f.signed && !f.readOnly) : []
+            AbstractButton {
+                id: signHere
+                required property var modelData
+                objectName: "signHere-" + modelData.name
+                readonly property real fieldX: modelData.x * view.zoom
+                width: 74
+                height: 20
+                // Left of the field, pointing at it; inside it if there's no room.
+                x: fieldX >= width + 4 ? fieldX - width - 2 : fieldX + 2
+                y: (modelData.y + modelData.height / 2) * view.zoom - height / 2
+                z: 2
+                hoverEnabled: true
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                ToolTip.text: qsTr("Sign this field")
+                contentItem: Text {
+                    text: qsTr("Sign here")
+                    color: "white"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    leftPadding: 7
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Shape {
+                    preferredRendererType: Shape.CurveRenderer
+                    opacity: signHere.pressed ? 0.75 : 1
+                    ShapePath {
+                        strokeWidth: 0
+                        strokeColor: "transparent"
+                        fillColor: signHere.hovered ? "#d9480f" : "#f05a1a"
+                        startX: 3; startY: 0
+                        PathLine { x: signHere.width - 8; y: 0 }
+                        PathLine { x: signHere.width; y: signHere.height / 2 }
+                        PathLine { x: signHere.width - 8; y: signHere.height }
+                        PathLine { x: 3; y: signHere.height }
+                        PathArc { x: 0; y: signHere.height - 3; radiusX: 3; radiusY: 3 }
+                        PathLine { x: 0; y: 3 }
+                        PathArc { x: 3; y: 0; radiusX: 3; radiusY: 3 }
+                    }
+                }
+                onClicked: {
+                    const page = pageView.page, field = modelData
+                    const under = signHere.mapToItem(view, 0, signHere.height)
                     Qt.callLater(() => view.pressField(page, field, under))
                 }
             }
@@ -1767,6 +1831,13 @@ ListView {
         const a = selectedItem
         if (!s || !a)
             return
+        if (a.kind === "stamp") {
+            // The next of its kind takes it too.
+            const inks = Object.assign({}, stampInks)
+            inks[inkKey(a.stampKind)] = opaque
+            stampInks = inks
+            return document.setStampColor(s.page, s.id, opaque)
+        }
         if (usesLineWidth(a) || a.kind === "text" || Math.abs(a.opacity - color.a) < 0.001)
             return document.setAnnotationColor(s.page, s.id, opaque)
         document.beginChanges(qsTr("Change Colour"))
@@ -1799,10 +1870,14 @@ ListView {
             : Qt.point(-1000, -1000)
         readonly property bool hasNote: item !== null && item.contents.trim() !== ""
         readonly property bool isStamp: item !== null && item.kind === "stamp"
-        // Stamps and signatures keep their own colours.
-        readonly property var colours: isStamp ? [] : Theme.colorsFor(item ? item.kind : "")
+        /// Ours can be redrawn in another ink; pictures, vector signatures and other apps'
+        /// stamps keep their own colours.
+        readonly property bool recolourable: isStamp && !!item.recolourable
+        readonly property var colours: recolourable ? view.stampColours : isStamp ? []
+                                     : Theme.colorsFor(item ? item.kind : "")
         /// Marks and notes: their opacity is part of their colour.
         readonly property bool colourHasOpacity: item !== null && !view.usesLineWidth(item) && item.kind !== "text"
+                                                 && item.kind !== "stamp"
         readonly property bool presetColour: item !== null && (!colourHasOpacity || item.opacity >= 0.999)
             && colours.some(c => view.sameColor(item.color, c.color))
         visible: item !== null && view.openNote === null && !view.editingAnnotation && at.x > -1000
@@ -1842,7 +1917,7 @@ ListView {
         }
         ColorWell {
             objectName: "annotationCustomColour"
-            visible: !annotationBar.isStamp
+            visible: !annotationBar.isStamp || annotationBar.recolourable
             anchors.verticalCenter: parent.verticalCenter
             size: 15
             allowsOpacity: annotationBar.colourHasOpacity
@@ -1854,13 +1929,15 @@ ListView {
             onChosen: color => view.colourSelected(color)
         }
         Rectangle {
-            visible: !annotationBar.isStamp
+            visible: !annotationBar.isStamp || annotationBar.recolourable
             width: 1; height: 18; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator
         }
         ChromeButton {
             objectName: "annotationNote"
             // A sticky note is its note: it opens with a click; a text box's text is its own.
+            // Fill & Sign's stamps, marks and signatures take none.
             visible: annotationBar.item !== null && annotationBar.item.kind !== "note" && annotationBar.item.kind !== "text"
+                     && annotationBar.item.kind !== "stamp"
             iconName: "sticky-note"
             // A caret's note is the text it inserts.
             tip: annotationBar.item && annotationBar.item.kind === "caret" ? qsTr("Edit Text")
@@ -1920,17 +1997,17 @@ ListView {
 
     /// Starts typing in a new box in the text tool's style, its top-left corner at
     /// `topLeft` (kept on the page), `width` wide or growing with its text (0).
-    function newTextBox(page, topLeft, width) {
+    function newTextBox(page, topLeft, width, text) {
         endTextEdit(false)
         closeNote()
         const style = toolTextStyle()
-        const size = document.textBoxSize("", style, width)
+        const size = document.textBoxSize(text || "", style, width)
         const pageSize = document.pageSize(page, document.layoutRevision)
         selectedAnnotation = null
-        textEdit = { page: page, id: 0, width: width, style: style, text: "", styled: false,
+        textEdit = { page: page, id: 0, width: width, style: style, text: text || "", styled: false,
                      x: Math.max(0, Math.min(topLeft.x, pageSize.width - size.width)),
                      y: Math.max(0, Math.min(topLeft.y, pageSize.height - size.height)) }
-        textEditor.start("")
+        textEditor.start(text || "")
     }
 
     /// Starts typing in text box `id`.
@@ -2120,9 +2197,41 @@ ListView {
             return AppSettings.activeSignature
         return signatures.length > 0 ? signatures[0].id : ""
     }
+    /// What the Image tool places: the one picked, else the first saved; "" if none.
+    readonly property string imageChoice: {
+        const images = StampLibrary.images
+        if (images.some(s => s.id === AppSettings.activeImage))
+            return AppSettings.activeImage
+        return images.length > 0 ? images[0].id : ""
+    }
     readonly property string stampChoice: tool === "signature" ? signatureChoice
+        : tool === "image" ? imageChoice
+        : tool === "check" ? "mark:Check"
+        : tool === "cross" ? "mark:Cross"
         : (StampLibrary.revision >= 0 && StampLibrary.exists(AppSettings.activeStamp)) ? AppSettings.activeStamp
         : "standard:Approved"
+
+    /// The colours stamps were last changed to, which the next ones of their kind take
+    /// (by inkKey): signatures, stamps and marks each remember their own. As in the Apple app.
+    property var stampInks: ({})
+    /// Which remembered colour a choice, or a placed stamp's kind, goes by.
+    function inkKey(choiceOrKind) {
+        const k = String(choiceOrKind)
+        if (k.startsWith("signature:") || k === "Signature")
+            return "signature"
+        if (k.startsWith("mark:") || k === "Check" || k === "Cross")
+            return "mark"
+        if (k.startsWith("image:") || k === "Image")
+            return "image"
+        return "stamp"
+    }
+    /// The colours stamps and signatures come in, for the selected one's bar.
+    readonly property var stampColours: ["black", "navy", "blue", "red", "green"].map(name => ({
+        name: name, title: ({ black: qsTr("Black"), navy: qsTr("Navy"), blue: qsTr("Blue"),
+                              red: qsTr("Red"), green: qsTr("Green") })[name],
+        color: ({ black: Qt.rgba(0.08, 0.08, 0.08, 1), navy: Qt.rgba(0.07, 0.13, 0.42, 1),
+                  blue: Qt.rgba(0.12, 0.30, 0.75, 1), red: Qt.rgba(0.80, 0.12, 0.12, 1),
+                  green: Qt.rgba(0.10, 0.55, 0.22, 1) })[name] }))
 
     /// Makes a new signature ("signature"), text stamp ("text") or image stamp ("image"),
     /// which the tool then places; `then` gets a new signature's choice.
@@ -2138,6 +2247,12 @@ ListView {
         } else {
             imageStampDialog.open()
         }
+    }
+
+    /// Places `choice` in its kind's remembered colour (see stampInks), if any.
+    function addStamp(page, rect, choice) {
+        const ink = stampInks[inkKey(choice)]
+        return ink ? document.addStamp(page, rect, choice, ink) : document.addStamp(page, rect, choice)
     }
 
     /// The box a stamp press at `press` ({ x, y, size }) fills with the pointer at `p`:
@@ -2171,7 +2286,7 @@ ListView {
     function placeStamp(page, rect, choice) {
         if (rect.width < 2 || rect.height < 2)
             return 0
-        const id = document.addStamp(page, rect, choice)
+        const id = addStamp(page, rect, choice)
         if (id > 0)
             select(page, id)
         return id
@@ -2191,13 +2306,13 @@ ListView {
     TextStampDialog { id: textStampDialog; objectName: "textStampDialog" }
     FileDialog {
         id: imageStampDialog
-        title: qsTr("Choose an Image for the Stamp")
+        title: qsTr("Choose an Image")
         nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff)")]
         fileMode: FileDialog.OpenFile
         onAccepted: {
             const choice = StampLibrary.addImageStamp(selectedFile)
             if (choice !== "")
-                AppSettings.activeStamp = choice
+                AppSettings.activeImage = choice
         }
     }
 

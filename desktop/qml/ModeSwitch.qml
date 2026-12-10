@@ -3,8 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NoteIt
 
-// "View" and "Annotate". The selected mode shows its tools next to its name; a pill
-// slides between the two.
+// "View", "Annotate" and "Fill & Sign". The selected mode shows its tools next to its
+// name; a pill slides between them.
 Item {
     id: modeSwitch
 
@@ -16,7 +16,8 @@ Item {
 
     Rectangle {
         id: pill
-        readonly property Item target: modeSwitch.pane.mode === "view" ? viewSegment : annotateSegment
+        readonly property Item target: modeSwitch.pane.mode === "view" ? viewSegment
+                                     : modeSwitch.pane.mode === "sign" ? signSegment : annotateSegment
         x: target.x
         width: target.width
         height: parent.height
@@ -137,7 +138,6 @@ Item {
                     // squiggly line; Proofreading, of striking out, replacing or inserting text.
                     sourceComponent: modelData.id === "ink" ? penButton
                                    : modelData.id === "area" ? areaButton
-                                   : modelData.id === "signature" || modelData.id === "stamp" ? stampButton
                                    : modelData.id === "underline" ? underlineButton
                                    : modelData.id === "strikeOut" ? textEditButton : toolButton
 
@@ -167,43 +167,6 @@ Item {
                                                      : qsTr("Area: drag to outline an area"),
                                                Shortcuts.tool(toolLoader.index + 1))
                             onClicked: modeSwitch.pane.selectTool("area")
-                        }
-                    }
-                    Component {
-                        id: stampButton
-                        // The Signature and Stamp tools: the ▾ picks what they place, or
-                        // makes a new one.
-                        SplitButton {
-                            id: stampTool
-                            readonly property string kind: toolLoader.modelData.id
-                            objectName: kind + "Button"
-                            iconName: toolLoader.modelData.icon
-                            active: modeSwitch.pane.tool === kind
-                            tip: Shortcuts.tip(kind === "signature" ? qsTr("Signature: click or drag to sign")
-                                                                    : qsTr("Stamp: click or drag to stamp"),
-                                               Shortcuts.tool(toolLoader.index + 1))
-                            externalMenu: stampMenu
-                            onClicked: modeSwitch.pane.selectTool(kind)
-
-                            StampMenu {
-                                id: stampMenu
-                                kind: stampTool.kind
-                                current: stampTool.kind === "signature" ? modeSwitch.pane.view.signatureChoice
-                                                                        : AppSettings.activeStamp
-                                onChosen: choice => {
-                                    if (stampTool.kind === "signature")
-                                        AppSettings.activeSignature = choice
-                                    else
-                                        AppSettings.activeStamp = choice
-                                    if (modeSwitch.pane.tool !== stampTool.kind)
-                                        modeSwitch.pane.selectTool(stampTool.kind)
-                                }
-                                onCreate: what => {
-                                    if (modeSwitch.pane.tool !== stampTool.kind)
-                                        modeSwitch.pane.selectTool(stampTool.kind)
-                                    modeSwitch.pane.view.createStamp(what)
-                                }
-                            }
                         }
                     }
                     Component {
@@ -299,8 +262,6 @@ Item {
 
             ChromeButton {
                 id: colourButton
-                // Stamps and signatures have their own colours.
-                visible: modeSwitch.pane.tool !== "signature" && modeSwitch.pane.tool !== "stamp"
                 // Insert Text has its own style; with no tool, the highlighter's.
                 readonly property string styleTool: modeSwitch.pane.tool === "strikeOut" && AppSettings.textEdit === "insert"
                     ? "insertText"
@@ -335,6 +296,139 @@ Item {
                     x: (colourButton.width - width) / 2
                     tool: colourButton.styleTool
                     title: modeSwitch.pane.toolTitle(colourButton.styleTool)
+                }
+            }
+        }
+
+        Segment {
+            id: signSegment
+            mode: "sign"
+            title: qsTr("Fill & Sign")
+
+            Repeater {
+                model: modeSwitch.pane.signTools
+                Loader {
+                    id: signLoader
+                    required property var modelData
+                    required property int index
+                    readonly property string kind: modelData.id
+                    readonly property string help: ({
+                        formText: qsTr("Text: click to type, or drag to set the width"),
+                        signature: qsTr("Signature: click or drag to sign"),
+                        date: qsTr("Date: click to write today's date"),
+                        check: qsTr("Checkmark: click to tick a box"),
+                        cross: qsTr("Cross: click to cross a box"),
+                        stamp: qsTr("Stamp: click or drag to stamp"),
+                        image: qsTr("Image: click or drag to place a picture")
+                    })[kind]
+                    readonly property var shortcut: modelData.shortcut ? Shortcuts.tool(modelData.shortcut) : undefined
+                    // Signature, Stamp and Image: the ▾ picks what they place, or makes a new
+                    // one. Date: the ▾ picks how it's written.
+                    sourceComponent: kind === "signature" || kind === "stamp" || kind === "image" ? stampButton
+                                   : kind === "date" ? dateButton : plainButton
+
+                    Component {
+                        id: plainButton
+                        ChromeButton {
+                            objectName: signLoader.kind + "Button"
+                            iconName: signLoader.modelData.icon
+                            active: modeSwitch.pane.tool === signLoader.kind
+                            tip: Shortcuts.tip(signLoader.help, signLoader.shortcut)
+                            onClicked: modeSwitch.pane.selectTool(signLoader.kind)
+                        }
+                    }
+                    Component {
+                        id: dateButton
+                        SplitButton {
+                            objectName: "dateButton"
+                            iconName: signLoader.modelData.icon
+                            active: modeSwitch.pane.tool === "date"
+                            tip: signLoader.help
+                            onClicked: modeSwitch.pane.selectTool("date")
+
+                            Repeater {
+                                model: AppSettings.dateStyles
+                                MenuItem {
+                                    required property var modelData
+                                    text: AppSettings.dateString(modelData.id)
+                                    checkable: true
+                                    checked: AppSettings.dateStyle === modelData.id
+                                    onTriggered: {
+                                        AppSettings.dateStyle = modelData.id
+                                        if (modeSwitch.pane.tool !== "date")
+                                            modeSwitch.pane.selectTool("date")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Component {
+                        id: stampButton
+                        SplitButton {
+                            id: stampTool
+                            readonly property string kind: signLoader.kind
+                            objectName: kind + "Button"
+                            iconName: signLoader.modelData.icon
+                            active: modeSwitch.pane.tool === kind
+                            tip: Shortcuts.tip(signLoader.help, signLoader.shortcut)
+                            externalMenu: stampMenu
+                            onClicked: modeSwitch.pane.selectTool(kind)
+
+                            StampMenu {
+                                id: stampMenu
+                                kind: stampTool.kind
+                                current: stampTool.kind === "signature" ? modeSwitch.pane.view.signatureChoice
+                                       : stampTool.kind === "image" ? modeSwitch.pane.view.imageChoice
+                                       : AppSettings.activeStamp
+                                onChosen: choice => {
+                                    if (stampTool.kind === "signature")
+                                        AppSettings.activeSignature = choice
+                                    else if (stampTool.kind === "image")
+                                        AppSettings.activeImage = choice
+                                    else
+                                        AppSettings.activeStamp = choice
+                                    if (modeSwitch.pane.tool !== stampTool.kind)
+                                        modeSwitch.pane.selectTool(stampTool.kind)
+                                }
+                                onCreate: what => {
+                                    if (modeSwitch.pane.tool !== stampTool.kind)
+                                        modeSwitch.pane.selectTool(stampTool.kind)
+                                    modeSwitch.pane.view.createStamp(what)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Text and Date: their text's colour and font (the Text tool's style).
+            ChromeButton {
+                id: signColourButton
+                objectName: "signColourButton"
+                visible: modeSwitch.pane.tool === "formText" || modeSwitch.pane.tool === "date"
+                readonly property var style: AppSettings.toolStylesJson, AppSettings.toolStyle("text")
+                tip: qsTr("Colour")
+                contentItem: Item {
+                    implicitWidth: 16
+                    implicitHeight: 16
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: signColourButton.style.color
+                        border.color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.2)
+                        border.width: 0.5
+                    }
+                }
+                onClicked: signStylePopup.open()
+
+                StylePopup {
+                    id: signStylePopup
+                    y: signColourButton.height + 10
+                    x: (signColourButton.width - width) / 2
+                    tool: "text"
+                    title: qsTr("Text")
                 }
             }
         }

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import NoteIt
 
-// Makes a signature to keep: drawn on a pad, or a name typed in a handwriting font. Saved
-// in StampLibrary; show() calls `done` with the new choice ("signature:<id>").
+// Makes a signature to keep: drawn on a pad, a name typed in a handwriting font, or made
+// from a file (a picture becomes ink in the chosen colour; PDF and SVG stay vectors, in
+// their own colours). Saved in StampLibrary; show() calls `done` with the new choice
+// ("signature:<id>").
 Popup {
     id: dialog
 
@@ -13,12 +16,18 @@ Popup {
     /// The pad's strokes: lists of points, in pad pixels (which are kept as points).
     property var strokes: []
     property string fontFamily: StampLibrary.signatureFonts[0]
-    readonly property bool canSave: mode === "draw" ? strokes.length > 0 : nameField.text.trim() !== ""
+    /// Image: the art read from the picked file ({ art, width, height, vector }), or null.
+    property var art: null
+    /// Whether the last file picked couldn't be read.
+    property bool unreadable: false
+    readonly property bool canSave: mode === "draw" ? strokes.length > 0
+                                  : mode === "type" ? nameField.text.trim() !== "" : art !== null
 
     function show(callback) {
         done = callback
         strokes = []
         nameField.text = ""
+        dropArt()
         open()
     }
     function save() {
@@ -26,12 +35,28 @@ Popup {
             return
         const choice = mode === "draw"
             ? StampLibrary.addDrawnSignature(strokes, Qt.size(pad.width, pad.height), colours.current)
-            : StampLibrary.addTypedSignature(nameField.text, fontFamily, colours.current)
+            : mode === "type" ? StampLibrary.addTypedSignature(nameField.text, fontFamily, colours.current)
+            : StampLibrary.addArtSignature(art, colours.current)
+        if (mode === "image")
+            art = null // kept: not to be discarded
         const callback = done
         done = null
         close()
         if (callback && choice !== "")
             callback(choice)
+    }
+    /// Reads `url` into `art`, in place of any read before.
+    function readFile(url) {
+        dropArt()
+        const read = StampLibrary.readSignatureFile(url)
+        unreadable = !read.art
+        art = read.art ? read : null
+    }
+    function dropArt() {
+        if (art)
+            StampLibrary.discardArt(art)
+        art = null
+        unreadable = false
     }
 
     parent: Overlay.overlay
@@ -41,7 +66,10 @@ Popup {
     focus: true
     padding: 22
     closePolicy: Popup.CloseOnEscape
-    onClosed: done = null
+    onClosed: {
+        done = null
+        dropArt()
+    }
 
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, Theme.dark ? 0.45 : 0.22) }
     background: Island { radius: 14 }
@@ -59,7 +87,8 @@ Popup {
                 color: Theme.text
             }
             Repeater {
-                model: [{ id: "draw", title: qsTr("Draw") }, { id: "type", title: qsTr("Type") }]
+                model: [{ id: "draw", title: qsTr("Draw") }, { id: "type", title: qsTr("Type") },
+                        { id: "image", title: qsTr("Image") }]
                 AbstractButton {
                     id: tab
                     required property var modelData
@@ -232,6 +261,62 @@ Popup {
             }
         }
 
+        // ---- Image ----
+        Rectangle {
+            id: filePad
+            objectName: "signatureFilePad"
+            visible: dialog.mode === "image"
+            width: parent.width
+            height: 170
+            radius: 8
+            color: "white"
+            border.color: drop.containsDrag ? Theme.accent : Theme.islandEdge
+            border.width: drop.containsDrag ? 2 : 0.5
+
+            Image {
+                anchors.fill: parent
+                anchors.margins: 16
+                anchors.bottomMargin: 48
+                visible: dialog.art !== null
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                sourceSize.height: 240
+                source: dialog.art
+                    ? "image://stamps/" + encodeURIComponent(StampLibrary.artPreview(dialog.art, colours.current))
+                    : ""
+            }
+            Text {
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -16
+                visible: dialog.art === null
+                width: parent.width - 40
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: dialog.unreadable ? qsTr("That file has no signature NoteIt can read.")
+                                        : qsTr("A picture of your signature on paper, or a PDF or SVG of it. Drop it here.")
+                font.pixelSize: Theme.smallFontSize
+                color: "#808080"
+            }
+            DialogButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 10
+                text: dialog.art ? qsTr("Choose Another…") : qsTr("Choose File…")
+                onClicked: fileDialog.open()
+            }
+            DropArea {
+                id: drop
+                anchors.fill: parent
+                keys: ["text/uri-list"]
+                onDropped: d => {
+                    if (d.hasUrls && d.urls.length > 0) {
+                        dialog.readFile(d.urls[0])
+                        d.acceptProposedAction()
+                    }
+                }
+            }
+        }
+
         Item {
             width: parent.width
             height: buttons.height
@@ -239,6 +324,8 @@ Popup {
             ColorChoice {
                 id: colours
                 anchors.verticalCenter: parent.verticalCenter
+                // Vector art keeps its own colours.
+                visible: !(dialog.mode === "image" && dialog.art !== null && dialog.art.vector)
             }
             Row {
                 id: buttons
@@ -263,5 +350,13 @@ Popup {
                 }
             }
         }
+    }
+
+    FileDialog {
+        id: fileDialog
+        title: qsTr("Choose a Signature")
+        nameFilters: [qsTr("Signatures (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff *.pdf *.svg)")]
+        fileMode: FileDialog.OpenFile
+        onAccepted: dialog.readFile(selectedFile)
     }
 }

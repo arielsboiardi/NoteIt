@@ -229,7 +229,7 @@ option(NOTEIT_BUILD_TESTS "Build the tests" ON)
 if(NOTEIT_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    foreach(name selection workspace annotating forms)
+    foreach(name selection workspace annotating forms fillsign)
         qt_add_executable(tst_${name} tests/tst_${name}.cpp)
         target_link_libraries(tst_${name} PRIVATE noteit_core noteit_coreplugin Qt6::Test)
         target_compile_definitions(tst_${name} PRIVATE

@@ -3,10 +3,10 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NoteIt
 
-// The saved signatures (kind "signature") or the stamps (kind "stamp": the standard
-// ones and the user's), each shown as it looks, then entries to make new ones. A choice
-// is reported with `chosen`; the "New…" entries with `create` ("signature", "text" or
-// "image").
+// The saved signatures (kind "signature"), the stamps (kind "stamp": the standard ones
+// and the user's text stamps) or the saved pictures (kind "image"), each shown as it
+// looks, then entries to make new ones. A choice is reported with `chosen`; the "New…"
+// entries with `create` ("signature", "text" or "image").
 Menu {
     id: menu
 
@@ -18,19 +18,21 @@ Menu {
     signal create(string what)
 
     MenuItem {
-        visible: menu.kind === "signature" && StampLibrary.signatures.length === 0
+        visible: (menu.kind === "signature" && StampLibrary.signatures.length === 0)
+                 || (menu.kind === "image" && StampLibrary.images.length === 0)
         height: visible ? implicitHeight : 0
         enabled: false
-        text: qsTr("No saved signatures")
+        text: menu.kind === "image" ? qsTr("No saved images") : qsTr("No saved signatures")
     }
     Repeater {
-        model: menu.kind === "signature" ? StampLibrary.signatures : StampLibrary.standardStamps
+        model: menu.kind === "signature" ? StampLibrary.signatures
+             : menu.kind === "image" ? StampLibrary.images : StampLibrary.standardStamps
         StampMenuItem {
             required property var modelData
             choice: modelData.id
             checkable: true
             checked: menu.current === modelData.id
-            removable: menu.kind === "signature"
+            removable: menu.kind !== "stamp"
             onTriggered: menu.chosen(modelData.id)
             onRemoveRequested: {
                 menu.close()
@@ -71,9 +73,9 @@ Menu {
         onTriggered: menu.create("text")
     }
     MenuItem {
-        visible: menu.kind === "stamp"
+        visible: menu.kind === "image"
         height: visible ? implicitHeight : 0
-        text: qsTr("Image Stamp…")
+        text: qsTr("Add Image…")
         onTriggered: menu.create("image")
     }
 }

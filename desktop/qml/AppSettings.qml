@@ -39,6 +39,23 @@ QtObject {
     /// "signature:<id>" or "standard:Approved" ("" for the Signature tool: the first saved).
     property string activeSignature: ""
     property string activeStamp: "standard:Approved"
+    /// What the Image tool places: "image:<id>" ("": the first saved).
+    property string activeImage: ""
+    /// How the Date tool writes today's date.
+    property string dateStyle: "numeric"
+    readonly property var dateStyles: [
+        { id: "numeric" }, { id: "abbreviated" }, { id: "long" }, { id: "iso" }
+    ]
+    /// Today's date in `style` (one of dateStyles).
+    function dateString(style, date) {
+        const d = date || new Date()
+        switch (style) {
+        case "abbreviated": return d.toLocaleDateString(Qt.locale(), "d MMM yyyy")
+        case "long": return d.toLocaleDateString(Qt.locale(), Locale.LongFormat)
+        case "iso": return Qt.formatDate(d, "yyyy-MM-dd")
+        }
+        return d.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+    }
     /// How the Underline tool marks text: "straight", or "squiggly" (a PDF Squiggly).
     property string underlineStyle: "straight"
     readonly property var underlineStyles: [
@@ -144,6 +161,8 @@ QtObject {
         property alias penStroke: settings.penStroke
         property alias activeSignature: settings.activeSignature
         property alias activeStamp: settings.activeStamp
+        property alias activeImage: settings.activeImage
+        property alias dateStyle: settings.dateStyle
         property alias underlineStyle: settings.underlineStyle
         property alias textEdit: settings.textEdit
         property alias autosave: settings.autosave

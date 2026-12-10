@@ -36,7 +36,7 @@ subscription, no account, no cloud. Your documents never leave your device.
 
 ## Features
 
-- **View and Annotate modes**, with the tools in islands floating over the pages
+- **View, Annotate and Fill & Sign modes**, with the tools in islands floating over the pages
 - **Annotate:** highlight, underline (straight or squiggly), strikethrough, replace and
   insert text, pen (freehand or line), sticky note, area (a box around a figure or
   equation, solid or dashed, with a fill colour), text box. Each tool remembers its colour
@@ -49,10 +49,15 @@ subscription, no account, no cloud. Your documents never leave your device.
   document from the selected pages
 - **Fill in forms:** click a text field to type (Tab and ⇧Tab move between fields), tick
   checkboxes and radio buttons, pick from combo boxes and lists; each change is one undo step
-- **Signatures:** draw one or type your name in a handwriting font, keep it, and place it with
-  the Signature tool (click, or drag to size) or by clicking an empty signature field
-- **Stamps:** the standard ones (Approved, Draft, Confidential…), your own text stamps
-  (optionally with the date and time) and image stamps; resizing keeps their proportions
+- **Fill & Sign:** Text, Signature, Date, Checkmark, Cross, Stamp and Image tools. Draw a
+  signature, type your name in a handwriting font, or make one from a picture of it on paper
+  (it becomes ink) or a PDF or SVG (kept as vectors); place it with the Signature tool (click,
+  or drag to size), or with a click on a "Sign here" flag or an empty signature field. Stamps,
+  marks and signatures come in a choice of inks or a colour of your own, and can be recoloured
+  after they're placed
+- **Stamps** (in Fill & Sign): the standard ones (Approved, Draft, Confidential…) and your own
+  text stamps (optionally with the date and time); pictures with the Image tool; resizing keeps
+  their proportions
 - **Sidebar:** thumbnails, outline, annotation list, search
 - **Tabs** and a Home screen with recent files; each file reopens where you left it
 - **Print** with or without annotations, which also saves a flattened copy
@@ -95,6 +100,8 @@ of December 2026, free versions; corrections are welcome.
 | Dashed outlines, separate fill colour     |   ✅   |    —    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
 | Text box                                  |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
 | Stamps and visible signatures             |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
+| Signature from a picture or vector file   |   ✅   |    ◐    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
+| Checkmark, cross and date tools           |   ✅   |    —    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
 | Fill in forms                             |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
 | Annotation list in the sidebar            |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
 | Export annotations as text or Markdown    |   ✅   |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |

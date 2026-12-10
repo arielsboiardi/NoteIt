@@ -345,6 +345,8 @@ void FormsTest::signsSignatureField()
 void FormsTest::stampToolClickPlaces()
 {
     selectTool(QStringLiteral("stamp"));
+    // Signatures and stamps have a mode of their own.
+    QCOMPARE(m_pane->property("mode").toString(), QStringLiteral("sign"));
     QVERIFY(m_pages->property("annotating").toBool());
     clickAt(300, 400);
     QTRY_COMPARE(stamps().size(), 2);
@@ -357,10 +359,11 @@ void FormsTest::stampToolClickPlaces()
     QVERIFY(qAbs(s["y"].toReal() + s["height"].toReal() / 2 - 400) < 2);
     QCOMPARE(selectedId(), s["id"].toInt());
     QCOMPARE(m_document->undoName(), QStringLiteral("Add Stamp"));
-    // No colours for stamps on its bar.
+    // Its bar: inks to redraw it in (see tst_fillsign), and no note.
     auto *bar = m_pages->findChild<QQuickItem *>(QStringLiteral("annotationBar"));
     QTRY_VERIFY(bar->isVisible());
-    QVERIFY(!findItem(bar, QStringLiteral("annotationCustomColour"))->isVisible());
+    QVERIFY(findItem(bar, QStringLiteral("annotationCustomColour"))->isVisible());
+    QVERIFY(!findItem(bar, QStringLiteral("annotationNote"))->isVisible());
 }
 
 void FormsTest::stampToolDragSizes()
@@ -397,6 +400,7 @@ void FormsTest::stampResizesInProportion()
 void FormsTest::signatureToolPlacesSignature()
 {
     selectTool(QStringLiteral("signature"));
+    QCOMPARE(m_pane->property("mode").toString(), QStringLiteral("sign"));
     clickAt(400, 650);
     QTRY_COMPARE(stamps().size(), 4);
     const QVariantMap s = stamps()[3].toMap();
@@ -404,6 +408,16 @@ void FormsTest::signatureToolPlacesSignature()
     // Signatures start 40 points tall.
     QVERIFY(qAbs(s["height"].toReal() - 40) < 1);
     QCOMPARE(m_document->undoName(), QStringLiteral("Add Signature"));
+
+    // Picked again, it's put down: Fill & Sign stays, and clicks fill in fields again.
+    QMetaObject::invokeMethod(m_pane, "selectTool", Q_ARG(QVariant, QStringLiteral("signature")));
+    QCOMPARE(m_pane->property("tool").toString(), QStringLiteral("select"));
+    QCOMPARE(m_pane->property("mode").toString(), QStringLiteral("sign"));
+    QVERIFY(m_pages->property("fillsForms").toBool());
+    // Annotate has no stamp tools.
+    QMetaObject::invokeMethod(m_pane, "setMode", Q_ARG(QVariant, QStringLiteral("annotate")));
+    QCOMPARE(m_pane->property("tool").toString(), QStringLiteral("select"));
+    QVERIFY(!findItem(m_window->contentItem(), QStringLiteral("stampButton"))->isVisible());
 }
 
 void FormsTest::savesToFile()

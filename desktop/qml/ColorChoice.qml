@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NoteIt
 
-// A row of the colours stamps and signatures come in (as StampLibrary names them).
+// A row of the colours stamps and signatures come in (as StampLibrary names them), then a
+// well for any other ("#rrggbb").
 Row {
     id: choice
 
@@ -40,9 +41,24 @@ Row {
             onClicked: choice.current = modelData
         }
     }
+    ColorWell {
+        objectName: "customStampColour"
+        anchors.verticalCenter: parent.verticalCenter
+        isSelected: choice.current.startsWith("#")
+        selectedColor: choice.colorOf(choice.current)
+        onChosen: color => choice.current = choice.hexOf(color)
+    }
+
+    /// "#rrggbb" for a colour.
+    function hexOf(color) {
+        const part = v => ("0" + Math.round(v * 255).toString(16)).slice(-2)
+        return "#" + part(color.r) + part(color.g) + part(color.b)
+    }
 
     /// As StampLibrary draws them.
     function colorOf(name) {
+        if (name.startsWith("#"))
+            return Qt.color(name)
         switch (name) {
         case "red": return Qt.rgba(0.80, 0.12, 0.12, 1)
         case "green": return Qt.rgba(0.10, 0.55, 0.22, 1)

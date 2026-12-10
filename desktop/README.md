@@ -42,11 +42,16 @@ pages.
 - **Forms:** click a text field to type in it (Tab and Shift+Tab move between fields,
   Return or a click elsewhere keeps the text, Esc drops it), tick checkboxes and radio
   buttons, pick from combo boxes and lists. Each change is one undo step.
-- **Signatures and stamps:** the Signature tool places a saved signature, drawn or typed in
-  a handwriting font; the Stamp tool a standard stamp (Approved, Draft, Confidential…), a
-  text stamp of your own (optionally dated) or an image. Click to place one, or drag to
-  size it; drag a corner to resize it in proportion. A click on an empty signature field
-  signs it. They're kept in the app's data folder and look the same in the Apple app.
+- **Fill & Sign:** a third mode beside View and Annotate (with no tool picked, clicks fill
+  in fields). Text and Date make text boxes (the date in a style picked from its ▾); Checkmark
+  and Cross tick boxes; the Signature tool places a saved signature, drawn, typed in a
+  handwriting font or made from a file (a picture becomes ink in the colour you pick; a PDF or
+  SVG stays vector, in its own colours); the Stamp tool a standard stamp (Approved, Draft,
+  Confidential…) or a text stamp of your own (optionally dated); the Image tool a picture.
+  Click to place one, or drag to size it; drag a corner to resize it in proportion. Unsigned
+  signature fields are flagged "Sign here": a click signs them. Stamps, marks and signatures
+  come in a choice of inks or a colour of your own, and their bar recolours them once placed.
+  They're kept in the app's data folder and look the same in the Apple app.
 - **Changes from other apps:** a file changed on disk is read again. If it changed here
   too and that isn't saved yet, a bar asks which version to keep.
 - **Print** with or without annotations, or with *Notes in margin*: each page beside a

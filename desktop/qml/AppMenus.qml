@@ -109,8 +109,15 @@ QtObject {
             MenuItem { action: appMenus.actions.tools[4] }
             MenuItem { action: appMenus.actions.tools[5] }
             MenuItem { action: appMenus.actions.tools[6] }
+            MenuSeparator {}
+            // Fill & Sign, in the toolbar's order.
+            MenuItem { action: appMenus.actions.tools[9] }
             MenuItem { action: appMenus.actions.tools[7] }
+            MenuItem { action: appMenus.actions.tools[10] }
+            MenuItem { action: appMenus.actions.tools[11] }
+            MenuItem { action: appMenus.actions.tools[12] }
             MenuItem { action: appMenus.actions.tools[8] }
+            MenuItem { action: appMenus.actions.tools[13] }
         },
         Menu {
             title: qsTr("&Window")

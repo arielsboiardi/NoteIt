@@ -141,6 +141,13 @@ final class LinkTargetsTests: XCTestCase {
     static func use(_ document: PDFDocument) {
         let view = AnnotatingPDFView(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
         view.document = document
+        // Following a link has PDFKit post an accessibility "page changed" notice later.
+        // Fired after the test, with the view gone, it crashes the test run
+        // (NSRangeException in -[PDFView _axPostPageChangeNotification:]).
+        defer {
+            NSObject.cancelPreviousPerformRequests(withTarget: view)
+            view.document = nil
+        }
         let previewer = LinkPreviewer(document: document)
         for index in 0..<document.pageCount {
             for link in document.page(at: index)?.annotations ?? [] where link.type == "Link" {

@@ -250,6 +250,8 @@ public:
         qreal fontSize = 0;    ///< 0: fits the field
         int align = 0;         ///< 0 left, 1 centre, 2 right
         bool signedField = false; ///< a signature field that is already signed
+        int firstRow = 0;      ///< a list box's first option shown (/TI)
+        qreal border = 1;      ///< its border's width
     };
     /// The page's form field widgets, hidden ones left out.
     QList<Field> fields(int index) const;

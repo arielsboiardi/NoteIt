@@ -1314,11 +1314,12 @@ ListView {
                     opacity: fieldArea.containsMouse ? 0.16 : 0.06
                     radius: fieldArea.field.type === "radio" ? Math.min(width, height) / 2 : 1
                 }
-                onClicked: {
+                onClicked: mouse => {
                     // Later: what it does redraws the page, and this with it.
                     const page = pageView.page, field = fieldArea.field
                     const under = fieldArea.mapToItem(view, 0, fieldArea.height)
-                    Qt.callLater(() => view.pressField(page, field, under))
+                    const fromTop = mouse.y / view.zoom
+                    Qt.callLater(() => view.pressField(page, field, under, fromTop))
                 }
             }
         }
@@ -2323,11 +2324,23 @@ ListView {
     // box or list shows its options, an empty signature field offers the saved signatures.
     // Each change is one undo step. Fields aren't added or removed.
 
+    /// The option of list box `field` drawn `fromTop` down it (page units), or -1: rows
+    /// 1.116 times its font size tall (12 if it fits the box), from twice its border down,
+    /// from its first shown option, as MuPDF draws them (MuDocument's fixListAppearance).
+    function listRow(field, fromTop) {
+        if (fromTop === undefined || field.options.length === 0)
+            return -1
+        const size = field.fontSize > 0 ? field.fontSize : 12
+        const row = field.firstRow + Math.floor((fromTop - field.border * 2 - size * 0.25) / (size * 1.116))
+        return row < field.options.length ? Math.max(field.firstRow, row) : -1
+    }
+
     /// The text field being typed in: { page, field (as PdfDocument.fields has it) }, or null.
     property var fieldEdit: null
 
-    /// What a click on `field` of page `page` does; `under` is the view point under it.
-    function pressField(page, field, under) {
+    /// What a click on `field` of page `page` does; `under` is the view point under it,
+    /// `fromTop` how far down the field it was (page units), if on the field.
+    function pressField(page, field, under, fromTop) {
         endFieldEdit(true)
         forceActiveFocus()
         closeNote()
@@ -2342,8 +2355,14 @@ ListView {
         case "radio":
             document.toggleField(page, field.id)
             break
+        case "list": {
+            // The row clicked is chosen, in the field (its options are drawn in it).
+            const row = listRow(field, fromTop)
+            if (row >= 0 && field.options[row] !== field.value)
+                document.setFieldValue(page, field.id, field.options[row])
+            break
+        }
         case "combo":
-        case "list":
             fieldMenu.field = { page: page, field: field }
             fieldMenu.popup(view, under.x, under.y + 2)
             break

@@ -1262,6 +1262,8 @@ QVariantList PdfDocument::fields(int page) const
         item.insert(QStringLiteral("fontSize"), f.fontSize);
         item.insert(QStringLiteral("align"), f.align);
         item.insert(QStringLiteral("signed"), signedField);
+        item.insert(QStringLiteral("firstRow"), f.firstRow);
+        item.insert(QStringLiteral("border"), f.border);
         result.append(item);
     }
     return result;

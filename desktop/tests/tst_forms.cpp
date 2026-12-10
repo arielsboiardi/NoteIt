@@ -4,6 +4,7 @@
 // signature field, and the Signature and Stamp tools. Works on a copy of form.pdf, with
 // the stamp library in Qt's test folder.
 
+#include "DocumentRegistry.h"
 #include "FileThumbnailProvider.h"
 #include "IconProvider.h"
 #include "PageImageProvider.h"
@@ -61,6 +62,8 @@ private slots:
     void escapeDropsTyping();
     void ticksAndChooses();
     void choosesFromCombo();
+    void choosesListRowInPlace();
+    void emptySignatureFieldHasNoArrow();
     void readOnlyFieldsStay();
     void signsSignatureField();
     void stampToolClickPlaces();
@@ -78,6 +81,8 @@ private:
     void selectTool(const QString &tool);
     void type(const QString &text);
     QVariantList stamps() { return m_document->annotations(0); }
+    QImage rendered();
+    int pixelsNear(const QImage &page, const QRectF &rect, const QColor &color);
     int selectedId();
     void waitBetweenClicks() { QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50); }
 
@@ -153,6 +158,28 @@ QVariantMap FormsTest::field(const QString &name, int page)
             return f.toMap();
     }
     return {};
+}
+
+QImage FormsTest::rendered()
+{
+    const auto doc = DocumentRegistry::get(m_document->docId());
+    QString error;
+    return doc ? doc->render(0, 1.0, &error) : QImage();
+}
+
+int FormsTest::pixelsNear(const QImage &page, const QRectF &rect, const QColor &color)
+{
+    int count = 0;
+    const QRect r = rect.toAlignedRect().intersected(page.rect());
+    for (int y = r.top(); y <= r.bottom(); ++y) {
+        for (int x = r.left(); x <= r.right(); ++x) {
+            const QColor c = page.pixelColor(x, y);
+            if (std::abs(c.red() - color.red()) <= 12 && std::abs(c.green() - color.green()) <= 12
+                && std::abs(c.blue() - color.blue()) <= 12)
+                ++count;
+        }
+    }
+    return count;
 }
 
 void FormsTest::clickField(const QString &name, int page)
@@ -296,6 +323,54 @@ void FormsTest::choosesFromCombo()
     QTest::keyClick(m_window, Qt::Key_Down);
     QTest::keyClick(m_window, Qt::Key_Return);
     QTRY_COMPARE(field(QStringLiteral("country"))["value"].toString(), QStringLiteral("Italy"));
+}
+
+void FormsTest::choosesListRowInPlace()
+{
+    // A list box shows its options: a click on one chooses it, with no menu.
+    const QVariantMap colour = field(QStringLiteral("colour"));
+    const qreal size = colour["fontSize"].toReal() > 0 ? colour["fontSize"].toReal() : 12;
+    const qreal rowTop = colour["border"].toReal() * 2 + size * 0.25;
+    // The middle of the third row, Blue.
+    const qreal y = colour["y"].toReal() + rowTop + size * 1.116 * 2.5;
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {},
+                      windowPoint(0, colour["x"].toReal() + 20, y).toPoint());
+    QTRY_COMPARE(field(QStringLiteral("colour"))["value"].toString(), QStringLiteral("Blue"));
+    auto *menu = m_pages->findChild<QObject *>(QStringLiteral("fieldMenu"));
+    QTest::qWait(50);
+    QVERIFY(!menu->property("visible").toBool());
+    QCOMPARE(m_document->undoName(), QStringLiteral("Choose Option"));
+    // The chosen row is marked in the field (and in the file), as other readers do.
+    const QRectF box(colour["x"].toReal(), colour["y"].toReal(), colour["width"].toReal(), colour["height"].toReal());
+    const QRectF row(box.x() + 2, box.y() + rowTop + size * 1.116 * 2, box.width() - 4, size * 1.116);
+    const QImage page = rendered();
+    QVERIFY(pixelsNear(page, row, QColor(153, 193, 218)) > 50);
+    // Only that row.
+    const QRectF first(box.x() + 2, box.y() + rowTop, box.width() - 4, size * 1.116);
+    QCOMPARE(pixelsNear(page, first, QColor(153, 193, 218)), 0);
+    // Another click moves it.
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {},
+                      windowPoint(0, colour["x"].toReal() + 20, colour["y"].toReal() + rowTop + size * 0.5).toPoint());
+    QTRY_COMPARE(field(QStringLiteral("colour"))["value"].toString(), QStringLiteral("Red"));
+    QTRY_VERIFY(pixelsNear(rendered(), first, QColor(153, 193, 218)) > 50);
+    QCOMPARE(pixelsNear(rendered(), row, QColor(153, 193, 218)), 0);
+    // Drawing it adds no undo step: an undo takes back the last choice.
+    QCOMPARE(m_document->undoName(), QStringLiteral("Choose Option"));
+    QVERIFY(m_document->undo());
+    QTRY_COMPARE(field(QStringLiteral("colour"))["value"].toString(), QStringLiteral("Blue"));
+    QTRY_VERIFY(pixelsNear(rendered(), row, QColor(153, 193, 218)) > 50);
+}
+
+void FormsTest::emptySignatureFieldHasNoArrow()
+{
+    // MuPDF's own orange "SIGN" arrow isn't drawn (the app has its "Sign here").
+    const QVariantMap f = field(QStringLiteral("signature"));
+    QVERIFY(!f.isEmpty());
+    QVERIFY(!f["signed"].toBool());
+    const QRectF box(f["x"].toReal(), f["y"].toReal(), f["width"].toReal(), f["height"].toReal());
+    QCOMPARE(pixelsNear(rendered(), box, QColor(242, 84, 46)), 0);
 }
 
 void FormsTest::readOnlyFieldsStay()

@@ -509,6 +509,30 @@ bool isShown(fz_context *ctx, pdf_annot *annot)
     return !(pdf_annot_flags(ctx, annot) & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE | PDF_ANNOT_IS_NO_VIEW));
 }
 
+void fixListAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *widget, bool shown);
+
+// A page's form fields, as the file has them. MuPDF gives an empty signature field an
+// orange "SIGN" arrow of its own (kept in memory, never saved): left out, as the app
+// shows its own "Sign here", and nothing that isn't in the file is printed or exported.
+// (MuPDF puts that arrow in place of any the file gives an unsigned field, so those
+// aren't shown either.)
+
+void runWidgets(fz_context *ctx, pdf_page *page, fz_device *device)
+{
+    // Appearances as MuPDF draws them, then list boxes' chosen rows on them.
+    pdf_update_page(ctx, page);
+    for (pdf_annot *widget = pdf_first_widget(ctx, page); widget; widget = pdf_next_widget(ctx, widget))
+        fixListAppearance(ctx, page->doc, widget, true);
+    for (pdf_annot *widget = pdf_first_widget(ctx, page); widget; widget = pdf_next_widget(ctx, widget)) {
+        if (pdf_widget_type(ctx, widget) == PDF_WIDGET_TYPE_SIGNATURE) {
+            pdf_obj *appearance = pdf_annot_ap(ctx, widget);
+            if (!appearance || pdf_is_local_object(ctx, page->doc, appearance))
+                continue;
+        }
+        pdf_run_annot(ctx, widget, device, fz_identity, nullptr);
+    }
+}
+
 } // namespace
 
 fz_display_list *MuDocument::keepDisplayList(fz_context *ctx, int index, QString *error) const
@@ -559,7 +583,7 @@ fz_display_list *MuDocument::keepDisplayList(fz_context *ctx, int index, QString
                 else if (isShown(ctx, a))
                     drawCaret(ctx, device, a, caretDisplayRect(ctx, text, pdf_bound_annot(ctx, a)));
             }
-            fz_run_page_widgets(ctx, page, device, fz_identity, nullptr);
+            runWidgets(ctx, pdfPage, device);
             fz_close_device(ctx, device);
         }
     }
@@ -603,7 +627,10 @@ fz_display_list *MuDocument::bareDisplayList(fz_context *ctx, int index, QString
         list = fz_new_display_list(ctx, fz_bound_page(ctx, page));
         device = fz_new_list_device(ctx, list);
         fz_run_page_contents(ctx, page, device, fz_identity, nullptr);
-        fz_run_page_widgets(ctx, page, device, fz_identity, nullptr);
+        if (pdf_page *pdfPage = pdf_page_from_fz_page(ctx, page))
+            runWidgets(ctx, pdfPage, device);
+        else
+            fz_run_page_widgets(ctx, page, device, fz_identity, nullptr);
         fz_close_device(ctx, device);
     }
     fz_always(ctx)
@@ -1726,6 +1753,142 @@ void fixAreaFill(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
 
 constexpr char kNoteIconMark[] = "%NoteIt note icon\n";
 
+constexpr const char *kListSelectionMark = "% NoteIt: chosen rows\n";
+
+/// Puts `bands` (fills of the chosen rows) in a list box's appearance `stream`, after its
+/// clip to inside the border and before its text, unless they're there. Whether it did.
+bool addListBands(fz_context *ctx, pdf_document *pdf, pdf_obj *stream, const char *bands, size_t used)
+{
+    fz_buffer *old = pdf_load_stream(ctx, stream);
+    fz_buffer *changed = nullptr;
+    bool added = false;
+    fz_var(changed);
+    fz_var(added);
+    fz_try(ctx)
+    {
+        unsigned char *data = nullptr;
+        const size_t length = fz_buffer_storage(ctx, old, &data);
+        const char *text = reinterpret_cast<const char *>(data);
+        const size_t markLength = strlen(kListSelectionMark);
+        bool marked = false;
+        for (size_t i = 0; i + markLength <= length && !marked; ++i)
+            marked = memcmp(text + i, kListSelectionMark, markLength) == 0;
+        size_t at = 0;
+        for (size_t i = 0; i + 4 <= length && at == 0; ++i) {
+            if (memcmp(text + i, "W\nn\n", 4) == 0)
+                at = i + 4;
+        }
+        if (!marked && at > 0) {
+            changed = fz_new_buffer(ctx, length + used + 64);
+            fz_append_data(ctx, changed, data, at);
+            fz_append_string(ctx, changed, kListSelectionMark);
+            fz_append_string(ctx, changed, "q 0.6 0.757 0.855 rg\n");
+            fz_append_data(ctx, changed, bands, used);
+            fz_append_string(ctx, changed, "Q\n");
+            fz_append_data(ctx, changed, data + at, length - at);
+            pdf_update_stream(ctx, pdf, stream, changed, 0);
+            added = true;
+        }
+    }
+    fz_always(ctx)
+    {
+        fz_drop_buffer(ctx, changed);
+        fz_drop_buffer(ctx, old);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+    return added;
+}
+
+/// A list box's appearance with its chosen options marked, as other readers draw them
+/// (MuPDF lists the options only): a band behind each, under its text. The rows are
+/// MuPDF's: 1.116 times the font size tall, from the top inside the border (twice its
+/// width in), from option /TI (ISO 32000 12.7.4.4).
+///
+/// `shown`: the appearance MuPDF draws, if it's its own copy for display, as it makes for
+/// every field of a form that asks readers to (/NeedAppearances) and for an empty
+/// signature field; else the document's, once per appearance MuPDF writes (from editPage).
+void fixListAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *widget, bool shown)
+{
+    if (pdf_widget_type(ctx, widget) != PDF_WIDGET_TYPE_LISTBOX)
+        return;
+    pdf_obj *obj = pdf_annot_obj(ctx, widget);
+    if (pdf_dict_get_int(ctx, pdf_dict_get(ctx, obj, PDF_NAME(MK)), PDF_NAME(R)) % 360 != 0)
+        return;
+
+    const int count = pdf_choice_widget_options(ctx, widget, 1, nullptr);
+    const int chosenCount = pdf_choice_widget_value(ctx, widget, nullptr);
+    if (count <= 0 || chosenCount <= 0 || count > 256 || chosenCount > 256)
+        return;
+    const char *options[256];
+    const char *chosen[256];
+    pdf_choice_widget_options(ctx, widget, 1, options);
+    pdf_choice_widget_value(ctx, widget, chosen);
+
+    const char *font = nullptr;
+    float size = 0, color[4] = {};
+    int n = 0;
+    pdf_annot_default_appearance(ctx, widget, &font, &size, &n, color);
+    if (size <= 0)
+        size = 12;
+    const float border = pdf_annot_border_width(ctx, widget);
+    const fz_rect rect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
+    const float width = rect.x1 - rect.x0, height = rect.y1 - rect.y0;
+    const float top = height - border * 2, line = size * 1.116f;
+    const int first = std::max(0, pdf_dict_get_int(ctx, obj, PDF_NAME(TI)));
+
+    // MuPDF calls only from here (no C++ objects a MuPDF error would skip).
+    char bands[4096] = "";
+    size_t used = 0;
+    for (int i = first; i < count; ++i) {
+        bool isChosen = false;
+        for (int c = 0; c < chosenCount && !isChosen; ++c)
+            isChosen = options[i] && chosen[c] && strcmp(options[i], chosen[c]) == 0;
+        if (!isChosen || used + 96 > sizeof bands)
+            continue;
+        const float y = top - (i - first + 1) * line - size * 0.25f;
+        used += fz_snprintf(bands + used, sizeof bands - used, "%g %g %g %g re f\n",
+                            border, y, width - border * 2, line);
+    }
+    if (used == 0)
+        return;
+
+    if (!shown) {
+        pdf_obj *stream = pdf_dict_getp(ctx, obj, "AP/N");
+        if (pdf_is_stream(ctx, stream) && !pdf_is_local_object(ctx, pdf, stream)
+            && addListBands(ctx, pdf, stream, bands, used)) {
+            // Up to date: MuPDF isn't to draw it again over this.
+            pdf_clean_obj(ctx, obj);
+            pdf_set_annot_resynthesised(ctx, widget);
+        }
+        return;
+    }
+    // Its copy for display is found with its local objects in view, and changed as MuPDF
+    // changes it (an implicit operation: no undo step, never saved).
+    pdf_annot_push_local_xref(ctx, widget);
+    bool began = false;
+    fz_var(began);
+    fz_try(ctx)
+    {
+        pdf_obj *stream = pdf_dict_getp(ctx, obj, "AP/N");
+        if (pdf_is_stream(ctx, stream) && pdf_is_local_object(ctx, pdf, stream)) {
+            pdf_begin_implicit_operation(ctx, pdf);
+            began = true;
+            addListBands(ctx, pdf, stream, bands, used);
+            pdf_end_operation(ctx, pdf);
+            began = false;
+        }
+    }
+    fz_always(ctx)
+    {
+        if (began)
+            pdf_abandon_operation(ctx, pdf);
+        pdf_annot_pop_local_xref(ctx, widget);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
 void fixNoteAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
@@ -2674,6 +2837,8 @@ bool MuDocument::editPage(int index, const char *name, Edit &&edit)
                 else if (pdf_annot_type(ctx, a) == PDF_ANNOT_LINE)
                     fixLineAppearance(ctx, pdf, a);
             }
+            for (pdf_annot *w = pdf_first_widget(ctx, page); w; w = pdf_next_widget(ctx, w))
+                fixListAppearance(ctx, pdf, w, false);
             addMissingResources(ctx, page);
             pdf_end_operation(ctx, pdf);
         } else {
@@ -3341,7 +3506,8 @@ QList<MuDocument::Field> MuDocument::fields(int index) const
     for (pdf_annot *w = first; w;) {
         enum pdf_widget_type type = PDF_WIDGET_TYPE_UNKNOWN;
         fz_rect rect = fz_empty_rect;
-        int id = 0, flags = 0, fieldFlags = 0, maxLength = 0, quadding = 0;
+        int id = 0, flags = 0, fieldFlags = 0, maxLength = 0, quadding = 0, firstRow = 0;
+        float border = 1;
         bool readOnly = false, isSigned = false, on = false;
         char *name = nullptr;
         const char *value = nullptr;
@@ -3361,6 +3527,8 @@ QList<MuDocument::Field> MuDocument::fields(int index) const
             fieldFlags = pdf_field_flags(ctx, obj);
             readOnly = pdf_widget_is_readonly(ctx, w);
             quadding = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, obj, PDF_NAME(Q)));
+            firstRow = std::max(0, pdf_dict_get_int(ctx, obj, PDF_NAME(TI)));
+            border = pdf_annot_border_width(ctx, w);
             if (type == PDF_WIDGET_TYPE_TEXT)
                 maxLength = pdf_text_widget_max_len(ctx, w);
             if (type == PDF_WIDGET_TYPE_SIGNATURE)
@@ -3405,6 +3573,8 @@ QList<MuDocument::Field> MuDocument::fields(int index) const
             field.fontSize = fontSize;
             field.align = std::clamp(quadding, 0, 2);
             field.signedField = isSigned;
+            field.firstRow = firstRow;
+            field.border = border;
             result.append(field);
         }
         fz_free(ctx, name);

@@ -291,6 +291,7 @@ private slots:
     void undoesAndRedoes();
     void groupsChanges();
     void tracksModified();
+    void undoesOneStepAfterSaving();
     void redrawsChangedPages();
     void lockedDocumentCantBeAnnotated();
     void drawsLines();
@@ -1917,6 +1918,49 @@ void AnnotationsTest::tracksModified()
     QVERIFY(doc->isModified());
     QVERIFY(doc->undo());
     QVERIFY(doc->isModified());
+}
+
+void AnnotationsTest::undoesOneStepAfterSaving()
+{
+    // Writing the file must not add to the undo history or merge two steps.
+    auto doc = openCopy();
+    const QString copy = m_dir.filePath(QStringLiteral("undoesOneStepAfterSaving-copy.pdf"));
+    QString error;
+    const int id = doc->addArea(0, QRectF(460, 600, 40, 40), Qt::black, 1);
+    QVERIFY(doc->setAnnotationColor(0, id, Qt::red));
+    QVERIFY(doc->save(m_path, &error));
+    QVERIFY(doc->save(copy, &error, false)); // Save a Copy, with nothing changed between.
+    QVERIFY(!doc->isModified());
+    QVERIFY(doc->setAnnotationColor(0, id, kBlue));
+    QVERIFY(doc->save(copy, &error, false));
+    QVERIFY(doc->saveFlattened(copy, &error, true)); // Export or print.
+    QVERIFY(doc->isModified());
+    QVERIFY(doc->save(m_path, &error));
+    QVERIFY(!doc->isModified());
+    QCOMPARE(doc->undoName(), QStringLiteral("Change Colour"));
+
+    QVERIFY(doc->undo());
+    QVERIFY(near(doc->annotations(0)[0].color, QColor(Qt::red)));
+    QVERIFY(doc->isModified());
+    QVERIFY(doc->undo());
+    QVERIFY(near(doc->annotations(0)[0].color, QColor(Qt::black)));
+    QVERIFY(doc->undo());
+    QVERIFY(doc->annotations(0).isEmpty());
+    QVERIFY(!doc->canUndo());
+    QVERIFY(doc->redo());
+    QVERIFY(near(doc->annotations(0)[0].color, QColor(Qt::black)));
+    QVERIFY(doc->redo());
+    QVERIFY(near(doc->annotations(0)[0].color, QColor(Qt::red)));
+    QVERIFY(doc->isModified());
+    QVERIFY(doc->redo());
+    QVERIFY(near(doc->annotations(0)[0].color, kBlue));
+    QVERIFY(!doc->isModified());
+    QVERIFY(!doc->canRedo());
+
+    // The saved file has the last colour.
+    doc.reset();
+    auto saved = openCopy();
+    QVERIFY(near(saved->annotations(0)[0].color, kBlue));
 }
 
 void AnnotationsTest::redrawsChangedPages()

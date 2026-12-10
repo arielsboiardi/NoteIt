@@ -46,13 +46,21 @@ jobs:
 
       # No DEVELOPMENT_TEAM here (Local.xcconfig is not in git), so the app is signed
       # to run locally: fine for testing, not for distribution.
+      # For a release (a v* tag, run by release.yml), the build number (CFBundleVersion) is
+      # the release workflow's run number: it only goes up, as macOS and the Mac App Store
+      # expect. Other builds keep the project's.
       - name: Build
         if: matrix.runner == 'xcode-27'
         run: |
+          build_number=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            build_number=(CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER")
+          fi
           xcodebuild build \
             -project apple/NoteIt.xcodeproj -scheme NoteIt -configuration Release \
             -destination 'generic/platform=macOS' \
-            -derivedDataPath build/DerivedData
+            -derivedDataPath build/DerivedData \
+            "${build_number[@]}"
 
       - name: Package
         if: matrix.runner == 'xcode-27'

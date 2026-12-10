@@ -43,12 +43,12 @@ final class EditorState: ObservableObject {
             guard mode != oldValue else { return }
             switch mode {
             case .read: tool = lastViewTool
-            case .annotate: if tool.isViewTool { tool = .select }
+            case .annotate, .sign: if tool.mode != mode { tool = .select }
             }
         }
     }
 
-    /// The View tool to return to when leaving Annotate mode.
+    /// The View tool to return to when leaving Annotate or Fill & Sign.
     private var lastViewTool: AnnotationTool = .select
 
     /// A magnifying lens that follows the pointer (Mac).
@@ -204,6 +204,15 @@ final class EditorState: ObservableObject {
     /// The signature the Signature tool places, and the stamp the Stamp tool places.
     @Published var activeSignature: Signature?
     @Published var activeStamp: StampChoice? = .standard(.approved)
+    /// Colours signatures, stamps and marks were last changed to, which the next ones
+    /// placed take (by `StampContent.inkKey`).
+    @Published var stampInks: [String: PlatformColor] = [:]
+    /// The image the Image tool places.
+    @Published var activeImage: ImageStamp?
+    /// How the Date tool writes the date.
+    @Published var dateStyle = DateStyle(rawValue: UserDefaults.standard.string(forKey: DateStyle.key) ?? "") ?? .numeric {
+        didSet { UserDefaults.standard.set(dateStyle.rawValue, forKey: DateStyle.key) }
+    }
     /// Sheets for making a signature or a text stamp, and choosing an image stamp.
     @Published var showsSignatureCreator = false
     @Published var showsTextStampCreator = false
@@ -337,26 +346,26 @@ final class EditorState: ObservableObject {
 
     // MARK: - Tools
 
-    func style(for tool: AnnotationTool) -> ToolStyle { styles[tool] ?? tool.defaultStyle }
+    func style(for tool: AnnotationTool) -> ToolStyle { styles[tool.styleTool] ?? tool.styleTool.defaultStyle }
 
-    func setStyle(_ style: ToolStyle, for tool: AnnotationTool) { styles[tool] = style }
+    func setStyle(_ style: ToolStyle, for tool: AnnotationTool) { styles[tool.styleTool] = style }
 
-    /// Picks a tool. Picking the active annotation tool again puts it down;
-    /// picking a View tool switches to View mode.
+    /// Picks a tool, switching to its mode. Picking the active annotation tool again puts
+    /// it down (Select, in the same mode).
     func toggle(_ newTool: AnnotationTool) {
         if newTool.isViewTool {
             mode = .read
             tool = newTool
             return
         }
-        mode = .annotate
+        mode = newTool.mode
         tool = (tool == newTool) ? .select : newTool
     }
 
     /// Picks an annotation tool, leaving it picked if it already is (choosing how it
     /// works from its menu).
     func pick(_ newTool: AnnotationTool) {
-        mode = .annotate
+        mode = newTool.mode
         tool = newTool
     }
 
@@ -678,6 +687,7 @@ final class EditorState: ObservableObject {
         view.layoutFieldEditor()
         let markers = noteMarkers(in: view)
         overlay.updateNotes(markers)
+        overlay.updateSignHere(signHereFlags(in: view))
         overlay.updateNoteCard(noteCardAnchor(in: view, markers: markers))
     }
 
@@ -703,6 +713,15 @@ final class EditorState: ObservableObject {
             }
         }
         return markers
+    }
+
+    /// "Sign here" on the visible pages' empty signature fields, at their top-left corner.
+    private func signHereFlags(in view: AnnotatingPDFView) -> [SignHereFlag] {
+        view.visiblePages.flatMap { page in
+            page.annotations
+                .filter { $0.isSignatureField && $0.shouldDisplay && !$0.isSignedField }
+                .map { SignHereFlag(field: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
+        }
     }
 
     /// What the open note card is attached to: the annotation's post-it (or where it
@@ -909,7 +928,7 @@ final class EditorState: ObservableObject {
     /// Adds an empty text box in the Text tool's style, its top-left corner at `topLeft`
     /// (page coordinates), `width` wide or growing with its text, and starts typing in it.
     /// It becomes an undoable addition once it has text.
-    func addTextBox(topLeft: CGPoint, width: CGFloat?, on page: PDFPage) {
+    func addTextBox(topLeft: CGPoint, width: CGFloat?, text: String? = nil, on page: PDFPage) {
         let style = style(for: .text)
         let box = AnnotationFactory.textBox(topLeft: topLeft, width: width, font: style.textFont,
                                             color: style.color, alignment: style.alignment,
@@ -920,6 +939,10 @@ final class EditorState: ObservableObject {
         frame.origin.x = min(max(frame.minX, pageBox.minX), max(pageBox.maxX - frame.width, pageBox.minX))
         frame.origin.y = min(max(frame.minY, pageBox.minY), max(pageBox.maxY - frame.height, pageBox.minY))
         box.bounds = frame
+        if let text {
+            box.contents = text
+            box.fitText()
+        }
         page.addAnnotation(box)
         pdfView?.annotationsChanged(on: page)
         beginTextEditing(box, isNew: true)
@@ -1492,6 +1515,13 @@ final class OverlayState: ObservableObject {
     func updateNotes(_ markers: [NoteMarker]) {
         if markers != noteMarkers { noteMarkers = markers }
     }
+
+    /// Flags on empty signature fields.
+    @Published private(set) var signHere: [SignHereFlag] = []
+
+    func updateSignHere(_ flags: [SignHereFlag]) {
+        if flags != signHere { signHere = flags }
+    }
     var showsTextBar = false
 
     /// The magnifying lens, if shown.
@@ -1524,6 +1554,16 @@ struct LinePoints: Equatable {
 }
 
 /// A post-it beside the page for an annotation that has a note.
+/// A "Sign here" flag: an empty signature field and its frame (SwiftUI coordinates).
+struct SignHereFlag: Identifiable, Equatable {
+    let field: PDFAnnotation
+    let frame: CGRect
+
+    var id: ObjectIdentifier { ObjectIdentifier(field) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.field === rhs.field && lhs.frame == rhs.frame }
+}
+
 struct NoteMarker: Identifiable, Equatable {
     let annotation: PDFAnnotation
     /// In the PDF view's SwiftUI coordinates.

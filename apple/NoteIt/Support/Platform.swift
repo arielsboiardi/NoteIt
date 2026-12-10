@@ -81,7 +81,7 @@ extension PlatformColor {
 extension Image {
     /// An SF Symbol, or one of the app's own (Assets.xcassets).
     init(symbol name: String) {
-        if name == UnderlineStyle.squigglySymbol {
+        if name == UnderlineStyle.squigglySymbol || name == AnnotationTool.stampSymbol {
             self.init(name)
         } else {
             self.init(systemName: name)
@@ -380,7 +380,7 @@ extension PDFAnnotation {
         case "Ink": isSpline ? PenStroke.line.systemImage : "scribble"
         case "Line": PenStroke.line.systemImage
         case "Square": "rectangle.dashed"
-        case "Stamp": isSignature ? "signature" : "seal"
+        case "Stamp": isSignature ? "signature" : AnnotationTool.stampSymbol
         default: "pencil"
         }
     }

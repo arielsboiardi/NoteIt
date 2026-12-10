@@ -249,6 +249,11 @@ struct ColorPreset: Identifiable {
         ColorPreset(title: "Green", platformColor: PlatformColor(red: 0.10, green: 0.52, blue: 0.20, alpha: 1)),
     ]
 
+    /// Stamps and signatures: the ink colours they come in.
+    static let stampInks = StampColor.allCases.map {
+        ColorPreset(title: $0.title, platformColor: $0.platformColor)
+    }
+
     /// A text box's background: light enough for text on it.
     static let background = [
         ColorPreset(title: "White", platformColor: PlatformColor(red: 1, green: 1, blue: 1, alpha: 1)),

@@ -91,7 +91,7 @@ struct FormatTarget {
     }
 
     private static func kind(of tool: AnnotationTool) -> FormatKind {
-        switch tool {
+        switch tool.styleTool {
         case .ink: .ink
         case .note: .note
         case .area: .area

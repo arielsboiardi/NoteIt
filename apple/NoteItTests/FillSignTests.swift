@@ -1,0 +1,279 @@
+import XCTest
+import PDFKit
+import UniformTypeIdentifiers
+
+/// Fill & Sign: its tools and their modes, stamp and signature colours (the presets, one
+/// of the user's own, and files saved before custom colours), the date styles, signatures
+/// made from a picture or a vector file, and recolouring placed stamps. Pictures and
+/// vector files are made here, in a temporary folder.
+final class FillSignTests: XCTestCase {
+
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("FillSignTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    // MARK: - Tools
+
+    func testSignToolsBelongToFillAndSign() {
+        XCTAssertEqual(AnnotationTool.signTools, [.formText, .signature, .date, .check, .cross, .stamp, .image])
+        for tool in AnnotationTool.signTools {
+            XCTAssertEqual(tool.mode, .sign, "\(tool)")
+        }
+        XCTAssertEqual(AnnotationTool.text.mode, .annotate)
+        // Text and Date make text boxes, in the Text tool's style.
+        XCTAssertTrue(AnnotationTool.formText.placesText)
+        XCTAssertTrue(AnnotationTool.date.placesText)
+        XCTAssertEqual(AnnotationTool.date.styleTool, .text)
+        XCTAssertEqual(AnnotationTool.formText.styleTool, .text)
+        // The others place stamps; none of them fills in fields with a click.
+        for tool: AnnotationTool in [.signature, .check, .cross, .stamp, .image] {
+            XCTAssertTrue(tool.placesStamps, "\(tool)")
+            XCTAssertFalse(tool.fillsForms, "\(tool)")
+        }
+        XCTAssertFalse(AnnotationTool.date.fillsForms)
+    }
+
+    func testDateStylesWriteTheDateOnly() throws {
+        var parts = DateComponents()
+        parts.year = 2026; parts.month = 3; parts.day = 7; parts.hour = 15; parts.minute = 42
+        let date = try XCTUnwrap(Calendar.current.date(from: parts))
+        XCTAssertEqual(DateStyle.iso.string(from: date), "2026-03-07")
+        for style in DateStyle.allCases {
+            let text = style.string(from: date)
+            XCTAssertFalse(text.isEmpty, "\(style)")
+            XCTAssertTrue(text.contains("2026") || text.contains("26"), "\(style): \(text)")
+            XCTAssertFalse(text.contains("42"), "\(style) has the time: \(text)")
+        }
+    }
+
+    // MARK: - Colours
+
+    func testPresetColoursSaveByName() throws {
+        let stamp = TextStamp(text: "PAID", color: .green, dated: false)
+        let json = String(decoding: try JSONEncoder().encode(stamp), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"color\":\"green\""), json)
+        XCTAssertEqual(try JSONDecoder().decode(TextStamp.self, from: Data(json.utf8)).color, .green)
+    }
+
+    func testFilesFromBeforeCustomColoursStillRead() throws {
+        // As Stamps.json and Signatures.json were written before.
+        let stamp = #"{"id":"6F1C2A3B-0000-4000-8000-000000000001","text":"RECEIVED","color":"navy","dated":true}"#
+        let read = try JSONDecoder().decode(TextStamp.self, from: Data(stamp.utf8))
+        XCTAssertEqual(read.color, .navy)
+        XCTAssertTrue(read.dated)
+        let signature = #"{"id":"6F1C2A3B-0000-4000-8000-000000000002","strokes":[],"size":[10,10],"text":"Ada","color":"blue"}"#
+        XCTAssertEqual(try JSONDecoder().decode(Signature.self, from: Data(signature.utf8)).color, .blue)
+    }
+
+    func testCustomColourRoundTrips() throws {
+        let picked = StampColor(PlatformColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 1))
+        XCTAssertNil(picked.name)
+        XCTAssertEqual(picked.title, "Custom")
+        XCTAssertEqual(picked.id, "#336699")
+        let stamp = TextStamp(text: "LATE", color: picked, dated: false)
+        let data = try JSONEncoder().encode(stamp)
+        let read = try JSONDecoder().decode(TextStamp.self, from: data)
+        XCTAssertEqual(read.color.red, 0.2, accuracy: 0.001)
+        XCTAssertEqual(read.color.green, 0.4, accuracy: 0.001)
+        XCTAssertEqual(read.color.blue, 0.6, accuracy: 0.001)
+        XCTAssertNil(read.color.name)
+        // Picked colours are kept as sRGB, whatever space they come in.
+        let grey = StampColor(PlatformColor(white: 0.5, alpha: 1))
+        XCTAssertEqual(grey.red, grey.green, accuracy: 0.001)
+        XCTAssertEqual(grey.green, grey.blue, accuracy: 0.001)
+    }
+
+    func testUnknownColourNameReadsAsBlack() throws {
+        let stamp = #"{"id":"6F1C2A3B-0000-4000-8000-000000000003","text":"X","color":"mauve","dated":false}"#
+        XCTAssertEqual(try JSONDecoder().decode(TextStamp.self, from: Data(stamp.utf8)).color, .black)
+    }
+
+    // MARK: - Stamps drawn
+
+    func testMarksAreDrawnInTheirInk() throws {
+        let red = PlatformColor(srgbRed: 0.8, green: 0.1, blue: 0.1, alpha: 1)
+        let check = StampAnnotation(content: .mark(.check), bounds: CGRect(x: 0, y: 0, width: 40, height: 40), ink: red)
+        XCTAssertTrue(check.isRecolourable)
+        let pixels = try render { context in
+            StampDrawing.draw(check.content, in: CGRect(x: 0, y: 0, width: 40, height: 40), context: context,
+                              ink: check.color)
+        }
+        XCTAssertGreaterThan(count(pixels, near: (204, 26, 26)), 20)
+        XCTAssertEqual(count(pixels, near: (20, 20, 20)), 0)
+        // Without one, black.
+        let plain = try render { context in
+            StampDrawing.draw(.mark(.cross), in: CGRect(x: 0, y: 0, width: 40, height: 40), context: context)
+        }
+        XCTAssertGreaterThan(count(plain, near: (20, 20, 20)), 20)
+    }
+
+    func testImagesKeepTheirColours() throws {
+        let image = try XCTUnwrap(makePicture().cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let stamp = StampAnnotation(content: .image(image), bounds: CGRect(x: 0, y: 0, width: 60, height: 30))
+        XCTAssertFalse(stamp.isRecolourable)
+        XCTAssertEqual(StampContent.image(image).inkKey, "image")
+        XCTAssertEqual(StampContent.mark(.check).inkKey, "mark")
+        XCTAssertEqual(StampContent.standard(.approved).inkKey, "stamp")
+    }
+
+    // MARK: - Signatures from files
+
+    func testPictureBecomesInk() throws {
+        let url = folder.appendingPathComponent("signature.png")
+        try pngData(of: makePicture()).write(to: url)
+        let made = try XCTUnwrap(SignatureArt.make(from: url))
+        XCTAssertEqual(made.kind, .mask)
+        guard case .mask(let mask) = made.preview else { return XCTFail("not a mask") }
+        // Cropped to the ink, the paper left out.
+        XCTAssertLessThan(mask.width, 340)
+        XCTAssertGreaterThan(mask.width, 280)
+        XCTAssertLessThan(mask.height, 160)
+        // Its corner is paper (clear); somewhere is solid ink.
+        let pixels = try grey(of: mask)
+        XCTAssertEqual(pixels[0], 0)
+        XCTAssertEqual(pixels.max(), 255)
+        // A drawn signature, recolourable.
+        let signature = Signature(color: .navy, artFile: "x.mask.png", artKind: .mask)
+        XCTAssertTrue(signature.isRecolourable)
+    }
+
+    func testVectorFilesStayVectors() throws {
+        let svg = folder.appendingPathComponent("signature.svg")
+        try Data("""
+        <svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80">
+        <path d="M10 60 C 50 0, 90 80, 130 30 S 180 60, 190 20" fill="none" stroke="#0a8a3a" stroke-width="8"/>
+        </svg>
+        """.utf8).write(to: svg)
+        let made = try XCTUnwrap(SignatureArt.make(from: svg))
+        XCTAssertEqual(made.kind, .vector)
+        XCTAssertTrue(made.data.starts(with: Array("%PDF".utf8)))
+        guard case .page(let page) = made.preview else { return XCTFail("not a page") }
+        XCTAssertEqual(page.getBoxRect(.mediaBox).width, 200, accuracy: 1)
+        XCTAssertEqual(page.getBoxRect(.mediaBox).height, 80, accuracy: 1)
+        // A PDF is taken as it is.
+        let pdf = folder.appendingPathComponent("signature.pdf")
+        try made.data.write(to: pdf)
+        XCTAssertEqual(SignatureArt.make(from: pdf)?.kind, .vector)
+        // Vectors keep their own colours.
+        XCTAssertFalse(Signature(color: .black, artFile: "x.pdf", artKind: .vector).isRecolourable)
+    }
+
+    func testUnreadableFilesMakeNoSignature() throws {
+        let junk = folder.appendingPathComponent("junk.png")
+        try Data("not a picture".utf8).write(to: junk)
+        XCTAssertNil(SignatureArt.make(from: junk))
+        // A blank page has no ink.
+        let blank = NSImage(size: NSSize(width: 200, height: 100))
+        blank.lockFocus()
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: 200, height: 100).fill()
+        blank.unlockFocus()
+        let url = folder.appendingPathComponent("blank.png")
+        try pngData(of: blank).write(to: url)
+        XCTAssertNil(SignatureArt.make(from: url))
+    }
+
+    // MARK: - Menu pictures
+
+    /// The pictures in the signature and stamp menus (and the "Sign here" one) show the
+    /// signature, in its ink.
+    func testMenuPicturesShowTheSignature() throws {
+        let drawn = Signature(strokes: [[CGPoint(x: 10, y: 60), CGPoint(x: 60, y: 10), CGPoint(x: 110, y: 60),
+                                         CGPoint(x: 160, y: 10)]],
+                              size: CGSize(width: 200, height: 80), color: .blue)
+        let typed = Signature(text: "Ada Lovelace", fontName: "Helvetica", color: .navy)
+        for signature in [drawn, typed] {
+            let image = StampDrawing.image(of: .signature(signature), height: 28)
+            XCTAssertGreaterThan(image.size.width, 20)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+            var inked = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                    inked += 1
+                }
+            }
+            XCTAssertGreaterThan(inked, 20, "\(signature.text ?? "drawn") shows nothing")
+
+            // The "Sign here" menu's (an AppKit menu): already in pixels, sharp on the screen.
+            let menuImage = StampDrawing.bitmapImage(of: .signature(signature), height: 28, scale: 2)
+            XCTAssertEqual(menuImage.size, image.size)
+            let rep = try XCTUnwrap(menuImage.representations.first as? NSBitmapImageRep ?? NSBitmapImageRep(
+                cgImage: try XCTUnwrap(menuImage.cgImage(forProposedRect: nil, context: nil, hints: nil))))
+            XCTAssertEqual(rep.pixelsHigh, 56)
+            var menuInked = 0
+            for y in 0..<rep.pixelsHigh {
+                for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                    menuInked += 1
+                }
+            }
+            XCTAssertGreaterThan(menuInked, 40, "\(signature.text ?? "drawn") shows nothing in the menu")
+        }
+    }
+
+    // MARK: - Helpers
+
+    /// A photo of a signature: off-white paper, a dark grey scrawl, margins to crop. 600 by
+    /// 300 pixels, whatever the screen's scale.
+    private func makePicture() -> NSImage {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 600, pixelsHigh: 300, bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSColor(srgbRed: 236 / 255, green: 232 / 255, blue: 224 / 255, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: 600, height: 300).fill()
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: 150, y: 100))
+        path.curve(to: NSPoint(x: 320, y: 160), controlPoint1: NSPoint(x: 200, y: 220), controlPoint2: NSPoint(x: 260, y: 60))
+        path.curve(to: NSPoint(x: 450, y: 150), controlPoint1: NSPoint(x: 360, y: 210), controlPoint2: NSPoint(x: 420, y: 80))
+        path.lineWidth = 9
+        path.lineCapStyle = .round
+        NSColor(srgbRed: 40 / 255, green: 40 / 255, blue: 50 / 255, alpha: 1).setStroke()
+        path.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: NSSize(width: 600, height: 300))
+        image.addRepresentation(bitmap)
+        return image
+    }
+
+    private func pngData(of image: NSImage) throws -> Data {
+        let bitmap = try XCTUnwrap(image.representations.first as? NSBitmapImageRep
+                                   ?? image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    /// RGBA bytes of a 40 × 40 sRGB drawing on white.
+    private func render(_ draw: (CGContext) -> Void) throws -> [UInt8] {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 160,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        draw(context)
+        let data = try XCTUnwrap(context.data)
+        return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: 40 * 40 * 4))
+    }
+
+    private func count(_ rgba: [UInt8], near colour: (Int, Int, Int), tolerance: Int = 40) -> Int {
+        stride(from: 0, to: rgba.count, by: 4).filter { i in
+            abs(Int(rgba[i]) - colour.0) <= tolerance && abs(Int(rgba[i + 1]) - colour.1) <= tolerance
+                && abs(Int(rgba[i + 2]) - colour.2) <= tolerance
+        }.count
+    }
+
+    private func grey(of image: CGImage) throws -> [UInt8] {
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let data = try XCTUnwrap(context.data)
+        return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: image.width * image.height))
+    }
+}

@@ -858,16 +858,19 @@ final class AnnotatingPDFView: PDFView {
         guard let viewPoint else { return true }
         if moved, let rect = textRect(to: viewPoint), rect.width >= 12 {
             // Dragged out: as wide as the drag, the text wrapping to it.
-            editor.addTextBox(topLeft: CGPoint(x: rect.minX, y: rect.maxY), width: rect.width, on: press.page)
+            editor.addTextBox(topLeft: CGPoint(x: rect.minX, y: rect.maxY), width: rect.width, text: placedText, on: press.page)
         } else {
             // A click: the first line's middle where it was clicked.
             let font = editor.style(for: .text).textFont.platformFont
             let topLeft = CGPoint(x: press.point.x - TextBoxLayout.sideInset,
                                   y: press.point.y + TextBoxLayout.topInset + TextBoxLayout.lineHeight(font) / 2)
-            editor.addTextBox(topLeft: topLeft, width: nil, on: press.page)
+            editor.addTextBox(topLeft: topLeft, width: nil, text: placedText, on: press.page)
         }
         return true
     }
+
+    /// What a new text box starts with: today's date for the Date tool.
+    private var placedText: String? { tool == .date ? editor?.dateStyle.string() : nil }
 
     // MARK: Stamps and signatures
 
@@ -928,6 +931,7 @@ final class AnnotatingPDFView: PDFView {
         guard let viewPoint else { return true }
         guard let content = editor.pendingStampContent(for: tool) else {
             if tool == .signature { editor.showsSignatureCreator = true }
+            if tool == .image { editor.showsImageStampPicker = true }
             return true
         }
         let rect = moved ? stampRect(to: viewPoint).flatMap { $0.width >= 12 && $0.height >= 6 ? $0 : nil } : nil
@@ -1196,13 +1200,13 @@ final class AnnotatingPDFView: PDFView {
             beginInk(at: point)
             return
         }
-        if tool == .area || tool == .text || tool.placesStamps, beginResize(at: point) { return }
+        if tool == .area || tool.placesText || tool.placesStamps, beginResize(at: point) { return }
         if tool.placesStamps {
             stampPressLocation = event.locationInWindow
             beginStampPress(at: point)
             return
         }
-        if tool == .text {
+        if tool.placesText {
             textPressLocation = event.locationInWindow
             beginTextPress(at: point)
             return
@@ -1371,9 +1375,9 @@ final class AnnotatingPDFView: PDFView {
         case .note:
             let overNote = userAnnotation(at: point)?.subtypeName == "Text"
             (overNote ? NSCursor.pointingHand : NSCursor.crosshair).set()
-        case .text:
+        case .text, .formText, .date:
             (resizeHandle(at: point)?.cursor ?? NSCursor.iBeam).set()
-        case .signature, .stamp:
+        case .signature, .stamp, .check, .cross, .image:
             if let handle = resizeHandle(at: point) {
                 handle.cursor.set()
             } else {
@@ -1598,7 +1602,7 @@ final class AnnotatingPDFView: PDFView {
 
     /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
     private func configureGestures() {
-        let drawing = tool.drawsByDragging || (tool.isTextMarkup && editor?.insertsText != true) || tool == .text || tool.placesStamps
+        let drawing = tool.drawsByDragging || (tool.isTextMarkup && editor?.insertsText != true) || tool.placesText || tool.placesStamps
         drawPan.isEnabled = drawing
         internalScrollView?.panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
     }
@@ -1621,7 +1625,7 @@ final class AnnotatingPDFView: PDFView {
             return
         }
         // With the Text tool, a tap types in the box there or places a new one.
-        if tool == .text {
+        if tool.placesText {
             beginTextPress(at: location)
             endTextPress(at: location, moved: false)
             return
@@ -1685,7 +1689,7 @@ final class AnnotatingPDFView: PDFView {
             }
             return
         }
-        if tool == .text {
+        if tool.placesText {
             // A side of the selected box widens it; a drag on a box moves it; elsewhere
             // it drags out a new box.
             if gesture.state == .began {

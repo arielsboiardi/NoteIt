@@ -45,7 +45,7 @@ private final class SingleLineFieldEditor: NSTextField, NSTextFieldDelegate, Fie
         isBordered = false
         isBezeled = false
         drawsBackground = true
-        backgroundColor = NSColor(white: 1, alpha: 0.92)
+        backgroundColor = .white
         textColor = .black
         focusRingType = .exterior
         usesSingleLineMode = true
@@ -59,6 +59,9 @@ private final class SingleLineFieldEditor: NSTextField, NSTextFieldDelegate, Fie
     func show(_ widget: PDFAnnotation, in frame: CGRect, scale: CGFloat) {
         if self.frame.isEmpty { stringValue = widget.widgetStringValue ?? "" }
         maximumLength = widget.maximumLength
+        // Opaque, so the page's drawing of the field (PDFKit's highlight, its edges) doesn't
+        // show through as stray lines; in the field's own background colour, if it has one.
+        backgroundColor = widget.backgroundColor?.withAlphaComponent(1) ?? .white
         font = fieldFont(widget, scale: scale)
         alignment = widget.alignment
         self.frame = frame
@@ -101,7 +104,7 @@ private final class MultiLineFieldEditor: NSTextView, NSTextViewDelegate, FieldE
         importsGraphics = false
         allowsUndo = true
         drawsBackground = true
-        backgroundColor = NSColor(white: 1, alpha: 0.92)
+        backgroundColor = .white
         textColor = .black
         insertionPointColor = .black
         isAutomaticQuoteSubstitutionEnabled = false
@@ -118,6 +121,9 @@ private final class MultiLineFieldEditor: NSTextView, NSTextViewDelegate, FieldE
     func show(_ widget: PDFAnnotation, in frame: CGRect, scale: CGFloat) {
         if self.frame.isEmpty { string = widget.widgetStringValue ?? "" }
         maximumLength = widget.maximumLength
+        // Opaque, so the page's drawing of the field (PDFKit's highlight, its edges) doesn't
+        // show through as stray lines; in the field's own background colour, if it has one.
+        backgroundColor = widget.backgroundColor?.withAlphaComponent(1) ?? .white
         font = fieldFont(widget, scale: scale)
         alignment = widget.alignment
         textContainerInset = NSSize(width: 0, height: 1.5 * scale)
@@ -163,7 +169,7 @@ private final class SingleLineFieldEditor: UITextField, UITextFieldDelegate, Fie
 
     init() {
         super.init(frame: .zero)
-        backgroundColor = UIColor(white: 1, alpha: 0.92)
+        backgroundColor = .white
         textColor = .black
         autocorrectionType = .no
         returnKeyType = .next
@@ -175,6 +181,9 @@ private final class SingleLineFieldEditor: UITextField, UITextFieldDelegate, Fie
     func show(_ widget: PDFAnnotation, in frame: CGRect, scale: CGFloat) {
         if self.frame.isEmpty { text = widget.widgetStringValue ?? "" }
         maximumLength = widget.maximumLength
+        // Opaque, so the page's drawing of the field (PDFKit's highlight, its edges) doesn't
+        // show through as stray lines; in the field's own background colour, if it has one.
+        backgroundColor = widget.backgroundColor?.withAlphaComponent(1) ?? .white
         font = fieldFont(widget, scale: scale)
         textAlignment = widget.alignment
         self.frame = frame
@@ -214,7 +223,7 @@ private final class MultiLineFieldEditor: UITextView, UITextViewDelegate, FieldE
 
     init() {
         super.init(frame: .zero, textContainer: nil)
-        backgroundColor = UIColor(white: 1, alpha: 0.92)
+        backgroundColor = .white
         textColor = .black
         autocorrectionType = .no
         delegate = self
@@ -225,6 +234,9 @@ private final class MultiLineFieldEditor: UITextView, UITextViewDelegate, FieldE
     func show(_ widget: PDFAnnotation, in frame: CGRect, scale: CGFloat) {
         if self.frame.isEmpty { text = widget.widgetStringValue ?? "" }
         maximumLength = widget.maximumLength
+        // Opaque, so the page's drawing of the field (PDFKit's highlight, its edges) doesn't
+        // show through as stray lines; in the field's own background colour, if it has one.
+        backgroundColor = widget.backgroundColor?.withAlphaComponent(1) ?? .white
         font = fieldFont(widget, scale: scale)
         textAlignment = widget.alignment
         textContainerInset = UIEdgeInsets(top: 1.5 * scale, left: 0, bottom: 0, right: 0)
@@ -299,8 +311,34 @@ extension AnnotatingPDFView {
 
     // MARK: Choices
 
-    /// Opens the list of a combo box or list box's options under it; the one picked
-    /// becomes its value.
+    /// A list box shows its options as rows: a click picks the row under it, in place.
+    func pickListRow(of widget: PDFAnnotation, at viewPoint: CGPoint) {
+        guard let page = widget.page, let editor, let index = listRow(of: widget, at: convert(viewPoint, to: page)) else { return }
+        editor.setFieldValue((widget.choices ?? [])[index], of: widget)
+    }
+
+    /// The option of a list box drawn at a point (page space): rows a line of its font
+    /// tall, from the top of the box (inside its border), starting at its first shown
+    /// option (/TI, ISO 32000 12.7.4.4).
+    func listRow(of widget: PDFAnnotation, at point: CGPoint) -> Int? {
+        let options = widget.choices ?? []
+        guard !options.isEmpty else { return nil }
+        let size = (widget.font?.pointSize).flatMap { $0 > 0 ? $0 : nil } ?? 12
+        #if os(macOS)
+        let font = NSFont(name: widget.font?.fontName ?? "Helvetica", size: size) ?? .systemFont(ofSize: size)
+        let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+        #else
+        let lineHeight = (UIFont(name: widget.font?.fontName ?? "Helvetica", size: size) ?? .systemFont(ofSize: size)).lineHeight
+        #endif
+        let border = widget.border?.lineWidth ?? 1
+        let fromTop = widget.bounds.maxY - border - point.y
+        guard fromTop >= 0 else { return nil }
+        let first = (widget.value(forAnnotationKey: PDFAnnotationKey(rawValue: "/TI")) as? NSNumber)?.intValue ?? 0
+        let index = first + Int(fromTop / max(lineHeight, 1))
+        return options.indices.contains(index) ? index : nil
+    }
+
+    /// Opens the list of a combo box's options under it; the one picked becomes its value.
     func showChoices(for widget: PDFAnnotation) {
         guard let page = widget.page, let editor else { return }
         let options = widget.choices ?? []
@@ -337,7 +375,9 @@ extension AnnotatingPDFView {
         guard let page = page(for: viewPoint, nearest: false) else { return nil }
         let point = convert(viewPoint, to: page)
         return page.annotations.reversed().first {
-            ($0.isFillableField || $0.isSignatureField) && $0.shouldDisplay && $0.bounds.contains(point)
+            // A signed field's signature is clicked like any other annotation.
+            ($0.isFillableField || ($0.isSignatureField && !$0.isSignedField)) && $0.shouldDisplay
+                && $0.bounds.contains(point)
         }
     }
 
@@ -365,6 +405,8 @@ extension AnnotatingPDFView {
             signField(widget)
         } else if widget.isTextField {
             editor.beginFieldEditing(widget)
+        } else if widget.isChoiceField && widget.isListChoice {
+            pickListRow(of: widget, at: viewPoint)
         } else if widget.isChoiceField {
             showChoices(for: widget)
         } else {
@@ -387,8 +429,12 @@ extension AnnotatingPDFView {
         #if os(macOS)
         let menu = NSMenu()
         for signature in signatures {
-            let item = MenuAction.item("") { editor.sign(widget, with: signature) }
-            item.image = StampDrawing.image(of: .signature(signature), height: 28)
+            let item = MenuAction.item(signature.text ?? "Signature") { editor.sign(widget, with: signature) }
+            // The picture is the title: macOS 27 doesn't draw a menu item's image.
+            let picture = NSTextAttachment()
+            picture.image = StampDrawing.bitmapImage(of: .signature(signature), height: 28,
+                                                     scale: window?.backingScaleFactor ?? 2)
+            item.attributedTitle = NSAttributedString(attachment: picture)
             menu.addItem(item)
         }
         menu.addItem(.separator())

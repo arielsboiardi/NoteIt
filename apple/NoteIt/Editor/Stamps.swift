@@ -52,20 +52,65 @@ enum StandardStamp: String, CaseIterable, Identifiable, Codable {
 }
 
 /// The colours stamps and signatures come in.
-enum StampColor: String, CaseIterable, Identifiable, Codable {
-    case red, green, blue, black, navy
+struct StampColor: Hashable, Identifiable, Codable {
+    /// sRGB components.
+    var red: CGFloat
+    var green: CGFloat
+    var blue: CGFloat
+    /// A preset's name; nil for a colour the user picked.
+    var name: String?
 
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    static let red = StampColor(red: 0.80, green: 0.12, blue: 0.12, name: "red")
+    static let green = StampColor(red: 0.10, green: 0.55, blue: 0.22, name: "green")
+    static let blue = StampColor(red: 0.12, green: 0.30, blue: 0.75, name: "blue")
+    static let black = StampColor(red: 0.08, green: 0.08, blue: 0.08, name: "black")
+    static let navy = StampColor(red: 0.07, green: 0.13, blue: 0.42, name: "navy")
+    static let allCases = [red, green, blue, black, navy]
+
+    init(red: CGFloat, green: CGFloat, blue: CGFloat, name: String? = nil) {
+        self.red = red; self.green = green; self.blue = blue; self.name = name
+    }
+
+    /// A colour the user picked, in sRGB.
+    init(_ color: PlatformColor) {
+        let srgb = color.cgColor.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                           intent: .defaultIntent, options: nil)
+        let c = srgb?.components ?? [0, 0, 0, 1]
+        if c.count >= 3 {
+            self.init(red: c[0], green: c[1], blue: c[2])
+        } else {
+            self.init(red: c[0], green: c[0], blue: c[0])
+        }
+    }
+
+    var id: String { name ?? String(format: "#%02X%02X%02X", Int(red * 255), Int(green * 255), Int(blue * 255)) }
+    var title: String { name?.capitalized ?? "Custom" }
 
     var platformColor: PlatformColor {
-        switch self {
-        case .red: PlatformColor(red: 0.80, green: 0.12, blue: 0.12, alpha: 1)
-        case .green: PlatformColor(red: 0.10, green: 0.55, blue: 0.22, alpha: 1)
-        case .blue: PlatformColor(red: 0.12, green: 0.30, blue: 0.75, alpha: 1)
-        case .black: PlatformColor(white: 0.08, alpha: 1)
-        case .navy: PlatformColor(red: 0.07, green: 0.13, blue: 0.42, alpha: 1)
+        #if os(macOS)
+        NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        #else
+        UIColor(red: red, green: green, blue: blue, alpha: 1)
+        #endif
+    }
+
+    // A preset is saved by name (as before custom colours), a picked colour as [r, g, b].
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let name = try? container.decode(String.self) {
+            self = Self.allCases.first { $0.name == name } ?? .black
+        } else {
+            let c = try container.decode([CGFloat].self)
+            guard c.count == 3 else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Expected [r, g, b]")
+            }
+            self.init(red: c[0], green: c[1], blue: c[2])
         }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        if let name { try container.encode(name) } else { try container.encode([red, green, blue]) }
     }
 }
 
@@ -79,6 +124,12 @@ struct Signature: Codable, Identifiable, Equatable {
     var text: String?
     var fontName: String?
     var color: StampColor = .black
+    /// Made from a file: its art's file name in the library's Stamps folder, and what it is.
+    var artFile: String?
+    var artKind: SignatureArtKind?
+
+    /// Vector art keeps its own colours; everything else is drawn in `color`.
+    var isRecolourable: Bool { artKind != .vector }
 
     /// Fonts offered for typed signatures, those installed.
     static let fonts = ["SnellRoundhand", "BradleyHandITCTT-Bold", "Zapfino", "Noteworthy-Light", "SavoyeLetPlain"]
@@ -107,6 +158,8 @@ enum StampContent: Equatable {
     case text(String, date: String?, color: StampColor)
     case image(CGImage)
     case signature(Signature)
+    /// A tick or a cross, for a form's boxes.
+    case mark(FormMark)
 
     /// NoteIt's /NoteItStamp value.
     var kind: String {
@@ -115,6 +168,29 @@ enum StampContent: Equatable {
         case .text: "Text"
         case .image: "Image"
         case .signature: "Signature"
+        case .mark(let mark): mark.rawValue
+        }
+    }
+
+    /// Which recolouring the next one of its kind takes on: signatures, stamps (standard
+    /// and text) and marks each remember their own.
+    var inkKey: String {
+        switch self {
+        case .standard, .text: "stamp"
+        case .image: "image"
+        case .signature: "signature"
+        case .mark: "mark"
+        }
+    }
+
+    /// The colour it's drawn in, unless recoloured; nil for an image.
+    var ownColor: PlatformColor? {
+        switch self {
+        case .standard(let stamp): stamp.color.platformColor
+        case .text(_, _, let color): color.platformColor
+        case .image: nil
+        case .signature(let signature): signature.isRecolourable ? signature.color.platformColor : nil
+        case .mark: StampColor.black.platformColor
         }
     }
 
@@ -141,6 +217,7 @@ enum StampContent: Equatable {
         case let (.text(a, d1, c1), .text(b, d2, c2)): a == b && d1 == d2 && c1 == c2
         case let (.image(a), .image(b)): a === b
         case let (.signature(a), .signature(b)): a == b
+        case let (.mark(a), .mark(b)): a == b
         default: false
         }
     }
@@ -161,9 +238,11 @@ enum StampDrawing {
         case .image(let image):
             return CGSize(width: image.width, height: image.height)
         case .signature(let signature):
-            let size = signatureBounds(signature).size
+            let size = SignatureArt.size(of: signature) ?? signatureBounds(signature).size
             let scale = 40 / max(size.height, 1) // signatures start 40 pt tall
             return CGSize(width: max(size.width * scale, 20), height: 40)
+        case .mark:
+            return CGSize(width: 14, height: 14)
         }
     }
 
@@ -184,20 +263,46 @@ enum StampDrawing {
         return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
     }
 
-    static func draw(_ content: StampContent, in rect: CGRect, context: CGContext) {
+    /// `ink`: the colour to draw it in, instead of its own (not for images).
+    static func draw(_ content: StampContent, in rect: CGRect, context: CGContext, ink: PlatformColor? = nil) {
         context.saveGState()
         defer { context.restoreGState() }
         switch content {
         case .standard(let stamp):
-            drawBox(lines: [stamp.title], date: nil, color: stamp.color.platformColor, in: rect, context: context)
+            drawBox(lines: [stamp.title], date: nil, color: ink ?? stamp.color.platformColor, in: rect, context: context)
         case let .text(text, date, color):
-            drawBox(lines: [text], date: date, color: color.platformColor, in: rect, context: context)
+            drawBox(lines: [text], date: date, color: ink ?? color.platformColor, in: rect, context: context)
         case .image(let image):
             context.interpolationQuality = .high
             context.draw(image, in: rect)
         case .signature(let signature):
-            drawSignature(signature, in: rect, context: context)
+            drawSignature(signature, in: rect, context: context, ink: ink)
+        case .mark(let mark):
+            drawMark(mark, in: rect, context: context, ink: ink)
         }
+    }
+
+    /// A tick or a cross filling `rect`, in dark ink.
+    private static func drawMark(_ mark: FormMark, in rect: CGRect, context: CGContext, ink: PlatformColor?) {
+        let side = min(rect.width, rect.height)
+        let r = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * side, y: r.minY + y * side) }
+        let path = CGMutablePath()
+        switch mark {
+        case .check:
+            path.move(to: p(0.12, 0.52))
+            path.addLine(to: p(0.38, 0.22))
+            path.addLine(to: p(0.88, 0.84))
+        case .cross:
+            path.move(to: p(0.18, 0.18)); path.addLine(to: p(0.82, 0.82))
+            path.move(to: p(0.18, 0.82)); path.addLine(to: p(0.82, 0.18))
+        }
+        context.addPath(path)
+        context.setStrokeColor((ink ?? StampColor.black.platformColor).cgColor)
+        context.setLineWidth(side * 0.13)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.strokePath()
     }
 
     /// A rounded frame round centred text, scaled to fill `rect`.
@@ -292,7 +397,11 @@ enum StampDrawing {
         return box.insetBy(dx: -pad, dy: -pad)
     }
 
-    private static func drawSignature(_ signature: Signature, in rect: CGRect, context: CGContext) {
+    private static func drawSignature(_ signature: Signature, in rect: CGRect, context: CGContext, ink: PlatformColor?) {
+        if signature.artFile != nil {
+            SignatureArt.draw(signature, in: rect, context: context, ink: ink ?? signature.color.platformColor)
+            return
+        }
         let (path, width) = signaturePath(signature)
         let box = signatureBounds(signature)
         let scale = min(rect.width / box.width, rect.height / box.height)
@@ -300,7 +409,7 @@ enum StampDrawing {
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: -box.midX, y: -box.midY)
         context.addPath(path)
-        let color = signature.color.platformColor.cgColor
+        let color = (ink ?? signature.color.platformColor).cgColor
         if let width {
             context.setStrokeColor(color)
             context.setLineWidth(width)
@@ -313,10 +422,34 @@ enum StampDrawing {
         }
     }
 
+    /// A menu picture's size: `height` tall, in proportion, at most six times as wide.
+    private static func menuSize(of content: StampContent, height: CGFloat) -> CGSize {
+        let natural = content.defaultSize
+        return CGSize(width: max(min(natural.width * height / max(natural.height, 1), height * 6), 1), height: height)
+    }
+
+    #if os(macOS)
+    /// The same picture drawn now, `scale` pixels a point: for AppKit menus, which show
+    /// a picture drawn on demand as an empty row.
+    static func bitmapImage(of content: StampContent, height: CGFloat, scale: CGFloat) -> NSImage {
+        let size = menuSize(of: content, height: height)
+        let scale = max(scale, 1)
+        guard let context = CGContext(data: nil, width: Int((size.width * scale).rounded(.up)),
+                                      height: Int((size.height * scale).rounded(.up)), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return image(of: content, height: height)
+        }
+        context.scaleBy(x: scale, y: scale)
+        draw(content, in: CGRect(origin: .zero, size: size), context: context)
+        guard let picture = context.makeImage() else { return image(of: content, height: height) }
+        return NSImage(cgImage: picture, size: size)
+    }
+    #endif
+
     /// A small picture of a stamp or signature, for menus.
     static func image(of content: StampContent, height: CGFloat) -> PlatformImage {
-        let natural = content.defaultSize
-        let size = CGSize(width: max(min(natural.width * height / max(natural.height, 1), height * 6), 1), height: height)
+        let size = menuSize(of: content, height: height)
         #if os(macOS)
         return NSImage(size: size, flipped: false) { rect in
             if let context = NSGraphicsContext.current?.cgContext { draw(content, in: rect, context: context) }
@@ -339,9 +472,15 @@ enum StampDrawing {
 final class StampAnnotation: PDFAnnotation {
     let content: StampContent
 
-    init(content: StampContent, bounds: CGRect) {
+    /// Whether it can be recoloured: images keep their own colours.
+    var isRecolourable: Bool { content.ownColor != nil }
+
+    /// `ink`: its colour, if not its own. Its colour (/C) is the ink it's drawn in, so
+    /// recolouring it is an ordinary, undoable colour change.
+    init(content: StampContent, bounds: CGRect, ink: PlatformColor? = nil) {
         self.content = content
         super.init(bounds: bounds, forType: .stamp, withProperties: nil)
+        if let own = content.ownColor { color = ink ?? own }
         if case .standard(let stamp) = content { stampName = stamp.rawValue }
         setValue("/" + content.kind, forAnnotationKey: .noteItStamp)
     }
@@ -350,7 +489,7 @@ final class StampAnnotation: PDFAnnotation {
 
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
         guard shouldDisplay else { return }
-        StampDrawing.draw(content, in: bounds, context: context)
+        StampDrawing.draw(content, in: bounds, context: context, ink: isRecolourable ? color : nil)
     }
 }
 
@@ -396,6 +535,7 @@ final class StampLibrary: ObservableObject {
         let base = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("NoteIt", isDirectory: true)
         self.folder = base
+        SignatureArt.folder = base.appendingPathComponent("Stamps")
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("Stamps"), withIntermediateDirectories: true)
         let decoder = JSONDecoder()
         if let data = try? Data(contentsOf: base.appendingPathComponent("Signatures.json")),
@@ -417,7 +557,24 @@ final class StampLibrary: ObservableObject {
     }
 
     func add(_ signature: Signature) { signatures.append(signature); save() }
-    func remove(_ signature: Signature) { signatures.removeAll { $0.id == signature.id }; save() }
+    func remove(_ signature: Signature) {
+        if let file = signature.artFile {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent("Stamps").appendingPathComponent(file))
+        }
+        signatures.removeAll { $0.id == signature.id }
+        save()
+    }
+
+    /// Keeps a signature made from a file: its art (from `SignatureArt.make`) is written to
+    /// the Stamps folder. Returns nil if it can't be written.
+    func addSignature(art: SignatureArt.Made, color: StampColor) -> Signature? {
+        let file = UUID().uuidString + (art.kind == .vector ? ".pdf" : ".mask.png")
+        guard (try? art.data.write(to: folder.appendingPathComponent("Stamps").appendingPathComponent(file))) != nil
+        else { return nil }
+        let signature = Signature(color: color, artFile: file, artKind: art.kind)
+        add(signature)
+        return signature
+    }
 
     func add(_ stamp: TextStamp) { textStamps.append(stamp); save() }
     func remove(_ stamp: TextStamp) { textStamps.removeAll { $0.id == stamp.id }; save() }
@@ -449,7 +606,13 @@ final class StampLibrary: ObservableObject {
         return Self.cgImage(from: data)
     }
 
-    static func cgImage(from data: Data) -> CGImage? {
+    /// A saved mask, as it is (grey, no redrawing).
+    nonisolated static func cgImage(fromPNG data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    nonisolated static func cgImage(from data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         // Turned upright, as photos are shown.
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -460,7 +623,7 @@ final class StampLibrary: ObservableObject {
 
     /// The image redrawn with 8 bits per component in sRGB. PDFKit saves a 16-bit image
     /// declared as 16-bit but with 8-bit data, which other apps then show garbled.
-    private static func eightBit(_ image: CGImage) -> CGImage? {
+    nonisolated private static func eightBit(_ image: CGImage) -> CGImage? {
         let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -477,7 +640,28 @@ final class StampLibrary: ObservableObject {
 enum StampChoice: Equatable {
     case standard(StandardStamp)
     case text(TextStamp)
-    case image(ImageStamp)
+}
+
+/// The Checkmark and Cross tools' marks (/NoteItStamp Check or Cross).
+enum FormMark: String {
+    case check = "Check", cross = "Cross"
+}
+
+/// How the Date tool writes today's date.
+enum DateStyle: String, CaseIterable, Identifiable {
+    case numeric, abbreviated, long, iso
+
+    static let key = "FillSignDateStyle"
+    var id: String { rawValue }
+
+    func string(from date: Date = Date()) -> String {
+        switch self {
+        case .numeric: date.formatted(date: .numeric, time: .omitted)
+        case .abbreviated: date.formatted(date: .abbreviated, time: .omitted)
+        case .long: date.formatted(date: .long, time: .omitted)
+        case .iso: date.formatted(.iso8601.year().month().day())
+        }
+    }
 }
 
 extension EditorState {
@@ -494,9 +678,13 @@ extension EditorState {
             case .text(let stamp):
                 let date = stamp.dated ? Date().formatted(date: .abbreviated, time: .shortened) : nil
                 return .text(stamp.text, date: date, color: stamp.color)
-            case .image(let stamp): return StampLibrary.shared.image(of: stamp).map { .image($0) }
             case nil: return nil
             }
+        case .check: return .mark(.check)
+        case .cross: return .mark(.cross)
+        case .image:
+            guard let stamp = activeImage ?? StampLibrary.shared.imageStamps.first else { return nil }
+            return StampLibrary.shared.image(of: stamp).map { .image($0) }
         default:
             return nil
         }
@@ -523,12 +711,14 @@ extension EditorState {
         var frame = CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height)
         frame.origin.x = min(max(frame.minX, pageBox.minX), pageBox.maxX - frame.width)
         frame.origin.y = min(max(frame.minY, pageBox.minY), pageBox.maxY - frame.height)
-        let stamp = StampAnnotation(content: content, bounds: frame)
+        let stamp = StampAnnotation(content: content, bounds: frame, ink: stampInks[content.inkKey])
         stamp.modificationDate = Date()
-        if case .signature = content {
-            add([(page, stamp)], actionName: "Add Signature")
-        } else {
-            add([(page, stamp)], actionName: "Add Stamp")
+        switch content {
+        case .signature: add([(page, stamp)], actionName: "Add Signature")
+        case .mark(.check): add([(page, stamp)], actionName: "Add Checkmark")
+        case .mark(.cross): add([(page, stamp)], actionName: "Add Cross")
+        case .image: add([(page, stamp)], actionName: "Add Image")
+        default: add([(page, stamp)], actionName: "Add Stamp")
         }
         selectedAnnotation = stamp
         return stamp
@@ -541,4 +731,197 @@ extension EditorState {
         let rect = field.bounds.insetBy(dx: field.bounds.width * 0.04, dy: field.bounds.height * 0.08)
         placeStamp(.signature(signature), at: CGPoint(x: rect.midX, y: rect.midY), in: rect, on: page)
     }
+}
+
+
+// MARK: - Signatures from files
+
+/// What a signature made from a file is.
+enum SignatureArtKind: String, Codable {
+    /// A scan or photo, turned into an ink mask: its strokes are drawn in the signature's
+    /// colour and the paper shows through.
+    case mask
+    /// A vector drawing (PDF, or SVG turned into PDF), drawn as it is, in its own colours.
+    case vector
+}
+
+/// Signatures from files: making their art, and drawing it.
+enum SignatureArt {
+    /// The library's Stamps folder, where the art files are (set by `StampLibrary`).
+    nonisolated(unsafe) static var folder: URL?
+    /// A signature's art: an ink mask, or a PDF page.
+    enum Art {
+        case mask(CGImage)
+        case page(CGPDFPage)
+    }
+
+    /// Loaded art, by file name.
+    private static let cache = NSCache<NSString, Box>()
+    private final class Box {
+        let art: Art
+        init(_ art: Art) { self.art = art }
+    }
+
+    /// Art ready to keep: the file's data and what it is.
+    struct Made {
+        let data: Data
+        let kind: SignatureArtKind
+        /// For the preview.
+        let preview: Art
+    }
+
+    /// The file types a signature can be made from: any picture macOS reads, PDF and SVG.
+    static let fileTypes: [UTType] = [.image, .pdf, .svg]
+
+    /// Reads a picked file. PDFs and SVGs stay vector (an SVG is turned into a PDF once,
+    /// here); pictures become an ink mask. Nil if it can't be read.
+    static func make(from url: URL) -> Made? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let type = UTType(filenameExtension: url.pathExtension)
+        if type?.conforms(to: .pdf) == true || data.starts(with: Array("%PDF".utf8)) {
+            guard let page = pdfPage(from: data) else { return nil }
+            return Made(data: data, kind: .vector, preview: .page(page))
+        }
+        #if os(macOS)
+        if type?.conforms(to: .svg) == true, let pdf = pdfData(fromSVG: data), let page = pdfPage(from: pdf) {
+            return Made(data: pdf, kind: .vector, preview: .page(page))
+        }
+        #endif
+        guard let picture = StampLibrary.cgImage(from: data), let mask = mask(from: picture),
+              let png = pngData(of: mask) else { return nil }
+        return Made(data: png, kind: .mask, preview: .mask(mask))
+    }
+
+    /// Its natural size (width over height as drawn), if it's made from a file.
+    static func size(of signature: Signature) -> CGSize? {
+        switch art(of: signature) {
+        case .page(let page)?:
+            let box = page.getBoxRect(.cropBox)
+            let turned = page.rotationAngle % 180 != 0
+            return turned ? CGSize(width: box.height, height: box.width) : box.size
+        case .mask(let image)?:
+            return CGSize(width: image.width, height: image.height)
+        case nil:
+            return nil
+        }
+    }
+
+    static func draw(_ signature: Signature, in rect: CGRect, context: CGContext, ink: PlatformColor) {
+        guard let art = art(of: signature) else { return }
+        draw(art, in: rect, context: context, ink: ink)
+    }
+
+    /// Draws art (a mask image or a PDF page), fitted into `rect`.
+    static func draw(_ art: Art, in rect: CGRect, context: CGContext, ink: PlatformColor) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let mask: CGImage
+        switch art {
+        case .page(let page):
+            context.concatenate(page.getDrawingTransform(.cropBox, rect: rect, rotate: 0, preserveAspectRatio: true))
+            context.clip(to: page.getBoxRect(.cropBox))
+            context.drawPDFPage(page)
+            return
+        case .mask(let image):
+            mask = image
+        }
+        let size = CGSize(width: mask.width, height: mask.height)
+        let scale = min(rect.width / size.width, rect.height / size.height)
+        let fitted = CGRect(x: rect.midX - size.width * scale / 2, y: rect.midY - size.height * scale / 2,
+                            width: size.width * scale, height: size.height * scale)
+        context.interpolationQuality = .high
+        context.clip(to: fitted, mask: mask)
+        context.setFillColor(ink.cgColor)
+        context.fill(fitted)
+    }
+
+    private static func art(of signature: Signature) -> Art? {
+        guard let file = signature.artFile, let folder else { return nil }
+        if let cached = cache.object(forKey: file as NSString) { return cached.art }
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(file)) else { return nil }
+        let art: Art?
+        switch signature.artKind {
+        case .vector: art = pdfPage(from: data).map { .page($0) }
+        default: art = StampLibrary.cgImage(fromPNG: data).map { .mask($0) }
+        }
+        if let art { cache.setObject(Box(art), forKey: file as NSString) }
+        return art
+    }
+
+    private static func pdfPage(from data: Data) -> CGPDFPage? {
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGPDFDocument(provider)?.page(at: 1)
+    }
+
+    /// A picture's ink: grey levels where white is ink and black is paper, cropped to the
+    /// ink. The paper's shade is the picture's most common brightness (its median), so a
+    /// grey or yellowed scan comes out clean too.
+    static func mask(from picture: CGImage) -> CGImage? {
+        let w = picture.width, h = picture.height
+        guard w > 0, h > 0,
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        // See-through parts count as paper.
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let count = w * h
+        var histogram = [Int](repeating: 0, count: 256)
+        for i in 0..<count { histogram[Int(pixels[i])] += 1 }
+        var seen = 0, paper = 255
+        for level in 0..<256 {
+            seen += histogram[level]
+            if seen * 2 >= count { paper = level; break }
+        }
+        // Ink fades in from a little darker than the paper to fully dark well below it.
+        let start = Double(paper) - 25, full = max(Double(paper) * 0.45, 1)
+        var minX = w, minY = h, maxX = -1, maxY = -1
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = y * w + x
+                let value = min(max((start - Double(pixels[i])) / max(start - full, 1), 0), 1)
+                pixels[i] = UInt8(value * 255)
+                if pixels[i] > 24 {
+                    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+        }
+        guard maxX >= minX, maxY >= minY, let full = context.makeImage() else { return nil }
+        // Rows in the bitmap run top down.
+        let pad = 2
+        let crop = CGRect(x: max(minX - pad, 0), y: max(minY - pad, 0),
+                          width: min(maxX + pad, w - 1) - max(minX - pad, 0) + 1,
+                          height: min(maxY + pad, h - 1) - max(minY - pad, 0) + 1)
+        return full.cropping(to: crop)
+    }
+
+    private static func pngData(of image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    #if os(macOS)
+    /// An SVG drawn into a one-page PDF, as vectors.
+    private static func pdfData(fromSVG data: Data) -> Data? {
+        guard let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
+        let pdf = NSMutableData()
+        var box = CGRect(origin: .zero, size: image.size)
+        guard let consumer = CGDataConsumer(data: pdf),
+              let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
+        context.beginPDFPage(nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: box)
+        NSGraphicsContext.restoreGraphicsState()
+        context.endPDFPage()
+        context.closePDF()
+        return pdf as Data
+    }
+    #endif
 }

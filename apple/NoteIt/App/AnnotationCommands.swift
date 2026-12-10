@@ -64,6 +64,23 @@ struct AnnotationCommands: Commands {
                         .disabled(editor == nil)
                 }
             }
+
+            Divider()
+
+            Section(EditorMode.sign.title) {
+                Button(editor?.mode == .sign ? "Close Fill & Sign" : "Fill & Sign") {
+                    guard let editor else { return }
+                    editor.mode = editor.mode == .sign ? .read : .sign
+                }
+                .disabled(editor == nil)
+                ForEach(AnnotationTool.signTools) { tool in
+                    if let key = tool.shortcut {
+                        Button(tool.title) { editor?.toggle(tool) }
+                            .keyboardShortcut(key, modifiers: [.command, .control])
+                            .disabled(editor == nil)
+                    }
+                }
+            }
         }
 
         CommandGroup(after: .sidebar) {

@@ -110,7 +110,7 @@ private struct FloatingBarLayout: Layout {
     }
 }
 
-/// View | Annotate as pills: the selected mode opens up in place to show its tools,
+/// View | Annotate | Fill & Sign as pills: the selected mode opens up in place to show its tools,
 /// the other shrinks to its name. No second toolbar row.
 private struct ModeSwitch: View {
     @ObservedObject var editor: EditorState
@@ -132,6 +132,7 @@ private struct ModeSwitch: View {
                             switch mode {
                             case .read: ViewTools(editor: editor)
                             case .annotate: AnnotateTools(editor: editor)
+                            case .sign: SignTools(editor: editor)
                             }
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
@@ -256,7 +257,6 @@ private struct SplitToolButton<MenuContent: View>: View {
 /// below.
 private struct AnnotateTools: View {
     @ObservedObject var editor: EditorState
-    @State private var showsColour = false
 
     var body: some View {
         HStack(spacing: 3) {
@@ -273,20 +273,6 @@ private struct AnnotateTools: View {
                                 editor.penStroke = stroke
                             }
                         }
-                    }
-                } else if tool == .signature {
-                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
-                                    help: "\(help(for: tool)): click to place your signature") {
-                        editor.toggle(tool)
-                    } menu: {
-                        SignatureMenu(editor: editor)
-                    }
-                } else if tool == .stamp {
-                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
-                                    help: "\(help(for: tool)): click to place a stamp") {
-                        editor.toggle(tool)
-                    } menu: {
-                        StampMenu(editor: editor)
                     }
                 } else if tool == .underline {
                     // Underline draws a straight or a squiggly line.
@@ -324,21 +310,9 @@ private struct AnnotateTools: View {
                 }
             }
 
-            let target = FormatTarget(editor: editor)
             // Stamps and signatures keep their own colours.
-            if !(target.annotation?.isStamp ?? editor.tool.placesStamps) {
-            Button { showsColour.toggle() } label: {
-                Circle()
-                    .fill(Color(ColourPopover.colour(of: target, editor: editor).withAlphaComponent(1)))
-                    .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
-                    .frame(width: 14, height: 14)
-                    .frame(width: 20)
-            }
-            .buttonStyle(.chrome(active: showsColour))
-            .help("Colour")
-            .dropDown(isPresented: $showsColour) {
-                ColourPopover(editor: editor)
-            }
+            if FormatTarget(editor: editor).annotation?.isStamp != true {
+                ColourButton(editor: editor)
             }
         }
     }
@@ -346,6 +320,89 @@ private struct AnnotateTools: View {
     private func help(for tool: AnnotationTool, title: String? = nil) -> String {
         let title = title ?? tool.title
         return tool.shortcut.map { "\(title) (⌃⌘\($0.character))" } ?? title
+    }
+}
+
+/// Fill & Sign mode: text, signature, date, tick, cross, stamp and image. The ▾ of the
+/// Signature, Date, Stamp and Image tools picks what they place. With none picked, a click
+/// fills in form fields (as with the other modes' Select).
+private struct SignTools: View {
+    @ObservedObject var editor: EditorState
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(AnnotationTool.signTools) { tool in
+                switch tool {
+                case .signature:
+                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
+                                    help: "\(help(for: tool)): click to place your signature") {
+                        editor.toggle(tool)
+                    } menu: {
+                        SignatureMenu(editor: editor)
+                    }
+                case .date:
+                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
+                                    help: "Date: click to write today's date") {
+                        editor.toggle(tool)
+                    } menu: {
+                        DateMenu(editor: editor)
+                    }
+                case .stamp:
+                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
+                                    help: "\(help(for: tool)): click to place a stamp") {
+                        editor.toggle(tool)
+                    } menu: {
+                        StampMenu(editor: editor)
+                    }
+                case .image:
+                    SplitToolButton(systemImage: tool.systemImage, isActive: editor.tool == tool,
+                                    help: "Image: click to place a picture") {
+                        editor.toggle(tool)
+                    } menu: {
+                        ImageMenu(editor: editor)
+                    }
+                default:
+                    Button { editor.toggle(tool) } label: { Image(symbol: tool.systemImage).frame(width: 20) }
+                        .buttonStyle(.chrome(active: editor.tool == tool))
+                        .help(tool == .formText ? "Text: click to type anywhere on the page"
+                              : "\(tool.title): click to mark a box")
+                }
+            }
+
+            // Text and the date have a colour; signatures, stamps, marks and images keep
+            // their own.
+            if FormatTarget(editor: editor).kind == .text {
+                Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+                ColourButton(editor: editor)
+            }
+        }
+    }
+
+    private func help(for tool: AnnotationTool) -> String {
+        tool.shortcut.map { "\(tool.title) (⌃⌘\($0.character))" } ?? tool.title
+    }
+}
+
+/// The colour swatch of the selected annotation or the active tool; a click opens the
+/// colours.
+private struct ColourButton: View {
+    @ObservedObject var editor: EditorState
+    @State private var showsColour = false
+
+    var body: some View {
+        let target = FormatTarget(editor: editor)
+        Button { showsColour.toggle() } label: {
+            Circle()
+                .fill(Color(ColourPopover.colour(of: target, editor: editor).withAlphaComponent(1)))
+                .overlay(Circle().stroke(Color.primary.opacity(0.2), lineWidth: 0.5))
+                .frame(width: 14, height: 14)
+                .frame(width: 20)
+        }
+        .buttonStyle(.chrome(active: showsColour))
+        .help("Colour")
+        .dropDown(isPresented: $showsColour) {
+            ColourPopover(editor: editor)
+        }
     }
 }
 

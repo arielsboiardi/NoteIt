@@ -30,6 +30,13 @@ extension PDFAnnotation {
     var isRadioButton: Bool { isWidget && widgetFieldType == .button && widgetControlType == .radioButtonControl }
     /// An empty signature field: a click on it places a signature there.
     var isSignatureField: Bool { isWidget && widgetFieldType == .signature && !isReadOnly }
+    /// A signature field with a signature placed over it (NoteIt signs a field by placing
+    /// a visible signature centred on it).
+    var isSignedField: Bool {
+        guard isSignatureField, let page else { return false }
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        return page.annotations.contains { $0.isSignature && $0.bounds.contains(centre) }
+    }
 
     /// The name of a button's "on" state. PDFKit reports "Yes" for buttons whose named
     /// states it lost when it last saved them; then the appearance state, if on, says it.
@@ -175,13 +182,15 @@ extension EditorState {
             let chosen = widget.onStateName
             // A radio button that's on stays on (as in other apps).
             guard !widget.isButtonOn else { return }
+            // Buttons sharing a state name go on together, except under the stand-in name
+            // "Yes", which says nothing about which is which.
+            let states = zip(siblings, names).map { ($0, $1, $0 === widget || ($1 == chosen && $1 != "Yes")) }
             changeFields(siblings, actionName: "Choose Option") {
-                for (sibling, name) in zip(siblings, names) {
-                    // Buttons sharing a state name go on together, except under the
-                    // stand-in name "Yes", which says nothing about which is which.
-                    let on = sibling === widget || (name == chosen && name != "Yes")
-                    sibling.setButton(on: on, stateName: name)
-                }
+                // The others off first: PDFKit keeps one on/off state for the whole group
+                // (the field's /V), so turning one off after the chosen one went on would
+                // turn the group off again.
+                for (sibling, name, on) in states where !on { sibling.setButton(on: false, stateName: name) }
+                for (sibling, name, on) in states where on { sibling.setButton(on: true, stateName: name) }
             }
         } else {
             let name = widget.onStateName

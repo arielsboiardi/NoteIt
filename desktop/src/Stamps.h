@@ -13,7 +13,8 @@
 
 /// The user's signatures and stamps, kept for reuse, and the pictures of the standard
 /// stamps. Each one is named by a choice string: "standard:Approved", "signature:<id>",
-/// "text:<id>" or "image:<id>".
+/// "text:<id>", "image:<id>", or "mark:Check" and "mark:Cross" (the Fill & Sign marks).
+/// Colours are names ("black", "navy", "blue", "red", "green") or "#rrggbb".
 ///
 /// Stamps are drawn as the Apple app draws them (see Stamps.swift there): a rounded
 /// frame round bold text, or the picture or signature filling the box. Text is kept as
@@ -26,8 +27,10 @@ class StampLibrary : public QObject
     QML_SINGLETON
     /// [{ id, title }]: "signature:…" choices.
     Q_PROPERTY(QVariantList signatures READ signatures NOTIFY changed)
-    /// [{ id, title }]: "text:…" and "image:…" choices.
+    /// [{ id, title }]: "text:…" choices.
     Q_PROPERTY(QVariantList stamps READ stamps NOTIFY changed)
+    /// [{ id, title }]: "image:…" choices, for the Image tool.
+    Q_PROPERTY(QVariantList images READ images NOTIFY changed)
     /// [{ id, title }]: "standard:…" choices.
     Q_PROPERTY(QVariantList standardStamps READ standardStamps CONSTANT)
     /// Installed handwriting fonts for typed signatures (an italic serif if none).
@@ -41,6 +44,7 @@ public:
 
     QVariantList signatures() const;
     QVariantList stamps() const;
+    QVariantList images() const;
     QVariantList standardStamps() const;
     QStringList signatureFonts() const;
     int revision() const { return m_revision; }
@@ -49,6 +53,15 @@ public:
     /// "navy", "blue"…). Returns the new choice, or "" when there is nothing to keep.
     Q_INVOKABLE QString addDrawnSignature(const QVariantList &strokes, QSizeF size, const QString &color);
     Q_INVOKABLE QString addTypedSignature(const QString &text, const QString &family, const QString &color);
+    /// A signature from a file: a picture becomes ink in the signature's colour (what is
+    /// darker than the paper); PDF and SVG stay vectors in their own colours. Returns
+    /// { art, width, height, vector } to preview with artPreview() and keep with
+    /// addArtSignature() (or drop with discardArt()); empty when it can't be read.
+    Q_INVOKABLE QVariantMap readSignatureFile(const QUrl &url);
+    Q_INVOKABLE QString addArtSignature(const QVariantMap &art, const QString &color);
+    Q_INVOKABLE void discardArt(const QVariantMap &art);
+    /// A choice that shows read art in `color`, for image://stamps/ previews.
+    Q_INVOKABLE QString artPreview(const QVariantMap &art, const QString &color) const;
     Q_INVOKABLE QString addTextStamp(const QString &text, const QString &color, bool dated);
     /// A copy of the picture is kept; "" when it can't be read.
     Q_INVOKABLE QString addImageStamp(const QUrl &url);
@@ -75,6 +88,7 @@ private:
     void load();
     void save() const;
     QString add(QVariantMap entry, bool signature);
+    QVariantList entries(const QString &type) const;
 
     QList<QVariantMap> m_signatures;
     QList<QVariantMap> m_stamps;

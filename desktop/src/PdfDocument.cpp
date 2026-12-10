@@ -674,8 +674,11 @@ QVariantList PdfDocument::annotations(int page) const
             item.insert(QStringLiteral("textStyle"), textStyleMap(a.text));
             item.insert(QStringLiteral("growsWithText"), a.growsWithText);
         }
-        if (a.kind == Kind::Stamp)
+        if (a.kind == Kind::Stamp) {
             item.insert(QStringLiteral("stampKind"), a.stampKind);
+            // Ours have /C when they can be drawn in another colour.
+            item.insert(QStringLiteral("recolourable"), a.color.isValid());
+        }
         if (a.modified.isValid())
             item.insert(QStringLiteral("modified"), a.modified);
         result.append(item);
@@ -1234,8 +1237,19 @@ QVariantList PdfDocument::fields(int page) const
     QVariantList result;
     if (!engine())
         return result;
+    // A signature field is signed when it's digitally signed, or when a signature (ours)
+    // covers its middle, as in the Apple app.
+    QList<QRectF> signatures;
+    for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
+        if (a.kind == MuDocument::AnnotationKind::Stamp && a.stampKind == QLatin1String("Signature"))
+            signatures.append(a.rect);
+    }
     for (const MuDocument::Field &f : m_doc->fields(page)) {
         QVariantMap item = rectMap(f.rect);
+        const bool signedField = f.signedField
+            || (f.type == MuDocument::FieldType::Signature
+                && std::any_of(signatures.begin(), signatures.end(),
+                               [&](const QRectF &r) { return r.contains(f.rect.center()); }));
         item.insert(QStringLiteral("id"), f.id);
         item.insert(QStringLiteral("type"), fieldTypeName(f.type));
         item.insert(QStringLiteral("name"), f.name);
@@ -1247,7 +1261,7 @@ QVariantList PdfDocument::fields(int page) const
         item.insert(QStringLiteral("options"), f.options);
         item.insert(QStringLiteral("fontSize"), f.fontSize);
         item.insert(QStringLiteral("align"), f.align);
-        item.insert(QStringLiteral("signed"), f.signedField);
+        item.insert(QStringLiteral("signed"), signedField);
         result.append(item);
     }
     return result;
@@ -1293,17 +1307,27 @@ bool PdfDocument::toggleField(int page, int id)
     return ok;
 }
 
-int PdfDocument::addStamp(int page, QRectF rect, const QString &choice)
+int PdfDocument::addStamp(int page, QRectF rect, const QString &choice, const QColor &ink)
 {
     if (!engine())
         return 0;
-    const auto drawing = StampLibrary::instance()->drawing(choice);
+    auto drawing = StampLibrary::instance()->drawing(choice);
     if (!drawing)
         return 0;
+    if (ink.isValid() && drawing->recolourable)
+        drawing->color = ink;
     const int id = m_doc->addStamp(page, rect.normalized(), *drawing);
     if (id)
         edited(page);
     return id;
+}
+
+bool PdfDocument::setStampColor(int page, int id, const QColor &color)
+{
+    const bool ok = engine() && m_doc->setStampColor(page, id, color);
+    if (ok)
+        edited(page);
+    return ok;
 }
 
 bool PdfDocument::setStampRect(int page, int id, QRectF rect)

@@ -222,6 +222,14 @@ public:
         qreal strokeWidth = 1;
         QColor color = Qt::black;
         QImage image;          ///< drawn over the whole box
+        /// A signature from a picture: grey levels (white is ink) drawn in `color`
+        /// over the whole box, through a soft mask.
+        QImage mask;
+        /// A signature from a vector file: a one-page PDF, drawn over the whole box in
+        /// its own colours.
+        QByteArray vectorPdf;
+        /// Whether it can be drawn in another colour (written as /C; see setStampColor()).
+        bool recolourable = false;
     };
 
     // ---- Form fields ----
@@ -255,6 +263,13 @@ public:
     int addStamp(int index, QRectF rect, const StampDrawing &drawing);
     /// Moves and sizes a stamp: its picture is scaled to the new rectangle.
     bool setStampRect(int index, int id, QRectF rect);
+    /// Redraws a recolourable stamp (one with /C) in `color`. False for others.
+    bool setStampColor(int index, int id, const QColor &color);
+    /// The first page of a PDF or SVG file as a PDF of its own, in vectors, and its size
+    /// in points; empty when the file can't be read.
+    static QByteArray vectorArt(const QString &path, QSizeF *size);
+    /// A one-page PDF's page drawn `height` pixels tall; null on failure.
+    static QImage renderVectorArt(const QByteArray &pdf, int height);
 
     /// Whether annotations can be added (PDFs only, not other formats MuPDF opens).
     bool canAnnotate() const;

@@ -236,10 +236,13 @@ public:
     Q_INVOKABLE QVariantList textFieldOrder() const;
     Q_INVOKABLE bool setFieldValue(int page, int id, const QString &value);
     Q_INVOKABLE bool toggleField(int page, int id);
-    /// Places a stamp or signature from StampLibrary (`choice`, e.g. "standard:Approved")
-    /// filling `rect`. Returns its id, or 0.
-    Q_INVOKABLE int addStamp(int page, QRectF rect, const QString &choice);
+    /// Places a stamp or signature from StampLibrary (`choice`, e.g. "standard:Approved",
+    /// "mark:Check") filling `rect`, in `ink` if given and it can be recoloured. Returns
+    /// its id, or 0.
+    Q_INVOKABLE int addStamp(int page, QRectF rect, const QString &choice, const QColor &ink = QColor());
     Q_INVOKABLE bool setStampRect(int page, int id, QRectF rect);
+    /// Redraws a recolourable stamp (see annotations(): "recolourable") in `color`.
+    Q_INVOKABLE bool setStampColor(int page, int id, const QColor &color);
 
     /// The text between `from` and `to` on `page` (in reading order), as markup lines:
     /// one rectangle per line. Empty when there's no text between them.

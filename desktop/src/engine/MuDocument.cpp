@@ -3528,6 +3528,206 @@ std::string colorOperator(const QColor &color, const char *op)
 
 } // namespace
 
+namespace {
+
+QByteArray pngOf(const QImage &image)
+{
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return png;
+}
+
+/// An image XObject made from PNG bytes, added to `pdf` (a new reference).
+pdf_obj *addPngImage(fz_context *ctx, pdf_document *pdf, const QByteArray &png)
+{
+    fz_buffer *data = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(png.constData()),
+                                                     std::size_t(png.size()));
+    fz_image *image = nullptr;
+    pdf_obj *result = nullptr;
+    fz_var(image);
+    fz_try(ctx)
+    {
+        image = fz_new_image_from_buffer(ctx, data);
+        result = pdf_add_image(ctx, pdf, image);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_image(ctx, image);
+        fz_drop_buffer(ctx, data);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+    return result;
+}
+
+/// A picture signature as an image (a new reference): the ink everywhere, through a
+/// soft mask that is the picture (its grey levels, white the ink). Drawn as images with
+/// transparency are, by every reader (a luminosity mask group, as before, is drawn at the
+/// wrong size by PDFKit when the stamp is scaled). The ink is the only entry of an indexed
+/// colour space, so recolouring changes that entry (see setStampColor).
+pdf_obj *addInkImage(fz_context *ctx, pdf_document *pdf, const QByteArray &maskPng, const float ink[3])
+{
+    pdf_obj *mask = nullptr, *dict = nullptr, *result = nullptr;
+    fz_buffer *data = nullptr;
+    unsigned char *zeros = nullptr;
+    fz_var(mask);
+    fz_var(dict);
+    fz_var(data);
+    fz_var(zeros);
+    fz_try(ctx)
+    {
+        mask = addPngImage(ctx, pdf, maskPng);
+        const int width = pdf_dict_get_int(ctx, mask, PDF_NAME(Width));
+        const int height = pdf_dict_get_int(ctx, mask, PDF_NAME(Height));
+        if (width <= 0 || height <= 0)
+            fz_throw(ctx, FZ_ERROR_GENERIC, "empty signature picture");
+        // One bit a pixel, all index 0: the ink.
+        const size_t length = size_t((width + 7) / 8) * size_t(height);
+        zeros = static_cast<unsigned char *>(fz_calloc(ctx, length, 1));
+        size_t packed = fz_deflate_bound(ctx, length);
+        data = fz_new_buffer(ctx, packed);
+        fz_deflate(ctx, data->data, &packed, zeros, length, FZ_DEFLATE_BEST);
+        data->len = packed;
+
+        dict = pdf_new_dict(ctx, pdf, 9);
+        pdf_dict_put(ctx, dict, PDF_NAME(Type), PDF_NAME(XObject));
+        pdf_dict_put(ctx, dict, PDF_NAME(Subtype), PDF_NAME(Image));
+        pdf_dict_put_int(ctx, dict, PDF_NAME(Width), width);
+        pdf_dict_put_int(ctx, dict, PDF_NAME(Height), height);
+        pdf_dict_put_int(ctx, dict, PDF_NAME(BitsPerComponent), 1);
+        pdf_obj *space = pdf_dict_put_array(ctx, dict, PDF_NAME(ColorSpace), 4);
+        pdf_array_push(ctx, space, PDF_NAME(Indexed));
+        pdf_array_push(ctx, space, PDF_NAME(DeviceRGB));
+        pdf_array_push_int(ctx, space, 0);
+        unsigned char rgb[3];
+        for (int i = 0; i < 3; ++i)
+            rgb[i] = static_cast<unsigned char>(std::clamp(ink[i], 0.0f, 1.0f) * 255 + 0.5f);
+        pdf_array_push_drop(ctx, space, pdf_new_string(ctx, reinterpret_cast<const char *>(rgb), 3));
+        pdf_dict_put(ctx, dict, PDF_NAME(Filter), PDF_NAME(FlateDecode));
+        pdf_dict_put(ctx, dict, PDF_NAME(SMask), mask);
+        result = pdf_add_stream(ctx, pdf, data, dict, 1);
+    }
+    fz_always(ctx)
+    {
+        fz_free(ctx, zeros);
+        fz_drop_buffer(ctx, data);
+        pdf_drop_obj(ctx, dict);
+        pdf_drop_obj(ctx, mask);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+    return result;
+}
+
+/// A picture signature's ink (see addInkImage): its image's colour, now `rgb`.
+void setInkImageColor(fz_context *ctx, pdf_obj *appearance, const float rgb[3])
+{
+    pdf_obj *image = pdf_dict_getp(ctx, appearance, "Resources/XObject/Ink0");
+    pdf_obj *space = pdf_dict_get(ctx, image, PDF_NAME(ColorSpace));
+    if (!pdf_is_array(ctx, space) || pdf_array_get(ctx, space, 0) != PDF_NAME(Indexed))
+        return;
+    unsigned char bytes[3];
+    for (int i = 0; i < 3; ++i)
+        bytes[i] = static_cast<unsigned char>(std::clamp(rgb[i], 0.0f, 1.0f) * 255 + 0.5f);
+    pdf_array_put_drop(ctx, space, 3, pdf_new_string(ctx, reinterpret_cast<const char *>(bytes), 3));
+}
+
+/// The first page of a PDF in memory as a form XObject of `pdf` (a new reference), and
+/// its media box.
+pdf_obj *addPageForm(fz_context *ctx, pdf_document *pdf, const QByteArray &data, fz_rect *box)
+{
+    fz_buffer *buffer = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(data.constData()),
+                                                       std::size_t(data.size()));
+    fz_stream *stream = nullptr;
+    pdf_document *source = nullptr;
+    fz_buffer *contents = nullptr, *part = nullptr;
+    pdf_obj *res = nullptr, *form = nullptr;
+    fz_var(stream);
+    fz_var(source);
+    fz_var(contents);
+    fz_var(part);
+    fz_var(res);
+    fz_try(ctx)
+    {
+        stream = fz_open_buffer(ctx, buffer);
+        source = pdf_open_document_with_stream(ctx, stream);
+        pdf_obj *page = pdf_lookup_page_obj(ctx, source, 0);
+        *box = pdf_to_rect(ctx, pdf_dict_get_inheritable(ctx, page, PDF_NAME(MediaBox)));
+        res = pdf_graft_object(ctx, pdf, pdf_dict_get_inheritable(ctx, page, PDF_NAME(Resources)));
+        contents = fz_new_buffer(ctx, 1024);
+        pdf_obj *streams = pdf_dict_get(ctx, page, PDF_NAME(Contents));
+        const int count = pdf_is_array(ctx, streams) ? pdf_array_len(ctx, streams) : 1;
+        for (int i = 0; i < count; ++i) {
+            part = pdf_load_stream(ctx, pdf_is_array(ctx, streams) ? pdf_array_get(ctx, streams, i) : streams);
+            fz_append_buffer(ctx, contents, part);
+            fz_append_byte(ctx, contents, '\n');
+            fz_drop_buffer(ctx, part);
+            part = nullptr;
+        }
+        form = pdf_new_xobject(ctx, pdf, *box, fz_identity, res, contents);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_buffer(ctx, part);
+        fz_drop_buffer(ctx, contents);
+        pdf_drop_obj(ctx, res);
+        pdf_drop_document(ctx, source);
+        fz_drop_stream(ctx, stream);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+    return form;
+}
+
+/// `stream` with its colour operators ("r g b rg", "r g b RG" lines, as addStamp writes
+/// them) set to `rgb`.
+fz_buffer *recoloured(fz_context *ctx, fz_buffer *stream, const char *fill, const char *outline)
+{
+    unsigned char *data = nullptr;
+    const std::size_t length = fz_buffer_storage(ctx, stream, &data);
+    fz_buffer *out = fz_new_buffer(ctx, length + 64);
+    fz_try(ctx)
+    {
+        std::size_t lineStart = 0;
+        for (std::size_t i = 0; i <= length; ++i) {
+            if (i < length && data[i] != '\n')
+                continue;
+            const char *line = reinterpret_cast<const char *>(data + lineStart);
+            const std::size_t n = i - lineStart;
+            int spaces = 0;
+            bool numbers = true;
+            for (std::size_t k = 0; k + 3 < n; ++k) {
+                const char c = line[k];
+                if (c == ' ')
+                    ++spaces;
+                else if (!(c == '.' || c == '-' || (c >= '0' && c <= '9')))
+                    numbers = false;
+            }
+            const bool fillOp = n >= 3 && std::memcmp(line + n - 3, " rg", 3) == 0;
+            const bool strokeOp = n >= 3 && std::memcmp(line + n - 3, " RG", 3) == 0;
+            // "r g b rg": three numbers, two spaces between them.
+            if ((fillOp || strokeOp) && numbers && spaces == 2)
+                fz_append_string(ctx, out, fillOp ? fill : outline);
+            else
+                fz_append_data(ctx, out, line, n);
+            if (i < length)
+                fz_append_byte(ctx, out, '\n');
+            lineStart = i + 1;
+        }
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_buffer(ctx, out);
+        fz_rethrow(ctx);
+    }
+    return out;
+}
+
+} // namespace
+
 int MuDocument::addStamp(int index, QRectF rect, const StampDrawing &drawing)
 {
     if (rect.isEmpty() || drawing.size.isEmpty())
@@ -3538,6 +3738,9 @@ int MuDocument::addStamp(int index, QRectF rect, const StampDrawing &drawing)
     if (!drawing.image.isNull()) {
         appendNumber(stream, w); stream += "0 0 "; appendNumber(stream, h); stream += "0 0 cm /Im0 Do Q q\n";
     }
+    if (!drawing.mask.isNull()) {
+        appendNumber(stream, w); stream += "0 0 "; appendNumber(stream, h); stream += "0 0 cm /Ink0 Do Q q\n";
+    }
     stream += "1 0 0 -1 0 "; appendNumber(stream, h); stream += "cm\n";
     if (!drawing.fill.isEmpty())
         stream += colorOperator(drawing.color, "rg") + pathOperators(drawing.fill) + "f\n";
@@ -3547,45 +3750,65 @@ int MuDocument::addStamp(int index, QRectF rect, const StampDrawing &drawing)
         stream += "w 1 J 1 j\n" + pathOperators(drawing.stroke) + "S\n";
     }
     stream += "Q\n";
-    QByteArray png;
-    if (!drawing.image.isNull()) {
-        QBuffer buffer(&png);
-        buffer.open(QIODevice::WriteOnly);
-        drawing.image.convertToFormat(drawing.image.hasAlphaChannel() ? QImage::Format_RGBA8888 : QImage::Format_RGB888)
-            .save(&buffer, "PNG");
-    }
+    const QByteArray png = drawing.image.isNull() ? QByteArray()
+        : pngOf(drawing.image.convertToFormat(drawing.image.hasAlphaChannel() ? QImage::Format_RGBA8888
+                                                                              : QImage::Format_RGB888));
+    const QByteArray maskPng = drawing.mask.isNull() ? QByteArray()
+        : pngOf(drawing.mask.convertToFormat(QImage::Format_Grayscale8));
     const QByteArray kind = drawing.kind.toUtf8();
     const QByteArray standard = drawing.standardName.toUtf8();
+    const Rgb ink = rgbOf(drawing.color);
+    const char *action = kind == "Signature" ? "Add Signature" : kind == "Check" ? "Add Checkmark"
+                       : kind == "Cross" ? "Add Cross" : kind == "Image" ? "Add Image" : "Add Stamp";
 
     int id = 0;
-    editPage(index, kind == "Signature" ? "Add Signature" : "Add Stamp", [&](fz_context *ctx, pdf_page *page) {
+    editPage(index, action, [&](fz_context *ctx, pdf_page *page) {
         pdf_document *pdf = page->doc;
         pdf_annot *annot = pdf_create_annot(ctx, page, PDF_ANNOT_STAMP);
-        fz_buffer *contents = nullptr, *pngData = nullptr;
-        fz_image *image = nullptr;
-        pdf_obj *res = nullptr, *form = nullptr;
+        fz_buffer *contents = nullptr;
+        pdf_obj *res = nullptr, *form = nullptr, *image = nullptr, *mask = nullptr, *vector = nullptr;
         fz_var(contents);
-        fz_var(pngData);
-        fz_var(image);
         fz_var(res);
         fz_var(form);
+        fz_var(image);
+        fz_var(mask);
+        fz_var(vector);
         fz_try(ctx)
         {
             pdf_set_annot_rect(ctx, annot, box);
             if (!standard.isEmpty())
                 pdf_set_annot_icon_name(ctx, annot, standard.constData());
             pdf_dict_puts_drop(ctx, pdf_annot_obj(ctx, annot), "NoteItStamp", pdf_new_name(ctx, kind.constData()));
+            // MuPDF gives a new stamp a colour: kept only when it is the ink.
+            if (drawing.recolourable)
+                pdf_set_annot_color(ctx, annot, 3, ink.c);
+            else
+                pdf_dict_del(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(C));
             pdf_set_annot_modification_date(ctx, annot, int64_t(time(nullptr)));
-            contents = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(stream.data()),
-                                                      stream.size());
-            res = pdf_new_dict(ctx, pdf, 1);
-            if (!png.isEmpty()) {
-                pngData = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(png.constData()),
-                                                         std::size_t(png.size()));
-                image = fz_new_image_from_buffer(ctx, pngData);
+            contents = fz_new_buffer(ctx, stream.size() + 64);
+            res = pdf_new_dict(ctx, pdf, 2);
+            if (!png.isEmpty() || !drawing.vectorPdf.isEmpty() || !maskPng.isEmpty()) {
                 pdf_obj *xobjects = pdf_dict_put_dict(ctx, res, PDF_NAME(XObject), 1);
-                pdf_dict_puts_drop(ctx, xobjects, "Im0", pdf_add_image(ctx, pdf, image));
+                if (!png.isEmpty()) {
+                    image = addPngImage(ctx, pdf, png);
+                    pdf_dict_puts(ctx, xobjects, "Im0", image);
+                }
+                if (!maskPng.isEmpty()) {
+                    mask = addInkImage(ctx, pdf, maskPng, ink.c);
+                    pdf_dict_puts(ctx, xobjects, "Ink0", mask);
+                }
+                if (!drawing.vectorPdf.isEmpty()) {
+                    fz_rect art;
+                    vector = addPageForm(ctx, pdf, drawing.vectorPdf, &art);
+                    pdf_dict_puts(ctx, xobjects, "Fm0", vector);
+                    // Scaled from its media box to the whole box.
+                    fz_append_printf(ctx, contents, "q %g 0 0 %g %g %g cm /Fm0 Do Q\n",
+                                     w / std::max(art.x1 - art.x0, 0.001f), h / std::max(art.y1 - art.y0, 0.001f),
+                                     -art.x0 * w / std::max(art.x1 - art.x0, 0.001f),
+                                     -art.y0 * h / std::max(art.y1 - art.y0, 0.001f));
+                }
             }
+            fz_append_data(ctx, contents, stream.data(), stream.size());
             form = pdf_new_xobject(ctx, pdf, fz_make_rect(0, 0, float(w), float(h)), fz_identity, res, contents);
             pdf_obj *ap = pdf_dict_put_dict(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(AP), 1);
             pdf_dict_put(ctx, ap, PDF_NAME(N), form);
@@ -3594,10 +3817,11 @@ int MuDocument::addStamp(int index, QRectF rect, const StampDrawing &drawing)
         }
         fz_always(ctx)
         {
+            pdf_drop_obj(ctx, vector);
+            pdf_drop_obj(ctx, mask);
+            pdf_drop_obj(ctx, image);
             pdf_drop_obj(ctx, form);
             pdf_drop_obj(ctx, res);
-            fz_drop_image(ctx, image);
-            fz_drop_buffer(ctx, pngData);
             fz_drop_buffer(ctx, contents);
             pdf_drop_annot(ctx, annot);
         }
@@ -3606,6 +3830,137 @@ int MuDocument::addStamp(int index, QRectF rect, const StampDrawing &drawing)
         return true;
     });
     return id;
+}
+
+bool MuDocument::setStampColor(int index, int id, const QColor &color)
+{
+    bool recolourable = false;
+    for (const Annotation &a : annotations(index)) {
+        if (a.id == id)
+            recolourable = a.kind == AnnotationKind::Stamp && a.color.isValid();
+    }
+    if (!recolourable)
+        return false;
+    const Rgb rgb = rgbOf(color);
+    const std::string fill = colorOperator(color, "rg"), outline = colorOperator(color, "RG");
+    // Without their newlines: recoloured() keeps the line's own.
+    const std::string fillOp = fill.substr(0, fill.size() - 1), outlineOp = outline.substr(0, outline.size() - 1);
+    return editAnnotation(index, id, "Change Colour", [&](fz_context *ctx, pdf_annot *annot) {
+        pdf_set_annot_color(ctx, annot, 3, rgb.c);
+        pdf_obj *n = pdf_dict_getp(ctx, pdf_annot_obj(ctx, annot), "AP/N");
+        if (!pdf_is_stream(ctx, n))
+            return;
+        setInkImageColor(ctx, n, rgb.c);
+        fz_buffer *old = pdf_load_stream(ctx, n), *changed = nullptr;
+        fz_var(changed);
+        fz_try(ctx)
+        {
+            changed = recoloured(ctx, old, fillOp.c_str(), outlineOp.c_str());
+            pdf_update_stream(ctx, pdf_annot_page(ctx, annot)->doc, n, changed, 0);
+        }
+        fz_always(ctx)
+        {
+            fz_drop_buffer(ctx, changed);
+            fz_drop_buffer(ctx, old);
+        }
+        fz_catch(ctx)
+            fz_rethrow(ctx);
+    });
+}
+
+QByteArray MuDocument::vectorArt(const QString &path, QSizeF *size)
+{
+    fz_context *ctx = MuContext::forThisThread();
+    if (!ctx)
+        return {};
+    const QByteArray utf8 = path.toUtf8();
+    fz_document *doc = nullptr;
+    fz_page *page = nullptr;
+    fz_buffer *buffer = nullptr;
+    fz_document_writer *writer = nullptr;
+    QByteArray result;
+    fz_var(doc);
+    fz_var(page);
+    fz_var(buffer);
+    fz_var(writer);
+    fz_try(ctx)
+    {
+        doc = fz_open_document(ctx, utf8.constData());
+        if (fz_needs_password(ctx, doc) || fz_count_pages(ctx, doc) < 1)
+            fz_throw(ctx, FZ_ERROR_GENERIC, "no page to take");
+        page = fz_load_page(ctx, doc, 0);
+        const fz_rect bounds = fz_bound_page(ctx, page);
+        if (fz_is_empty_rect(bounds))
+            fz_throw(ctx, FZ_ERROR_GENERIC, "empty page");
+        buffer = fz_new_buffer(ctx, 1 << 14);
+        writer = fz_new_document_writer_with_buffer(ctx, buffer, "pdf", "compress");
+        fz_device *device = fz_begin_page(ctx, writer, fz_make_rect(0, 0, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0));
+        fz_run_page(ctx, page, device, fz_translate(-bounds.x0, -bounds.y0), nullptr);
+        fz_end_page(ctx, writer);
+        fz_close_document_writer(ctx, writer);
+        unsigned char *data = nullptr;
+        const std::size_t length = fz_buffer_storage(ctx, buffer, &data);
+        result = QByteArray(reinterpret_cast<const char *>(data), qsizetype(length));
+        if (size)
+            *size = QSizeF(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_document_writer(ctx, writer);
+        fz_drop_buffer(ctx, buffer);
+        fz_drop_page(ctx, page);
+        fz_drop_document(ctx, doc);
+    }
+    fz_catch(ctx)
+        return {};
+    return result;
+}
+
+QImage MuDocument::renderVectorArt(const QByteArray &pdf, int height)
+{
+    fz_context *ctx = MuContext::forThisThread();
+    if (!ctx || pdf.isEmpty())
+        return {};
+    fz_buffer *buffer = nullptr;
+    fz_stream *stream = nullptr;
+    fz_document *doc = nullptr;
+    fz_pixmap *pixmap = nullptr;
+    QImage image;
+    fz_var(buffer);
+    fz_var(stream);
+    fz_var(doc);
+    fz_var(pixmap);
+    fz_try(ctx)
+    {
+        buffer = fz_new_buffer_from_copied_data(ctx, reinterpret_cast<const unsigned char *>(pdf.constData()),
+                                                std::size_t(pdf.size()));
+        stream = fz_open_buffer(ctx, buffer);
+        doc = fz_open_document_with_stream(ctx, "application/pdf", stream);
+        fz_page *page = fz_load_page(ctx, doc, 0);
+        fz_try(ctx)
+        {
+            const fz_rect bounds = fz_bound_page(ctx, page);
+            const float scale = float(height) / std::max(bounds.y1 - bounds.y0, 0.001f);
+            // With alpha: transparent round the art.
+            pixmap = fz_new_pixmap_from_page(ctx, page, fz_scale(scale, scale), fz_device_rgb(ctx), 1);
+        }
+        fz_always(ctx)
+            fz_drop_page(ctx, page);
+        fz_catch(ctx)
+            fz_rethrow(ctx);
+        image = QImage(fz_pixmap_samples(ctx, pixmap), fz_pixmap_width(ctx, pixmap), fz_pixmap_height(ctx, pixmap),
+                       int(fz_pixmap_stride(ctx, pixmap)), QImage::Format_RGBA8888_Premultiplied).copy();
+    }
+    fz_always(ctx)
+    {
+        fz_drop_pixmap(ctx, pixmap);
+        fz_drop_document(ctx, doc);
+        fz_drop_stream(ctx, stream);
+        fz_drop_buffer(ctx, buffer);
+    }
+    fz_catch(ctx)
+        return {};
+    return image;
 }
 
 bool MuDocument::setStampRect(int index, int id, QRectF rect)

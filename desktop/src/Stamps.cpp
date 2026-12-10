@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Stamps.h"
 
+#include <QCache>
+#include <QMutex>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -45,9 +48,12 @@ const Standard kStandard[] = {
     {"TopSecret", QT_TRANSLATE_NOOP("Stamps", "TOP SECRET"), "red"},
 };
 
-/// The colours stamps and signatures come in (the Apple app's).
+/// The colours stamps and signatures come in (the Apple app's), by name, or one the
+/// user picked ("#rrggbb").
 QColor stampColor(const QString &name)
 {
+    if (name.startsWith(QLatin1Char('#')) && QColor::isValidColorName(name))
+        return QColor::fromString(name);
     if (name == QLatin1String("red"))
         return QColor::fromRgbF(0.80f, 0.12f, 0.12f);
     if (name == QLatin1String("green"))
@@ -140,11 +146,60 @@ QFont signatureFont(const QString &family)
     return font;
 }
 
+QString artPath(const QString &file)
+{
+    return QDir(StampLibrary::folder()).filePath(QStringLiteral("Stamps/") + file);
+}
+
+/// A signature's art, read once: its mask or its PDF.
+struct Art
+{
+    QImage mask;
+    QByteArray pdf;
+};
+
+Art loadArt(const QString &file)
+{
+    static QMutex mutex;
+    static QCache<QString, Art> cache(32);
+    QMutexLocker lock(&mutex);
+    if (const Art *art = cache.object(file))
+        return *art;
+    auto *art = new Art;
+    if (file.endsWith(QLatin1String(".pdf"))) {
+        QFile in(artPath(file));
+        if (in.open(QIODevice::ReadOnly))
+            art->pdf = in.readAll();
+    } else {
+        art->mask = QImage(artPath(file)).convertToFormat(QImage::Format_Grayscale8);
+    }
+    const Art copy = *art;
+    cache.insert(file, art);
+    return copy;
+}
+
 MuDocument::StampDrawing signatureDrawing(const QVariantMap &entry)
 {
     MuDocument::StampDrawing d;
     d.kind = QStringLiteral("Signature");
     d.color = stampColor(entry.value(QStringLiteral("color")).toString());
+    const QString artFile = entry.value(QStringLiteral("art")).toString();
+    if (!artFile.isEmpty()) {
+        const Art art = loadArt(artFile);
+        d.size = QSizeF(entry.value(QStringLiteral("width")).toReal(), entry.value(QStringLiteral("height")).toReal());
+        if (!art.pdf.isEmpty()) {
+            d.vectorPdf = art.pdf;
+        } else if (!art.mask.isNull()) {
+            d.mask = art.mask;
+            d.recolourable = true;
+            if (d.size.isEmpty())
+                d.size = art.mask.size();
+        }
+        if (d.size.isEmpty() || (d.mask.isNull() && d.vectorPdf.isEmpty()))
+            d.size = QSizeF();
+        return d;
+    }
+    d.recolourable = true;
     const QString text = entry.value(QStringLiteral("text")).toString();
     QPainterPath path;
     qreal pad = 1;
@@ -174,6 +229,88 @@ QString datedNow()
     const QDateTime now = QDateTime::currentDateTime();
     return locale.toString(now.date(), QLocale::ShortFormat) + QLatin1Char(' ')
          + locale.toString(now.time(), QLocale::ShortFormat);
+}
+
+/// A tick or a cross, for a form's boxes (as the Apple app draws them).
+MuDocument::StampDrawing markDrawing(const QString &mark)
+{
+    MuDocument::StampDrawing d;
+    d.kind = mark;
+    d.size = QSizeF(20, 20);
+    d.color = stampColor(QStringLiteral("black"));
+    d.recolourable = true;
+    d.strokeWidth = 20 * 0.13;
+    const auto p = [](qreal x, qreal y) { return QPointF(x * 20, (1 - y) * 20); };
+    if (mark == QLatin1String("Check")) {
+        d.stroke.moveTo(p(0.12, 0.52));
+        d.stroke.lineTo(p(0.38, 0.22));
+        d.stroke.lineTo(p(0.88, 0.84));
+    } else {
+        d.stroke.moveTo(p(0.18, 0.18));
+        d.stroke.lineTo(p(0.82, 0.82));
+        d.stroke.moveTo(p(0.18, 0.82));
+        d.stroke.lineTo(p(0.82, 0.18));
+    }
+    return d;
+}
+
+/// A picture as a signature's mask: grey levels where white is ink, from what is darker
+/// than the paper (the median), cropped to the ink. Null when there is no ink.
+QImage signatureMask(const QImage &picture)
+{
+    if (picture.isNull())
+        return {};
+    QImage source = picture;
+    // At most 1600 pixels across: sharp at any size it's signed at.
+    if (std::max(source.width(), source.height()) > 1600)
+        source = source.scaled(1600, 1600, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    // See-through parts count as paper.
+    QImage flat(source.size(), QImage::Format_ARGB32_Premultiplied);
+    flat.fill(Qt::white);
+    {
+        QPainter painter(&flat);
+        painter.drawImage(0, 0, source);
+    }
+    QImage grey = flat.convertToFormat(QImage::Format_Grayscale8);
+    const int w = grey.width(), h = grey.height();
+    if (w == 0 || h == 0)
+        return {};
+    qint64 histogram[256] = {};
+    for (int y = 0; y < h; ++y) {
+        const uchar *row = grey.constScanLine(y);
+        for (int x = 0; x < w; ++x)
+            ++histogram[row[x]];
+    }
+    const qint64 count = qint64(w) * h;
+    qint64 seen = 0;
+    int paper = 255;
+    for (int level = 0; level < 256; ++level) {
+        seen += histogram[level];
+        if (seen * 2 >= count) {
+            paper = level;
+            break;
+        }
+    }
+    // Ink fades in from a little darker than the paper to fully dark well below it.
+    const double start = paper - 25.0, full = std::max(paper * 0.45, 1.0);
+    int minX = w, minY = h, maxX = -1, maxY = -1;
+    for (int y = 0; y < h; ++y) {
+        uchar *row = grey.scanLine(y);
+        for (int x = 0; x < w; ++x) {
+            const double value = std::clamp((start - row[x]) / std::max(start - full, 1.0), 0.0, 1.0);
+            row[x] = uchar(value * 255);
+            if (row[x] > 24) {
+                minX = std::min(minX, x); maxX = std::max(maxX, x);
+                minY = std::min(minY, y); maxY = std::max(maxY, y);
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY)
+        return {};
+    const int pad = 2;
+    const QRect crop(QPoint(std::max(minX - pad, 0), std::max(minY - pad, 0)),
+                     QPoint(std::min(maxX + pad, w - 1), std::min(maxY + pad, h - 1)));
+    return grey.copy(crop);
 }
 
 QString prefix(const QString &choice) { return choice.section(QLatin1Char(':'), 0, 0); }
@@ -240,16 +377,30 @@ QVariantList StampLibrary::signatures() const
     for (const QVariantMap &entry : m_signatures) {
         const QString text = entry.value(QStringLiteral("text")).toString();
         result.append(QVariantMap{{QStringLiteral("id"), "signature:" + entry.value(QStringLiteral("id")).toString()},
-                                  {QStringLiteral("title"), text.isEmpty() ? tr("Signature") : text}});
+                                  {QStringLiteral("title"), text.isEmpty() ? tr("Signature") : text},
+                                  {QStringLiteral("recolourable"),
+                                   !entry.value(QStringLiteral("art")).toString().endsWith(QLatin1String(".pdf"))}});
     }
     return result;
 }
 
 QVariantList StampLibrary::stamps() const
 {
+    return entries(QStringLiteral("text"));
+}
+
+QVariantList StampLibrary::images() const
+{
+    return entries(QStringLiteral("image"));
+}
+
+QVariantList StampLibrary::entries(const QString &wanted) const
+{
     QVariantList result;
     for (const QVariantMap &entry : m_stamps) {
         const QString type = entry.value(QStringLiteral("type")).toString();
+        if (type != wanted)
+            continue;
         result.append(QVariantMap{{QStringLiteral("id"), type + ':' + entry.value(QStringLiteral("id")).toString()},
                                   {QStringLiteral("title"), entry.value(type == QLatin1String("text")
                                                                 ? QStringLiteral("text") : QStringLiteral("name"))}});
@@ -353,6 +504,57 @@ QString StampLibrary::addImageStamp(const QUrl &url)
                 {QStringLiteral("file"), file}}, false);
 }
 
+QVariantMap StampLibrary::readSignatureFile(const QUrl &url)
+{
+    const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    const QString file = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QDir dir(QDir(folder()).filePath(QStringLiteral("Stamps")));
+    QDir().mkpath(dir.path());
+    // PDF and SVG stay vectors, in their own colours.
+    if (suffix == QLatin1String("pdf") || suffix == QLatin1String("svg") || suffix == QLatin1String("svgz")) {
+        QSizeF size;
+        const QByteArray pdf = MuDocument::vectorArt(path, &size);
+        QFile out(dir.filePath(file + QStringLiteral(".pdf")));
+        if (pdf.isEmpty() || size.isEmpty() || !out.open(QIODevice::WriteOnly) || out.write(pdf) != pdf.size())
+            return {};
+        return {{QStringLiteral("art"), file + QStringLiteral(".pdf")},
+                {QStringLiteral("width"), size.width()}, {QStringLiteral("height"), size.height()},
+                {QStringLiteral("vector"), true}};
+    }
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QImage mask = signatureMask(reader.read());
+    if (mask.isNull() || !mask.save(dir.filePath(file + QStringLiteral(".mask.png")), "PNG"))
+        return {};
+    return {{QStringLiteral("art"), file + QStringLiteral(".mask.png")},
+            {QStringLiteral("width"), mask.width()}, {QStringLiteral("height"), mask.height()},
+            {QStringLiteral("vector"), false}};
+}
+
+QString StampLibrary::addArtSignature(const QVariantMap &art, const QString &color)
+{
+    const QString file = art.value(QStringLiteral("art")).toString();
+    if (file.isEmpty())
+        return {};
+    return add({{QStringLiteral("art"), file}, {QStringLiteral("width"), art.value(QStringLiteral("width"))},
+                {QStringLiteral("height"), art.value(QStringLiteral("height"))},
+                {QStringLiteral("color"), color}}, true);
+}
+
+void StampLibrary::discardArt(const QVariantMap &art)
+{
+    const QString file = art.value(QStringLiteral("art")).toString();
+    if (!file.isEmpty() && !file.contains(QLatin1Char('/')))
+        QFile::remove(artPath(file));
+}
+
+QString StampLibrary::artPreview(const QVariantMap &art, const QString &color) const
+{
+    const QString file = art.value(QStringLiteral("art")).toString();
+    return file.isEmpty() ? QString() : QStringLiteral("art:") + file + QLatin1Char('|') + color;
+}
+
 void StampLibrary::remove(const QString &choice)
 {
     const QString id = suffix(choice);
@@ -360,9 +562,11 @@ void StampLibrary::remove(const QString &choice)
     for (qsizetype i = 0; i < entries.size(); ++i) {
         if (entries[i].value(QStringLiteral("id")).toString() != id)
             continue;
-        const QString file = entries[i].value(QStringLiteral("file")).toString();
-        if (!file.isEmpty())
-            QFile::remove(QDir(folder()).filePath(QStringLiteral("Stamps/") + file));
+        for (const char *key : {"file", "art"}) {
+            const QString file = entries[i].value(QLatin1String(key)).toString();
+            if (!file.isEmpty())
+                QFile::remove(artPath(file));
+        }
         entries.removeAt(i);
         save();
         ++m_revision;
@@ -379,12 +583,25 @@ bool StampLibrary::exists(const QString &choice) const
 std::optional<MuDocument::StampDrawing> StampLibrary::drawing(const QString &choice) const
 {
     const QString type = prefix(choice), id = suffix(choice);
+    if (type == QLatin1String("mark")) {
+        if (id != QLatin1String("Check") && id != QLatin1String("Cross"))
+            return std::nullopt;
+        return markDrawing(id);
+    }
+    // A signature's art not saved yet, for the dialog's preview: "art:<file>|<colour>".
+    if (type == QLatin1String("art")) {
+        const QString file = id.section(QLatin1Char('|'), 0, 0);
+        const QImage mask = file.endsWith(QLatin1String(".pdf")) ? QImage() : QImage(artPath(file));
+        return signatureDrawing({{QStringLiteral("art"), file}, {QStringLiteral("color"), id.section(QLatin1Char('|'), 1)},
+                                 {QStringLiteral("width"), mask.width()}, {QStringLiteral("height"), mask.height()}});
+    }
     if (type == QLatin1String("standard")) {
         for (const Standard &s : kStandard) {
             if (id == QLatin1String(s.name)) {
                 MuDocument::StampDrawing d = boxDrawing(QCoreApplication::translate("Stamps", s.title), {},
                                                         stampColor(QLatin1String(s.color)));
                 d.kind = d.standardName = id;
+                d.recolourable = true;
                 return d;
             }
         }
@@ -401,6 +618,7 @@ std::optional<MuDocument::StampDrawing> StampLibrary::drawing(const QString &cho
                                                     entry.value(QStringLiteral("dated")).toBool() ? datedNow() : QString(),
                                                     stampColor(entry.value(QStringLiteral("color")).toString()));
             d.kind = QStringLiteral("Text");
+            d.recolourable = true;
             return d;
         }
         if (type == QLatin1String("image") && entry.value(QStringLiteral("type")) == type) {
@@ -424,6 +642,8 @@ QSizeF StampLibrary::naturalSize(const QString &choice) const
     QSizeF size = d->size;
     if (d->kind == QLatin1String("Signature")) // signatures start 40 points tall
         size = QSizeF(std::max(size.width() * 40 / std::max<qreal>(size.height(), 1), 20.0), 40);
+    else if (d->kind == QLatin1String("Check") || d->kind == QLatin1String("Cross")) // a box's size
+        size = QSizeF(14, 14);
     else if (d->kind == QLatin1String("Image")) // pictures at most 200 by 150
         size.scale(QSizeF(std::min<qreal>(size.width(), 200), std::min<qreal>(size.height(), 150)), Qt::KeepAspectRatio);
     return size;
@@ -441,6 +661,18 @@ void StampLibrary::paint(QPainter &painter, const MuDocument::StampDrawing &d, c
     painter.scale(scale, scale);
     if (!d.image.isNull())
         painter.drawImage(QRectF(QPointF(0, 0), d.size), d.image);
+    if (!d.mask.isNull()) {
+        QImage ink(d.mask.size(), QImage::Format_ARGB32);
+        ink.fill(d.color);
+        ink.setAlphaChannel(d.mask);
+        painter.drawImage(QRectF(QPointF(0, 0), d.size), ink);
+    }
+    if (!d.vectorPdf.isEmpty()) {
+        const int pixels = std::clamp(int(std::ceil(rect.height() * std::max(painter.device()->devicePixelRatioF(), 1.0)
+                                                    * painter.worldTransform().m22() / scale)), 8, 1024);
+        const QImage art = MuDocument::renderVectorArt(d.vectorPdf, pixels);
+        painter.drawImage(QRectF(QPointF(0, 0), d.size), art);
+    }
     painter.fillPath(d.fill, d.color);
     if (!d.stroke.isEmpty()) {
         QPen pen(d.color, d.strokeWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);

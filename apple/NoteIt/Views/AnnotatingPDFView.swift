@@ -49,6 +49,8 @@ final class AnnotatingPDFView: PDFView {
 
     /// Typing in a text box (TextBoxEditor.swift).
     var textEditorView: TextBoxTextView?
+    /// Typing in a form field (FormFieldEditor.swift).
+    var fieldEditorView: PlatformView?
     /// A Text tool press: on a text box (a click types in it, a drag moves it), or on
     /// the page (a click places a box that grows with its text, a drag one that wraps).
     private var textPress: (annotation: PDFAnnotation?, page: PDFPage, point: CGPoint)?
@@ -56,7 +58,13 @@ final class AnnotatingPDFView: PDFView {
     #if os(macOS)
     /// Where a Text tool press started (window coordinates), to tell a click from a drag.
     private var textPressLocation: CGPoint?
+    /// Where a Signature or Stamp tool press started (window coordinates).
+    private var stampPressLocation: CGPoint?
     #endif
+    /// A Signature or Stamp tool press: on a stamp (a drag moves it), or on the page (a
+    /// click places one at its own size, a drag places it in the rectangle dragged out).
+    private var stampPress: (annotation: PDFAnnotation?, page: PDFPage, point: CGPoint)?
+    private var stampPreview: PDFAnnotation?
 
     #if os(macOS)
     // MARK: - Floating chrome
@@ -620,10 +628,19 @@ final class AnnotatingPDFView: PDFView {
         let isTextBox = resize.annotation.isTextBox
         let minimum = isTextBox ? max(resize.annotation.textBoxFont.size * 1.5, 12)
             : 4 + resize.annotation.lineWidth * 2
-        let rect = resize.handle.resize(resize.origin,
+        var rect = resize.handle.resize(resize.origin,
                                         by: CGSize(width: point.x - resize.start.x, height: point.y - resize.start.y),
                                         minimum: minimum,
                                         within: resize.page.bounds(for: displayBox))
+        // A stamp keeps its proportions: the dragged corner sets the width, from the opposite one.
+        if resize.annotation.isStamp {
+            let ratio = resize.origin.width / max(resize.origin.height, 1)
+            let width = max(rect.width, rect.height * ratio, 8)
+            let height = width / ratio
+            rect = CGRect(x: resize.handle.x < 0 ? resize.origin.maxX - width : resize.origin.minX,
+                          y: resize.handle.y < 0 ? resize.origin.maxY - height : resize.origin.minY,
+                          width: width, height: height)
+        }
         editor.liveEdit(resize.annotation) {
             $0.bounds = rect
             // A text box takes the new width and wraps to it; its height follows the text.
@@ -841,14 +858,84 @@ final class AnnotatingPDFView: PDFView {
         guard let viewPoint else { return true }
         if moved, let rect = textRect(to: viewPoint), rect.width >= 12 {
             // Dragged out: as wide as the drag, the text wrapping to it.
-            editor.addTextBox(topLeft: CGPoint(x: rect.minX, y: rect.maxY), width: rect.width, on: press.page)
+            editor.addTextBox(topLeft: CGPoint(x: rect.minX, y: rect.maxY), width: rect.width, text: placedText, on: press.page)
         } else {
             // A click: the first line's middle where it was clicked.
             let font = editor.style(for: .text).textFont.platformFont
             let topLeft = CGPoint(x: press.point.x - TextBoxLayout.sideInset,
                                   y: press.point.y + TextBoxLayout.topInset + TextBoxLayout.lineHeight(font) / 2)
-            editor.addTextBox(topLeft: topLeft, width: nil, on: press.page)
+            editor.addTextBox(topLeft: topLeft, width: nil, text: placedText, on: press.page)
         }
+        return true
+    }
+
+    /// What a new text box starts with: today's date for the Date tool.
+    private var placedText: String? { tool == .date ? editor?.dateStyle.string() : nil }
+
+    // MARK: Stamps and signatures
+
+    /// A Signature or Stamp tool press: moves the stamp under it (if dragged), or starts
+    /// placing one there.
+    func beginStampPress(at viewPoint: CGPoint) {
+        guard let editor else { return }
+        editor.endTextEditing(select: false)
+        editor.noteEditingAnnotation = nil
+        clearSelection()
+        if let stamp = userAnnotation(at: viewPoint), stamp.isStamp, let page = stamp.page {
+            let point = convert(viewPoint, to: page)
+            stampPress = (stamp, page, point)
+            editor.selectedAnnotation = stamp
+            move = (stamp, page, point, stamp.bounds)
+            editor.beginLiveEdit(stamp)
+        } else if let page = page(for: viewPoint, nearest: true) {
+            editor.selectedAnnotation = nil
+            stampPress = (nil, page, convert(viewPoint, to: page))
+        }
+    }
+
+    private func stampRect(to viewPoint: CGPoint) -> CGRect? {
+        guard let press = stampPress, press.annotation == nil else { return nil }
+        let end = convert(viewPoint, to: press.page)
+        let rect = CGRect(x: min(press.point.x, end.x), y: min(press.point.y, end.y),
+                          width: abs(end.x - press.point.x), height: abs(end.y - press.point.y))
+        return rect.intersection(press.page.bounds(for: displayBox))
+    }
+
+    @discardableResult
+    func continueStampPress(to viewPoint: CGPoint) -> Bool {
+        guard let press = stampPress else { return false }
+        if press.annotation != nil { return continueMove(to: viewPoint) }
+        if let preview = stampPreview { press.page.removeAnnotation(preview) }
+        stampPreview = nil
+        if let rect = stampRect(to: viewPoint), rect.width >= 4, rect.height >= 4 {
+            let preview = AnnotationFactory.area(rect, color: PlatformColor.gray, width: 0.75)
+            preview.setLineDash(.dashed)
+            press.page.addAnnotation(preview)
+            stampPreview = preview
+        }
+        return true
+    }
+
+    /// Ends a Signature or Stamp tool press. `moved`: it was a drag, not a click. With
+    /// nothing to place yet (no signature saved), asks for one.
+    @discardableResult
+    func endStampPress(at viewPoint: CGPoint?, moved: Bool) -> Bool {
+        guard let press = stampPress, let editor else { return false }
+        stampPress = nil
+        if let preview = stampPreview { press.page.removeAnnotation(preview) }
+        stampPreview = nil
+        if press.annotation != nil {
+            endMove()
+            return true
+        }
+        guard let viewPoint else { return true }
+        guard let content = editor.pendingStampContent(for: tool) else {
+            if tool == .signature { editor.showsSignatureCreator = true }
+            if tool == .image { editor.showsImageStampPicker = true }
+            return true
+        }
+        let rect = moved ? stampRect(to: viewPoint).flatMap { $0.width >= 12 && $0.height >= 6 ? $0 : nil } : nil
+        editor.placeStamp(content, at: press.point, in: rect, on: press.page)
         return true
     }
 
@@ -1097,6 +1184,11 @@ final class AnnotatingPDFView: PDFView {
         cancelLinkHover()
         editor?.hideLinkPreview()
         let point = convert(event.locationInWindow, from: nil)
+        // A click anywhere else finishes typing in a form field.
+        if let editing = editor?.fieldEditingAnnotation, fillableField(at: point) !== editing {
+            editor?.endFieldEditing()
+        }
+        if tool.fillsForms, !drawsLines, fillField(at: point) { return }
         if event.clickCount == 2, drawsLines || tool == .select, removeLinePoint(at: point) { return }
         if drawsLines {
             pressLine(at: point, clickCount: event.clickCount)
@@ -1108,8 +1200,13 @@ final class AnnotatingPDFView: PDFView {
             beginInk(at: point)
             return
         }
-        if tool == .area || tool == .text, beginResize(at: point) { return }
-        if tool == .text {
+        if tool == .area || tool.placesText || tool.placesStamps, beginResize(at: point) { return }
+        if tool.placesStamps {
+            stampPressLocation = event.locationInWindow
+            beginStampPress(at: point)
+            return
+        }
+        if tool.placesText {
             textPressLocation = event.locationInWindow
             beginTextPress(at: point)
             return
@@ -1184,6 +1281,7 @@ final class AnnotatingPDFView: PDFView {
         if continueRangeEdit(to: point) { return }
         if isMarkingArea { return continueArea(to: point) }
         if continueTextPress(to: point) { return }
+        if continueStampPress(to: point) { return }
         if continueMove(to: point) { return }
         super.mouseDragged(with: event)
     }
@@ -1222,6 +1320,11 @@ final class AnnotatingPDFView: PDFView {
             let moved = hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 4
             if endTextPress(at: convert(event.locationInWindow, from: nil), moved: moved) { return }
         }
+        if let start = stampPressLocation {
+            stampPressLocation = nil
+            let moved = hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 4
+            if endStampPress(at: convert(event.locationInWindow, from: nil), moved: moved) { return }
+        }
         if endLinePointEdit() || endMove() || endResize() || endRangeEdit() { return }
         if drawsLines {
             releaseLine(at: convert(event.locationInWindow, from: nil))
@@ -1251,6 +1354,10 @@ final class AnnotatingPDFView: PDFView {
         let point = convert(event.locationInWindow, from: nil)
         updateLinkHover(at: point)
         updateLoupe(at: point)
+        if tool.fillsForms, let field = fillableField(at: point) {
+            (field.isTextField ? NSCursor.iBeam : NSCursor.pointingHand).set()
+            return
+        }
         switch tool {
         case .hand:
             if isOverLink(point) || handPicksAnnotation(at: point) {
@@ -1268,8 +1375,14 @@ final class AnnotatingPDFView: PDFView {
         case .note:
             let overNote = userAnnotation(at: point)?.subtypeName == "Text"
             (overNote ? NSCursor.pointingHand : NSCursor.crosshair).set()
-        case .text:
+        case .text, .formText, .date:
             (resizeHandle(at: point)?.cursor ?? NSCursor.iBeam).set()
+        case .signature, .stamp, .check, .cross, .image:
+            if let handle = resizeHandle(at: point) {
+                handle.cursor.set()
+            } else {
+                (userAnnotation(at: point)?.isStamp == true ? NSCursor.openHand : NSCursor.crosshair).set()
+            }
         case .highlight, .underline, .strikeOut, .insertText:
             (markupEnd(at: point) != nil ? NSCursor.resizeLeftRight : NSCursor.iBeam).set()
         case .select:
@@ -1489,20 +1602,30 @@ final class AnnotatingPDFView: PDFView {
 
     /// Drawing tools take one-finger drags; two fingers keep scrolling and zooming.
     private func configureGestures() {
-        let drawing = tool.drawsByDragging || (tool.isTextMarkup && editor?.insertsText != true) || tool == .text
+        let drawing = tool.drawsByDragging || (tool.isTextMarkup && editor?.insertsText != true) || tool.placesText || tool.placesStamps
         drawPan.isEnabled = drawing
         internalScrollView?.panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
     }
 
     @objc private func handleTapGesture(_ gesture: UITapGestureRecognizer) {
         let location = gesture.location(in: self)
+        if let editing = editor?.fieldEditingAnnotation, fillableField(at: location) !== editing {
+            editor?.endFieldEditing()
+        }
+        if tool.fillsForms, !drawsLines, fillField(at: location) { return }
         // PDFKit follows links itself, except when an annotation covers them.
         if tool.isViewTool, let link = linkAnnotation(at: location), userAnnotation(at: location) != nil {
             follow(link)
             return
         }
+        // With the Signature or Stamp tool, a tap places one (or selects the one there).
+        if tool.placesStamps {
+            beginStampPress(at: location)
+            endStampPress(at: location, moved: false)
+            return
+        }
         // With the Text tool, a tap types in the box there or places a new one.
-        if tool == .text {
+        if tool.placesText {
             beginTextPress(at: location)
             endTextPress(at: location, moved: false)
             return
@@ -1566,7 +1689,7 @@ final class AnnotatingPDFView: PDFView {
             }
             return
         }
-        if tool == .text {
+        if tool.placesText {
             // A side of the selected box widens it; a drag on a box moves it; elsewhere
             // it drags out a new box.
             if gesture.state == .began {
@@ -1582,6 +1705,23 @@ final class AnnotatingPDFView: PDFView {
             case .began, .changed: continueTextPress(to: location)
             case .ended: endTextPress(at: location, moved: true)
             default: endTextPress(at: nil, moved: true)
+            }
+            return
+        }
+        if tool.placesStamps {
+            if gesture.state == .began {
+                if beginResize(at: location) { return }
+                let translation = gesture.translation(in: self)
+                beginStampPress(at: CGPoint(x: location.x - translation.x, y: location.y - translation.y))
+            }
+            if resize != nil {
+                if gesture.state == .changed { continueResize(to: location) } else { endResize() }
+                return
+            }
+            switch gesture.state {
+            case .began, .changed: continueStampPress(to: location)
+            case .ended: endStampPress(at: location, moved: true)
+            default: endStampPress(at: nil, moved: true)
             }
             return
         }
@@ -1651,7 +1791,7 @@ private final class SimultaneousGestureDelegate: NSObject, UIGestureRecognizerDe
 
 #if os(macOS)
 /// Closure-backed menu items for context menus.
-private final class MenuAction: NSObject {
+final class MenuAction: NSObject {
     private let handler: () -> Void
     private init(_ handler: @escaping () -> Void) { self.handler = handler }
 
@@ -1733,6 +1873,7 @@ enum ResizeHandle: CaseIterable {
     static func handles(for annotation: PDFAnnotation) -> [ResizeHandle] {
         if annotation.isArea { return allCases }
         if annotation.isTextBox { return [.left, .right] }
+        if annotation.isStamp { return [.bottomLeft, .bottomRight, .topRight, .topLeft] }
         return []
     }
 

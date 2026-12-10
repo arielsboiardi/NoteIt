@@ -105,6 +105,32 @@ struct CanvasOverlay: View {
             RangeHandle(line: ends.end, isStart: false, color: color)
         }
 
+        // A faint tint on the fields to fill in, as the Windows and Linux app shows them:
+        // PDFKit draws fields as on paper (`StickyNoteDrawing`), plain white. Clicks go
+        // through to the field.
+        ForEach(overlay.fieldTints) { tint in
+            RoundedRectangle(cornerRadius: tint.isRound ? min(tint.frame.width, tint.frame.height) / 2 : 1)
+                .fill(Color.accentColor.opacity(0.08))
+                .frame(width: tint.frame.width, height: tint.frame.height)
+                .position(x: tint.frame.midX, y: tint.frame.midY)
+                .allowsHitTesting(false)
+        }
+
+        // "Sign here" on empty signature fields: a click opens the signatures (as a click
+        // on the field does).
+        ForEach(overlay.signHere) { flag in
+            Button {
+                editor.pdfView?.signField(flag.field)
+            } label: {
+                SignHereTag()
+            }
+            .buttonStyle(.plain)
+            .help("Sign here")
+            .fixedSize()
+            .position(x: flag.frame.minX + SignHereTag.size.width / 2,
+                      y: flag.frame.minY + SignHereTag.size.height / 2)
+        }
+
         // Post-its beside the text for annotations with a note; a Replace or Insert shows
         // its own symbol, its note being the text to put in.
         ForEach(overlay.noteMarkers) { marker in
@@ -351,18 +377,33 @@ private struct AnnotationBar: View {
 
     private func bar(hasNote: Bool) -> some View {
         HStack(spacing: 2) {
-            // Marks and notes have no line style: their opacity is part of the colour.
-            ColorDots(selection: annotation.supportsWidth ? annotation.color.withAlphaComponent(1) : annotation.color,
-                      size: 15, allowsOpacity: !annotation.supportsWidth) { color in
-                editor.edit(annotation, actionName: "Change Color") {
-                    $0.setColor(color.withAlphaComponent(1))
-                    if !$0.supportsWidth { $0.setOpacity(color.alphaValue) }
-                    $0.applyStoredStyle()
-                }
-            }
-            .padding(.horizontal, 4)
+            // Stamps, signatures and marks placed here can be recoloured (ink colours);
+            // images, and stamps read from a file (drawn from their saved picture), can't.
+            if let stamp = annotation as? StampAnnotation {
+                if stamp.isRecolourable {
+                    ColorDots(selection: stamp.color.withAlphaComponent(1), size: 15, presets: ColorPreset.stampInks) { color in
+                        let ink = color.withAlphaComponent(1)
+                        editor.edit(stamp, actionName: "Change Color") { $0.color = ink }
+                        editor.stampInks[stamp.content.inkKey] = ink
+                    }
+                    .padding(.horizontal, 4)
 
-            Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+                    Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+                }
+            } else if !annotation.isStamp {
+                // Marks and notes have no line style: their opacity is part of the colour.
+                ColorDots(selection: annotation.supportsWidth ? annotation.color.withAlphaComponent(1) : annotation.color,
+                          size: 15, allowsOpacity: !annotation.supportsWidth) { color in
+                    editor.edit(annotation, actionName: "Change Color") {
+                        $0.setColor(color.withAlphaComponent(1))
+                        if !$0.supportsWidth { $0.setOpacity(color.alphaValue) }
+                        $0.applyStoredStyle()
+                    }
+                }
+                .padding(.horizontal, 4)
+
+                Separator(vertical: true).frame(height: 16).padding(.horizontal, 3)
+            }
 
             // On the Mac, the rest of its settings are in the format bar under the toolbar.
             #if os(iOS)
@@ -391,13 +432,16 @@ private struct AnnotationBar: View {
             }
             #endif
 
-            Button {
-                editor.noteEditingAnnotation = annotation
-            } label: {
-                Image(systemName: hasNote ? "note.text" : "note.text.badge.plus")
+            // What Fill & Sign places (signatures, stamps, marks, images) takes no note.
+            if !annotation.isStamp {
+                Button {
+                    editor.noteEditingAnnotation = annotation
+                } label: {
+                    Image(systemName: hasNote ? "note.text" : "note.text.badge.plus")
+                }
+                .buttonStyle(.chrome)
+                .help(hasNote ? "Edit Note" : "Add Note")
             }
-            .buttonStyle(.chrome)
-            .help(hasNote ? "Edit Note" : "Add Note")
 
             Button {
                 editor.delete(annotation)
@@ -460,6 +504,35 @@ private struct TextBoxBar: View {
         }
         .padding(5)
         .island(cornerRadius: 11)
+    }
+}
+
+/// The "Sign here" flag: a tab pointing right, in a warm colour that stands out on forms.
+private struct SignHereTag: View {
+    static let size = CGSize(width: 66, height: 17)
+
+    var body: some View {
+        Text("Sign here")
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.leading, 6)
+            .frame(width: Self.size.width, height: Self.size.height, alignment: .leading)
+            .background(FlagShape().fill(Color(red: 0.86, green: 0.33, blue: 0.24)))
+            .contentShape(FlagShape())
+    }
+
+    private struct FlagShape: Shape {
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            let tip = rect.height / 2
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX - tip, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX - tip, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.closeSubpath()
+            return path
+        }
     }
 }
 
@@ -671,3 +744,4 @@ private struct AnnotationAreaParts: View {
     }
 }
 #endif
+

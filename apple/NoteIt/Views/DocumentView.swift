@@ -76,7 +76,7 @@ struct DocumentView: View {
                 }
                 #if os(iOS)
                 .overlay(alignment: .bottom) {
-                    if editor.mode == .annotate && !editor.showsPageOverview {
+                    if editor.mode != .read && !editor.showsPageOverview {
                         AnnotatePalette(editor: editor)
                             .padding(.bottom, 20)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -140,6 +140,8 @@ struct DocumentView: View {
         #endif
         .animation(.easeOut(duration: 0.15), value: editor.mode)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
+        // New signatures, text stamps and images, on every platform.
+        .modifier(StampSheets(editor: editor))
 
         #if os(macOS)
         .frame(minWidth: 860, minHeight: 520)
@@ -221,7 +223,7 @@ struct DocumentView: View {
     /// For a line, an area or a text box: the active tool in Annotate mode, or the
     /// selected one (in View mode too: the Hand can select them).
     private var showsFormatBar: Bool {
-        guard !editor.showsPageOverview, editor.mode == .annotate || editor.selectedAnnotation != nil else {
+        guard !editor.showsPageOverview, editor.mode != .read || editor.selectedAnnotation != nil else {
             return false
         }
         return FormatTarget(editor: editor).hasFormatBar

@@ -37,6 +37,11 @@ const QString kAppleOpacity = QStringLiteral(NOTEIT_TEST_DATA "/apple-opacity.pd
 // Six text boxes as the Apple app saves them (see make-fixtures.sh), their top-left
 // corners at x = 100 and y = 100, 160, 300, 380, 440 and 500.
 const QString kAppleTextBoxes = QStringLiteral(NOTEIT_TEST_DATA "/apple-textboxes.pdf");
+// A form (see make-fixtures.sh): text fields "name" (on both pages), "address"
+// (multiline), "zip" (at most 5 characters) and "id" (read-only), a checkbox "subscribe",
+// radio buttons "size" (S, M, L), a combo box "country", a list "colour" and an empty
+// signature field "signature".
+const QString kForm = QStringLiteral(NOTEIT_TEST_DATA "/form.pdf");
 // Replace marks that are easy to read wrongly (see make-fixtures.sh), shared with the
 // Apple app's tests.
 const QString kReplaceEdgeCases = QStringLiteral(NOTEIT_TEST_DATA "/replace-edge-cases.pdf");
@@ -341,8 +346,14 @@ private slots:
     void documentSavesAsAndCopies();
     void ignoredChangeCountsAsUnsaved();
     void closingDoesNotSaveOverNewerFile();
+    void readsFormFields();
+    void fillsFormFields();
+    void togglesButtons();
+    void addsStamps();
+    void stampsKeepTheirPictureWhenMoved();
 
 private:
+    std::shared_ptr<MuDocument> openForm();
     std::shared_ptr<MuDocument> openCopy();
     std::shared_ptr<MuDocument> reopen();
     /// Each page's number in text.pdf, from its title ("Page N"); 0 for a page without one.
@@ -369,6 +380,15 @@ std::shared_ptr<MuDocument> AnnotationsTest::openCopy()
     if (!doc)
         qWarning() << error;
     return doc;
+}
+
+std::shared_ptr<MuDocument> AnnotationsTest::openForm()
+{
+    QFile::remove(m_path);
+    if (!QFile::copy(kForm, m_path))
+        return nullptr;
+    QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner);
+    return openCopy();
 }
 
 std::shared_ptr<MuDocument> AnnotationsTest::reopen()
@@ -2661,6 +2681,192 @@ void AnnotationsTest::closingDoesNotSaveOverNewerFile()
     // Theirs is kept: the window would have asked.
     QCOMPARE(reopen()->annotations(0).size(), 0);
     QCOMPARE(reopen()->annotations(1).size(), 1);
+}
+
+namespace {
+
+MuDocument::Field field(const QList<MuDocument::Field> &fields, const QString &name, int nth = 0)
+{
+    for (const auto &f : fields)
+        if (f.name == name && nth-- == 0)
+            return f;
+    return {};
+}
+
+} // namespace
+
+void AnnotationsTest::readsFormFields()
+{
+    auto doc = openForm();
+    QVERIFY(doc);
+    const auto fields = doc->fields(0);
+    using T = MuDocument::FieldType;
+    QCOMPARE(field(fields, "name").type, T::Text);
+    QVERIFY(near(field(fields, "name").rect, QRectF(150, 80, 250, 20)));
+    QVERIFY(field(fields, "address").multiline);
+    QCOMPARE(field(fields, "zip").maxLength, 5);
+    QVERIFY(field(fields, "id").readOnly);
+    QCOMPARE(field(fields, "id").value, QStringLiteral("A-1234"));
+    QCOMPARE(field(fields, "subscribe").type, T::Checkbox);
+    QVERIFY(!field(fields, "subscribe").on);
+    QCOMPARE(field(fields, "size").type, T::Radio);
+    QCOMPARE(field(fields, "country").type, T::Combo);
+    QCOMPARE(field(fields, "country").options,
+             QStringList({"Japan", "Italy", "France", "Germany"}));
+    QCOMPARE(field(fields, "colour").type, T::List);
+    QCOMPARE(field(fields, "signature").type, T::Signature);
+    QVERIFY(!field(fields, "signature").signedField);
+    // The second widget of "name", on page 2.
+    QCOMPARE(field(doc->fields(1), "name").type, T::Text);
+    // Fields aren't annotations.
+    QVERIFY(doc->annotations(0).isEmpty());
+}
+
+void AnnotationsTest::fillsFormFields()
+{
+    {
+        auto doc = openForm();
+        const int name = field(doc->fields(0), "name").id;
+        const int country = field(doc->fields(0), "country").id;
+        const int id = field(doc->fields(0), "id").id;
+        QVERIFY(doc->setFieldValue(0, name, QStringLiteral("Ada Lovelace")));
+        QCOMPARE(doc->undoName(), QStringLiteral("Fill Field"));
+        QVERIFY(doc->isModified());
+        // Every widget of the field shows it.
+        QCOMPARE(field(doc->fields(1), "name").value, QStringLiteral("Ada Lovelace"));
+        QVERIFY(doc->setFieldValue(0, country, QStringLiteral("Italy")));
+        QCOMPARE(doc->undoName(), QStringLiteral("Choose Option"));
+        // A read-only field stays as it is.
+        QVERIFY(!doc->setFieldValue(0, id, QStringLiteral("B")));
+        QVERIFY(doc->undo());
+        QCOMPARE(field(doc->fields(0), "country").value, QString());
+        QVERIFY(doc->redo());
+        QString error;
+        QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    }
+    auto doc = reopen();
+    QCOMPARE(field(doc->fields(0), "name").value, QStringLiteral("Ada Lovelace"));
+    QCOMPARE(field(doc->fields(1), "name").value, QStringLiteral("Ada Lovelace"));
+    QCOMPARE(field(doc->fields(0), "country").value, QStringLiteral("Italy"));
+    QCOMPARE(field(doc->fields(0), "id").value, QStringLiteral("A-1234"));
+    // Drawn on the page.
+    QString error;
+    const auto rect = field(doc->fields(0), "name").rect;
+    QVERIFY(inked(doc->render(0, 1, &error), rect.adjusted(2, 2, -2, -2)) > 20);
+}
+
+void AnnotationsTest::togglesButtons()
+{
+    {
+        auto doc = openForm();
+        const int box = field(doc->fields(0), "subscribe").id;
+        QVERIFY(doc->toggleField(0, box));
+        QCOMPARE(doc->undoName(), QStringLiteral("Tick Box"));
+        QVERIFY(field(doc->fields(0), "subscribe").on);
+        QVERIFY(doc->toggleField(0, box));
+        QCOMPARE(doc->undoName(), QStringLiteral("Untick Box"));
+        QVERIFY(!field(doc->fields(0), "subscribe").on);
+        QVERIFY(doc->undo());
+        QVERIFY(field(doc->fields(0), "subscribe").on);
+
+        const int medium = field(doc->fields(0), "size", 1).id;
+        const int large = field(doc->fields(0), "size", 2).id;
+        QVERIFY(doc->toggleField(0, medium));
+        QCOMPARE(doc->undoName(), QStringLiteral("Choose Option"));
+        QVERIFY(doc->toggleField(0, large));
+        QVERIFY(!field(doc->fields(0), "size", 1).on);
+        QVERIFY(field(doc->fields(0), "size", 2).on);
+        QVERIFY(doc->undo());
+        QVERIFY(field(doc->fields(0), "size", 1).on);
+        QVERIFY(!field(doc->fields(0), "size", 2).on);
+        QString error;
+        QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    }
+    auto doc = reopen();
+    const auto fields = doc->fields(0);
+    QVERIFY(field(fields, "subscribe").on);
+    QVERIFY(!field(fields, "size", 0).on);
+    QVERIFY(field(fields, "size", 1).on);
+    QVERIFY(!field(fields, "size", 2).on);
+}
+
+void AnnotationsTest::addsStamps()
+{
+    MuDocument::StampDrawing approved;
+    approved.kind = QStringLiteral("Approved");
+    approved.standardName = QStringLiteral("Approved");
+    approved.size = QSizeF(150, 40);
+    approved.fill.addText(QPointF(10, 30), QFont(QStringLiteral("Helvetica"), 20), QStringLiteral("APPROVED"));
+    approved.stroke.addRoundedRect(QRectF(1, 1, 148, 38), 6, 6);
+    approved.strokeWidth = 2;
+    approved.color = QColor(20, 140, 60);
+
+    MuDocument::StampDrawing signature;
+    signature.kind = QStringLiteral("Signature");
+    signature.size = QSizeF(200, 60);
+    signature.stroke.moveTo(10, 50);
+    signature.stroke.cubicTo(60, 0, 120, 60, 190, 10);
+    signature.strokeWidth = 2;
+    signature.color = QColor(20, 30, 90);
+
+    MuDocument::StampDrawing image;
+    image.kind = QStringLiteral("Image");
+    image.size = QSizeF(40, 20);
+    image.image = QImage(40, 20, QImage::Format_RGB32);
+    image.image.fill(Qt::red);
+
+    {
+        auto doc = openCopy();
+        QVERIFY(doc->addStamp(0, QRectF(300, 300, 150, 40), approved) > 0);
+        QCOMPARE(doc->undoName(), QStringLiteral("Add Stamp"));
+        QVERIFY(doc->addStamp(0, QRectF(300, 400, 200, 60), signature) > 0);
+        QCOMPARE(doc->undoName(), QStringLiteral("Add Signature"));
+        QVERIFY(doc->addStamp(0, QRectF(300, 500, 80, 40), image) > 0);
+        QString error;
+        QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    }
+    auto doc = reopen();
+    const auto stamps = doc->annotations(0);
+    QCOMPARE(stamps.size(), 3);
+    QCOMPARE(stamps[0].kind, MuDocument::AnnotationKind::Stamp);
+    QCOMPARE(stamps[0].stampKind, QStringLiteral("Approved"));
+    QCOMPARE(stamps[1].stampKind, QStringLiteral("Signature"));
+    QCOMPARE(stamps[2].stampKind, QStringLiteral("Image"));
+    QVERIFY(near(stamps[1].rect, QRectF(300, 400, 200, 60)));
+
+    QString error;
+    const QImage page = doc->render(0, 1, &error);
+    QVERIFY(inked(page, QRectF(300, 300, 150, 40)) > 200);
+    QVERIFY(inked(page, QRectF(300, 400, 200, 60)) > 100);
+    const QColor red = page.pixelColor(340, 520);
+    QVERIFY(red.red() > 200 && red.green() < 60 && red.blue() < 60);
+}
+
+void AnnotationsTest::stampsKeepTheirPictureWhenMoved()
+{
+    MuDocument::StampDrawing image;
+    image.kind = QStringLiteral("Image");
+    image.size = QSizeF(40, 20);
+    image.image = QImage(40, 20, QImage::Format_RGB32);
+    image.image.fill(Qt::blue);
+    QString error;
+    const int before = inked(openCopy()->render(0, 1, &error), QRectF(100, 300, 40, 20));
+    {
+        auto doc = openCopy();
+        const int id = doc->addStamp(0, QRectF(100, 300, 40, 20), image);
+        QVERIFY(doc->setStampRect(0, id, QRectF(200, 400, 120, 60)));
+        QString error;
+        QVERIFY2(doc->save(m_path, &error), qPrintable(error));
+    }
+    auto doc = reopen();
+    QVERIFY(near(doc->annotations(0).value(0).rect, QRectF(200, 400, 120, 60)));
+    const QImage page = doc->render(0, 1, &error);
+    QCOMPARE(inked(page, QRectF(100, 300, 40, 20)), before);
+    // Scaled to fill the new rectangle.
+    for (const QPointF p : {QPointF(205, 405), QPointF(260, 430), QPointF(315, 455)}) {
+        const QColor c = page.pixelColor(p.toPoint());
+        QVERIFY2(c.blue() > 200 && c.red() < 60, qPrintable(c.name()));
+    }
 }
 
 QTEST_MAIN(AnnotationsTest)

@@ -31,7 +31,7 @@ struct TouchToolbar: ToolbarContent {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 210)
+            .frame(width: 300)
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -260,7 +260,7 @@ struct AnnotatePalette: View {
     private var content: some View {
         HStack(spacing: 6) {
             HStack(spacing: 2) {
-                ForEach(AnnotationTool.annotateTools) { tool in
+                ForEach(AnnotationTool.tools(for: editor.mode)) { tool in
                     ToolButton(tool: tool, systemImage: systemImage(for: tool), isActive: editor.tool == tool) {
                         editor.toggle(tool)
                     }
@@ -269,6 +269,19 @@ struct AnnotatePalette: View {
 
             PaletteDivider()
 
+            if styledTool.placesStamps {
+                // Which signature or stamp a tap places.
+                DropMenuButton(help: styledTool == .signature ? "Signatures" : "Stamps") {
+                    HStack(spacing: 4) {
+                        Text(styledTool == .signature ? "Signatures" : "Stamps")
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                    }
+                    .font(.system(size: 15))
+                    .frame(height: 40)
+                } content: {
+                    if styledTool == .signature { SignatureMenu(editor: editor) } else { StampMenu(editor: editor) }
+                }
+            } else {
             HStack(spacing: 4) {
                 ForEach(presets) { color in
                     Swatch(color: color.color, isSelected: selectedPreset?.id == color.id, title: color.title) {
@@ -278,6 +291,7 @@ struct AnnotatePalette: View {
                 OtherColourWell(selection: style.color, isSelected: selectedPreset == nil) { color in
                     updateStyle { $0.color = color }
                 }
+            }
             }
 
             if styledTool.usesWidth {
@@ -335,7 +349,11 @@ struct AnnotatePalette: View {
     }
 
     /// With no tool picked, the colours show (and set) the highlighter's colour.
-    private var styledTool: AnnotationTool { editor.tool.isViewTool ? .highlight : editor.tool }
+    /// The tool the palette's settings are for: with none picked, the highlighter's, or
+    /// in Fill & Sign the signatures.
+    private var styledTool: AnnotationTool {
+        editor.tool.isViewTool ? (editor.mode == .sign ? .signature : .highlight) : editor.tool
+    }
     private var style: ToolStyle { editor.style(for: styledTool) }
     /// Text has dark colours of its own.
     private var presets: [ColorPreset] { styledTool == .text ? ColorPreset.text : ColorPreset.markup }

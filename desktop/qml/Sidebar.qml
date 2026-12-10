@@ -264,6 +264,8 @@ Item {
             case "line": return "spline"
             case "area": return "square-dashed"
             case "text": return "type"
+            case "stamp": return "stamp"
+            case "signature": return "signature"
             default: return "square"
             }
         }
@@ -391,6 +393,7 @@ Item {
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
                     name: annotationRow.panel.iconFor(annotationRow.view.isLine(annotationRow.item) ? "line"
+                                                      : annotationRow.item.stampKind === "Signature" ? "signature"
                                                       : annotationRow.item.kind === "caret" && annotationRow.item.replaces ? "replace"
                                                       : annotationRow.item.kind)
                     size: 13

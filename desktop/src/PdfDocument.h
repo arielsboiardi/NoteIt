@@ -228,6 +228,22 @@ public:
     Q_INVOKABLE bool setAnnotationHidden(int page, int id, bool hidden);
     Q_INVOKABLE bool removeAnnotation(int page, int id);
 
+    /// The page's form fields: [{ id, type ("text", "checkbox", "radio", "combo", "list",
+    /// "signature" or "button"), name, x, y, width, height, value, on, readOnly,
+    /// multiline, maxLength, options, fontSize, align, signed }].
+    Q_INVOKABLE QVariantList fields(int page) const;
+    /// Every fillable text field of the document in Tab order: [{ page, id }].
+    Q_INVOKABLE QVariantList textFieldOrder() const;
+    Q_INVOKABLE bool setFieldValue(int page, int id, const QString &value);
+    Q_INVOKABLE bool toggleField(int page, int id);
+    /// Places a stamp or signature from StampLibrary (`choice`, e.g. "standard:Approved",
+    /// "mark:Check") filling `rect`, in `ink` if given and it can be recoloured. Returns
+    /// its id, or 0.
+    Q_INVOKABLE int addStamp(int page, QRectF rect, const QString &choice, const QColor &ink = QColor());
+    Q_INVOKABLE bool setStampRect(int page, int id, QRectF rect);
+    /// Redraws a recolourable stamp (see annotations(): "recolourable") in `color`.
+    Q_INVOKABLE bool setStampColor(int page, int id, const QColor &color);
+
     /// The text between `from` and `to` on `page` (in reading order), as markup lines:
     /// one rectangle per line. Empty when there's no text between them.
     Q_INVOKABLE QVariantList markupLines(int page, QPointF from, QPointF to) const;

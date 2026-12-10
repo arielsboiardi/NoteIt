@@ -1,9 +1,10 @@
 import SwiftUI
 import PDFKit
 
-/// The top-level mode, like PDF Expert's View / Annotate switch.
+/// The top-level mode, like PDF Expert's View / Annotate switch, with Fill & Sign for
+/// signatures and stamps (as in Acrobat).
 enum EditorMode: String, CaseIterable, Identifiable {
-    case read, annotate
+    case read, annotate, sign
 
     var id: String { rawValue }
 
@@ -11,12 +12,24 @@ enum EditorMode: String, CaseIterable, Identifiable {
         switch self {
         case .read: "View"
         case .annotate: "Annotate"
+        case .sign: "Fill & Sign"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .read: "book"
+        case .annotate: "highlighter"
+        case .sign: "signature"
         }
     }
 }
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
-    case select, hand, highlight, underline, strikeOut, ink, note, area, text
+    case select, hand, highlight, underline, strikeOut, ink, note, area, text, signature, stamp
+    /// Fill & Sign: text and the date typed anywhere on a form, ticks and crosses for its
+    /// boxes, and images.
+    case formText, date, check, cross, image
     /// Not a tool of its own: the Proofreading tool's style for Insert Text, which has its
     /// own colour (insertions in blue, deletions in red).
     case insertText
@@ -25,11 +38,23 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     /// The tools shown in the Annotate pill, in order.
     static let annotateTools: [AnnotationTool] = [.highlight, .underline, .strikeOut, .ink, .note, .area, .text]
+    /// The tools shown in the Fill & Sign pill. With none of them picked, a click fills
+    /// in form fields.
+    static let signTools: [AnnotationTool] = [.formText, .signature, .date, .check, .cross, .stamp, .image]
+    static func tools(for mode: EditorMode) -> [AnnotationTool] {
+        switch mode {
+        case .read: viewTools
+        case .annotate: annotateTools
+        case .sign: signTools
+        }
+    }
     /// The pointer tools shown in the View pill.
     static let viewTools: [AnnotationTool] = [.select, .hand]
 
     /// Pointer tools for reading (as opposed to tools that create annotations).
     var isViewTool: Bool { self == .select || self == .hand }
+    /// The mode the tool belongs to.
+    var mode: EditorMode { isViewTool ? .read : Self.signTools.contains(self) ? .sign : .annotate }
 
     var title: String {
         switch self {
@@ -42,6 +67,13 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .note: "Note"
         case .area: "Area"
         case .text: "Text"
+        case .signature: "Signature"
+        case .stamp: "Stamp"
+        case .formText: "Text"
+        case .date: "Date"
+        case .check: "Checkmark"
+        case .cross: "Cross"
+        case .image: "Image"
         case .insertText: TextEdit.insert.title
         }
     }
@@ -57,6 +89,13 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .note: "note.text"
         case .area: "rectangle.dashed"
         case .text: "character.textbox"
+        case .signature: "signature"
+        case .stamp: Self.stampSymbol
+        case .formText: "character.textbox"
+        case .date: "calendar"
+        case .check: "checkmark.square"
+        case .cross: "xmark.square"
+        case .image: "photo"
         case .insertText: TextEdit.insert.systemImage
         }
     }
@@ -72,13 +111,26 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     }
 
     var isTextMarkup: Bool { markupSubtype != nil }
+    /// Tools with which a click on a form field fills it in (the others draw over it).
+    var fillsForms: Bool { self != .ink && self != .area && self != .note && self != .date && !placesStamps }
+    /// Tools that place a stamp or signature where clicked (ticks, crosses and images are
+    /// stamps too).
+    var placesStamps: Bool { [.signature, .stamp, .check, .cross, .image].contains(self) }
+    /// Tools that place a text box: Annotate's Text, Fill & Sign's Text and Date. They share
+    /// the Text tool's style.
+    var placesText: Bool { self == .text || self == .formText || self == .date }
+    /// The tool whose style this one uses.
+    var styleTool: AnnotationTool { placesText ? .text : self }
+
+    /// The app's own rubber stamp (Assets.xcassets).
+    static let stampSymbol = "stamp.rubber"
     var usesWidth: Bool { self == .ink || self == .area }
     /// Tools that draw by dragging on the page (rather than selecting text).
     var drawsByDragging: Bool { self == .ink || self == .area }
 
     var shortcut: KeyEquivalent? {
         switch self {
-        case .select, .hand, .insertText: nil
+        case .select, .hand, .insertText, .formText, .date, .check, .cross, .image: nil
         case .highlight: "1"
         case .underline: "2"
         case .strikeOut: "3"
@@ -86,6 +138,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .note: "5"
         case .area: "6"
         case .text: "7"
+        case .signature: "8"
+        case .stamp: "9"
         }
     }
 
@@ -98,7 +152,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .ink: ToolStyle(.blue, width: 2)
         case .area: ToolStyle(.red, width: 2)
         case .text: ToolStyle(color: .black, width: 1)
-        case .note, .select, .hand: ToolStyle(.yellow, width: 1)
+        case .formText, .date: ToolStyle(color: .black, width: 1)
+        case .note, .select, .hand, .signature, .stamp, .check, .cross, .image: ToolStyle(.yellow, width: 1)
         }
     }
 }

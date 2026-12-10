@@ -9,6 +9,11 @@ import CoreImage
 /// being flattened to two tones. Dark styles first invert brightness and turn hues back
 /// half a turn, so yellow stays yellow.
 enum PageAppearanceFilters {
+    /// The appearance form fields are drawn and saved in (`StickyNoteDrawing`): the light
+    /// one, whatever the system's. Pages are paper: their colours come from the filters
+    /// below alone.
+    static let paper = NSAppearance(named: .aqua)!
+
     static func filters(for appearance: PageAppearance) -> [CIFilter] {
         switch appearance {
         case .normal:

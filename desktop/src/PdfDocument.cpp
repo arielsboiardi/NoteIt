@@ -7,6 +7,7 @@
 #include "Platform.h"
 #include "SystemFonts.h"
 #include "Printing.h"
+#include "Stamps.h"
 #include "engine/AnnotationExport.h"
 #include "engine/MuDocument.h"
 #include "engine/Spline.h"
@@ -445,6 +446,7 @@ QString kindName(Kind kind)
     case Kind::Ink: return QStringLiteral("ink");
     case Kind::Area: return QStringLiteral("area");
     case Kind::TextBox: return QStringLiteral("text");
+    case Kind::Stamp: return QStringLiteral("stamp");
     case Kind::Other: break;
     }
     return QStringLiteral("other");
@@ -507,6 +509,7 @@ QString markupName(Kind kind)
     case Kind::Ink: return QStringLiteral("Drawing");
     case Kind::Area: return QStringLiteral("Area");
     case Kind::TextBox: return QStringLiteral("Text Box");
+    case Kind::Stamp: return QStringLiteral("Stamp");
     case Kind::Other: break;
     }
     return QStringLiteral("Annotation");
@@ -670,6 +673,11 @@ QVariantList PdfDocument::annotations(int page) const
         if (a.kind == Kind::TextBox) {
             item.insert(QStringLiteral("textStyle"), textStyleMap(a.text));
             item.insert(QStringLiteral("growsWithText"), a.growsWithText);
+        }
+        if (a.kind == Kind::Stamp) {
+            item.insert(QStringLiteral("stampKind"), a.stampKind);
+            // Ours have /C when they can be drawn in another colour.
+            item.insert(QStringLiteral("recolourable"), a.color.isValid());
         }
         if (a.modified.isValid())
             item.insert(QStringLiteral("modified"), a.modified);
@@ -1189,12 +1197,144 @@ bool PdfDocument::removeAnnotation(int page, int id)
         return false;
     // Named for what goes, e.g. "Delete Highlight".
     Kind kind = Kind::Other;
+    bool signature = false;
     for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
-        if (a.id == id)
+        if (a.id == id) {
             kind = a.kind;
+            signature = a.stampKind == QLatin1String("Signature");
+        }
     }
-    const QByteArray name = ("Delete " + markupName(kind)).toUtf8();
+    const QByteArray name = ("Delete " + (signature ? QStringLiteral("Signature") : markupName(kind))).toUtf8();
     const bool ok = m_doc->removeAnnotation(page, id, name.constData());
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+// ---- Form fields and stamps ----------------------------------------------------
+
+namespace {
+
+QString fieldTypeName(MuDocument::FieldType type)
+{
+    using T = MuDocument::FieldType;
+    switch (type) {
+    case T::Text: return QStringLiteral("text");
+    case T::Checkbox: return QStringLiteral("checkbox");
+    case T::Radio: return QStringLiteral("radio");
+    case T::Combo: return QStringLiteral("combo");
+    case T::List: return QStringLiteral("list");
+    case T::Signature: return QStringLiteral("signature");
+    case T::Button: break;
+    }
+    return QStringLiteral("button");
+}
+
+} // namespace
+
+QVariantList PdfDocument::fields(int page) const
+{
+    QVariantList result;
+    if (!engine())
+        return result;
+    // A signature field is signed when it's digitally signed, or when a signature (ours)
+    // covers its middle, as in the Apple app.
+    QList<QRectF> signatures;
+    for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
+        if (a.kind == MuDocument::AnnotationKind::Stamp && a.stampKind == QLatin1String("Signature"))
+            signatures.append(a.rect);
+    }
+    for (const MuDocument::Field &f : m_doc->fields(page)) {
+        QVariantMap item = rectMap(f.rect);
+        const bool signedField = f.signedField
+            || (f.type == MuDocument::FieldType::Signature
+                && std::any_of(signatures.begin(), signatures.end(),
+                               [&](const QRectF &r) { return r.contains(f.rect.center()); }));
+        item.insert(QStringLiteral("id"), f.id);
+        item.insert(QStringLiteral("type"), fieldTypeName(f.type));
+        item.insert(QStringLiteral("name"), f.name);
+        item.insert(QStringLiteral("value"), f.value);
+        item.insert(QStringLiteral("on"), f.on);
+        item.insert(QStringLiteral("readOnly"), f.readOnly);
+        item.insert(QStringLiteral("multiline"), f.multiline);
+        item.insert(QStringLiteral("maxLength"), f.maxLength);
+        item.insert(QStringLiteral("options"), f.options);
+        item.insert(QStringLiteral("fontSize"), f.fontSize);
+        item.insert(QStringLiteral("align"), f.align);
+        item.insert(QStringLiteral("signed"), signedField);
+        item.insert(QStringLiteral("firstRow"), f.firstRow);
+        item.insert(QStringLiteral("border"), f.border);
+        result.append(item);
+    }
+    return result;
+}
+
+QVariantList PdfDocument::textFieldOrder() const
+{
+    QVariantList result;
+    if (!engine())
+        return result;
+    for (int page = 0; page < m_doc->pageCount(); ++page) {
+        QList<MuDocument::Field> fields;
+        for (const MuDocument::Field &f : m_doc->fields(page)) {
+            if (f.type == MuDocument::FieldType::Text && !f.readOnly)
+                fields.append(f);
+        }
+        // Top to bottom; on about the same line, left first.
+        std::stable_sort(fields.begin(), fields.end(), [](const MuDocument::Field &a, const MuDocument::Field &b) {
+            if (std::abs(a.rect.top() - b.rect.top()) > std::min(a.rect.height(), b.rect.height()) / 2)
+                return a.rect.top() < b.rect.top();
+            return a.rect.left() < b.rect.left();
+        });
+        for (const MuDocument::Field &f : std::as_const(fields))
+            result.append(QVariantMap{{QStringLiteral("page"), page}, {QStringLiteral("id"), f.id}});
+    }
+    return result;
+}
+
+bool PdfDocument::setFieldValue(int page, int id, const QString &value)
+{
+    const bool ok = engine() && m_doc->setFieldValue(page, id, value);
+    // A field may show on several pages.
+    if (ok)
+        edited(-1);
+    return ok;
+}
+
+bool PdfDocument::toggleField(int page, int id)
+{
+    const bool ok = engine() && m_doc->toggleField(page, id);
+    if (ok)
+        edited(-1);
+    return ok;
+}
+
+int PdfDocument::addStamp(int page, QRectF rect, const QString &choice, const QColor &ink)
+{
+    if (!engine())
+        return 0;
+    auto drawing = StampLibrary::instance()->drawing(choice);
+    if (!drawing)
+        return 0;
+    if (ink.isValid() && drawing->recolourable)
+        drawing->color = ink;
+    const int id = m_doc->addStamp(page, rect.normalized(), *drawing);
+    if (id)
+        edited(page);
+    return id;
+}
+
+bool PdfDocument::setStampColor(int page, int id, const QColor &color)
+{
+    const bool ok = engine() && m_doc->setStampColor(page, id, color);
+    if (ok)
+        edited(page);
+    return ok;
+}
+
+bool PdfDocument::setStampRect(int page, int id, QRectF rect)
+{
+    const bool ok = engine() && m_doc->setStampRect(page, id, rect.normalized());
     if (ok)
         edited(page);
     return ok;

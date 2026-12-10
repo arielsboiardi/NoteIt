@@ -81,7 +81,7 @@ extension PlatformColor {
 extension Image {
     /// An SF Symbol, or one of the app's own (Assets.xcassets).
     init(symbol name: String) {
-        if name == UnderlineStyle.squigglySymbol {
+        if name == UnderlineStyle.squigglySymbol || name == AnnotationTool.stampSymbol {
             self.init(name)
         } else {
             self.init(systemName: name)
@@ -99,7 +99,7 @@ extension PDFAnnotation {
     /// Annotation kinds the user creates and manages (as opposed to links and form fields).
     static let userEditableSubtypes: Set<String> = [
         "Highlight", "Underline", "StrikeOut", "Squiggly",
-        "Text", "FreeText", "Ink", "Square", "Circle", "Line", "Caret",
+        "Text", "FreeText", "Ink", "Square", "Circle", "Line", "Caret", "Stamp",
     ]
 
     var isUserAnnotation: Bool { Self.userEditableSubtypes.contains(subtypeName) }
@@ -363,6 +363,7 @@ extension PDFAnnotation {
         case "Square": "Area"
         case "Circle": "Oval"
         case "Line": "Line"
+        case "Stamp": isSignature ? "Signature" : "Stamp"
         default: subtypeName
         }
     }
@@ -379,6 +380,7 @@ extension PDFAnnotation {
         case "Ink": isSpline ? PenStroke.line.systemImage : "scribble"
         case "Line": PenStroke.line.systemImage
         case "Square": "rectangle.dashed"
+        case "Stamp": isSignature ? "signature" : AnnotationTool.stampSymbol
         default: "pencil"
         }
     }

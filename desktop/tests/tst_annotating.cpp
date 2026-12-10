@@ -7,6 +7,7 @@
 #include "IconProvider.h"
 #include "PageImageProvider.h"
 #include "PdfDocument.h"
+#include "Stamps.h"
 #include "Platform.h"
 #include "TextSelection.h"
 #include "Workspace.h"
@@ -21,6 +22,7 @@
 #include <QQuickWindow>
 #include <QPointer>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QtQml/qqmlextensionplugin.h>
@@ -142,6 +144,7 @@ private:
 
 void AnnotatingTest::initTestCase()
 {
+    QStandardPaths::setTestModeEnabled(true);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
@@ -164,6 +167,7 @@ void AnnotatingTest::initTestCase()
     m_engine->addImageProvider(QStringLiteral("pages"), new PageImageProvider);
     m_engine->addImageProvider(QStringLiteral("icon"), new IconProvider);
     m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
+    m_engine->addImageProvider(QStringLiteral("stamps"), new StampImageProvider);
     m_engine->setInitialProperties({{QStringLiteral("initialFile"), QUrl::fromLocalFile(m_path)}});
     m_engine->loadFromModule("NoteIt", "Main");
     QVERIFY(!m_engine->rootObjects().isEmpty());

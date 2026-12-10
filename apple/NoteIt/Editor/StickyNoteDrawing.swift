@@ -13,6 +13,9 @@ import ObjectiveC
 /// Squiggly underlines and carets, which PDFKit doesn't draw at all, are drawn here too
 /// (`MarkupDrawing`); PDFKit saves that drawing as their appearance, so other readers
 /// show them as NoteIt does.
+///
+/// Form fields are drawn as on paper (`PageAppearanceFilters.paper`), and a signature
+/// field with a signature on it not at all: the signature takes its place.
 enum StickyNoteDrawing {
     private typealias Original = @convention(c) (PDFAnnotation, Selector, PDFDisplayBox, CGContext) -> Void
 
@@ -31,6 +34,21 @@ enum StickyNoteDrawing {
                 drawPostIt(in: annotation.bounds, color: annotation.color, context: context)
             } else if annotation.shouldDisplay, MarkupDrawing.draw(annotation, in: context) {
                 // Squiggly underlines and carets (TextEdits.swift), which PDFKit doesn't draw.
+            } else if annotation.isSignedField {
+                // A signature field with a signature on it: the signature shows, not the
+                // field (on screen, PDFKit's tint of an empty field).
+            } else if annotation.isWidget {
+                // Form fields as on paper, whatever the system's appearance: PDFKit draws
+                // them in its system colours (a list box's chosen row in the selection
+                // grey, dark in Dark Mode), and saves that drawing into the file. The
+                // viewer's page colours come from its filters.
+                #if os(macOS)
+                PageAppearanceFilters.paper.performAsCurrentDrawingAppearance {
+                    original(annotation, selector, box, context)
+                }
+                #else
+                original(annotation, selector, box, context)
+                #endif
             } else {
                 original(annotation, selector, box, context)
             }

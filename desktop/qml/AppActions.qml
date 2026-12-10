@@ -266,6 +266,8 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.pane.setMode(actions.pane.mode === "annotate" ? "view" : "annotate")
     }
+    /// The tools: Annotate's (0–6), Signature (7) and Stamp (8), then Fill & Sign's others:
+    /// Text (9), Date (10), Checkmark (11), Cross (12) and Image (13).
     property list<Action> tools: [
         Action {
             text: qsTr("Highlight")
@@ -322,6 +324,57 @@ QtObject {
             checked: actions.pane !== null && actions.pane.tool === "text"
             enabled: actions.hasDocument
             onTriggered: actions.pane.selectTool("text")
+        },
+        Action {
+            text: qsTr("Signature")
+            shortcut: Shortcuts.tool(8)
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "signature"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("signature")
+        },
+        Action {
+            text: qsTr("Stamp")
+            shortcut: Shortcuts.tool(9)
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "stamp"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("stamp")
+        },
+        Action {
+            text: qsTr("Text")
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "formText"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("formText")
+        },
+        Action {
+            text: qsTr("Date")
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "date"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("date")
+        },
+        Action {
+            text: qsTr("Checkmark")
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "check"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("check")
+        },
+        Action {
+            text: qsTr("Cross")
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "cross"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("cross")
+        },
+        Action {
+            text: qsTr("Image")
+            checkable: true
+            checked: actions.pane !== null && actions.pane.tool === "image"
+            enabled: actions.hasDocument
+            onTriggered: actions.pane.selectTool("image")
         }
     ]
 

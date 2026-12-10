@@ -262,10 +262,14 @@ final class FillSignTests: XCTestCase {
     }
 
     private func count(_ rgba: [UInt8], near colour: (Int, Int, Int), tolerance: Int = 40) -> Int {
-        stride(from: 0, to: rgba.count, by: 4).filter { i in
-            abs(Int(rgba[i]) - colour.0) <= tolerance && abs(Int(rgba[i + 1]) - colour.1) <= tolerance
-                && abs(Int(rgba[i + 2]) - colour.2) <= tolerance
-        }.count
+        var matches = 0
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            let red = abs(Int(rgba[i]) - colour.0)
+            let green = abs(Int(rgba[i + 1]) - colour.1)
+            let blue = abs(Int(rgba[i + 2]) - colour.2)
+            if max(red, green, blue) <= tolerance { matches += 1 }
+        }
+        return matches
     }
 
     private func grey(of image: CGImage) throws -> [UInt8] {

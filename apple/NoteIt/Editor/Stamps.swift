@@ -443,7 +443,12 @@ enum StampDrawing {
         context.scaleBy(x: scale, y: scale)
         draw(content, in: CGRect(origin: .zero, size: size), context: context)
         guard let picture = context.makeImage() else { return image(of: content, height: height) }
-        return NSImage(cgImage: picture, size: size)
+        // Its pixels as they are: NSImage(cgImage:size:) can redraw them at the screen's scale.
+        let bitmap = NSBitmapImageRep(cgImage: picture)
+        bitmap.size = size
+        let result = NSImage(size: size)
+        result.addRepresentation(bitmap)
+        return result
     }
     #endif
 

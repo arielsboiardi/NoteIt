@@ -16,6 +16,7 @@ StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Ac
 | `readme-example.pdf`  | A short page of prose (“1 Introduction”) marked as an editor would: a deletion, two corrections, an insertion, a highlight with a question, a sticky note. Its proof is the picture in the main README. |
 | `readme-example.md`   | What Export Annotations should write for `readme-example.pdf` as Markdown (title “Introduction”). Checked by hand. |
 | `links.pdf`           | 3 Letter pages of links, written out by hand (PDFKit can't write a working /Dest): page 1 has a named destination, a named destination whose name has byte-order marks inside (as some layout programs write), an explicit destination, a destination by name (catalog /Dests, PDF 1.1), a go-to action and a web address; page 3 links back to page 1. Pages 2 and 3 have a line of text where each one lands. |
+| `buttons.pdf`         | One Letter page, written out by hand: a radio group “size” with buttons A (chosen), B and C, and a checkbox “agree” (not ticked). Each button has its own drawing for each state, normal and down (`/AP /N` and `/D`: its on state and `/Off`), as ISO 32000 asks; the page says how to see what PDFKit's saves did to them. |
 | `links-damaged.pdf`   | The same links as a PDFKit save on macOS 27.2 leaves them once their actions were read: each /Dest link also has an /A whose page is a name (`/#2323` and the page number), and the go-to action has only that. Page 3 has one more link, whose two destinations disagree (the bad name says page 1, its /Dest page 2). |
 
 ## Output
@@ -33,6 +34,9 @@ compare with the documents above (the desktop app's tests write theirs to
 - `links saved.pdf`, `links saved after use.pdf`, `links saved 1 times.pdf` … `3 times`,
   `links with copied pages.pdf`, `links copied out.pdf`: what saving `links.pdf` wrote
   (`LinkTargetsTests`);
+- `buttons filled.pdf` and `buttons filled twice.pdf`: `buttons.pdf` with B chosen and the
+  box ticked, then C chosen in that save; `buttons filled in a view.pdf`: the same first
+  change, made with the form shown (`ButtonAppearancesTests`);
 - for every document here, `… copy 1.pdf` … `copy 3.pdf` (Save a Copy three times),
   `… copy from another opening.pdf`, `… saved.pdf` and `… saved twice.pdf` (`SaveIntegrityTests`).
 

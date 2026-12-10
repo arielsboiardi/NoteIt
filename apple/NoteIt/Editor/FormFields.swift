@@ -8,8 +8,9 @@ import PDFKit
 ///
 /// PDFKit saves a button's state in its own way: `/V` as a string and, unless `/AS` is
 /// set too, the old appearance state, which other apps then show unticked. So a button
-/// gets both (see `setButton`). It also redraws a changed button's appearance as one
-/// picture, losing the names of its states; `onStateName` copes with that on reopening.
+/// gets both (see `setButton`). It also saves a changed button's appearance as one
+/// drawing, losing its states; saving puts them back and writes `/V` as a name
+/// (`ButtonAppearances`), and `onStateName` copes with files saved before that.
 extension PDFAnnotation {
     var isWidget: Bool { subtypeName == "Widget" }
 

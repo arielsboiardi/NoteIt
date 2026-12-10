@@ -144,6 +144,65 @@ final class FillSignTests: XCTestCase {
         XCTAssertTrue(signature.isRecolourable)
     }
 
+    /// A picture signature placed on a page, saved and opened again, still shows its strokes:
+    /// ink where the signature is, not a block of ink over its whole box.
+    func testSavedPictureSignatureShowsItsStrokes() throws {
+        let url = folder.appendingPathComponent("signature.png")
+        try pngData(of: makePicture()).write(to: url)
+        let made = try XCTUnwrap(SignatureArt.make(from: url))
+        let file = UUID().uuidString + ".mask.png"
+        try made.data.write(to: folder.appendingPathComponent(file))
+        let saved = SignatureArt.folder
+        SignatureArt.folder = folder
+        defer { SignatureArt.folder = saved }
+
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        let page = try XCTUnwrap(document.page(at: 0))
+        let box = CGRect(x: 100, y: 300, width: 300, height: 120)
+        let signature = Signature(color: .blue, artFile: file, artKind: .mask)
+        page.addAnnotation(StampAnnotation(content: .signature(signature), bounds: box,
+                                           ink: StampColor.blue.platformColor))
+        let data = try XCTUnwrap(document.dataRepresentation())
+        try data.write(to: folder.appendingPathComponent("picture signature.pdf"))
+
+        // Saved once more, as the next save after opening it does.
+        let again = try XCTUnwrap(PDFDocument(data: data)?.dataRepresentation())
+        try again.write(to: folder.appendingPathComponent("picture signature, saved again.pdf"))
+        // Moved and resized after opening it again, then saved: PDFKit redraws its
+        // appearance.
+        var changed: [Data] = []
+        for change in [CGPoint(x: 10, y: 0), CGPoint(x: 0, y: -20)] {
+            let document = try XCTUnwrap(PDFDocument(data: data))
+            let stamp = try XCTUnwrap(document.page(at: 0)?.annotations.first)
+            stamp.bounds = CGRect(x: box.minX + change.x, y: box.minY, width: box.width, height: box.height + change.y)
+            changed.append(try XCTUnwrap(document.dataRepresentation()))
+        }
+        for saved in [data, again] + changed {
+            try checkStrokes(in: saved, box: box)
+        }
+    }
+
+    private func checkStrokes(in data: Data, box: CGRect) throws {
+        let reopened = try XCTUnwrap(PDFDocument(data: data)?.page(at: 0))
+        XCTAssertEqual(reopened.annotations.count, 1)
+        let width = Int(box.width), height = Int(box.height)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: -box.minX, y: -box.minY)
+        reopened.draw(with: .mediaBox, to: context)
+        let bytes = try XCTUnwrap(context.data)
+        let rgba = Array(UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self),
+                                             count: width * height * 4))
+        let white = count(rgba, near: (255, 255, 255), tolerance: 10)
+        // The strokes are a small part of the box; most of it stays paper.
+        XCTAssertGreaterThan(white, width * height / 2, "the signature is drawn as a block")
+        XCTAssertGreaterThan(width * height - white, 200, "the signature is not drawn")
+    }
+
     func testVectorFilesStayVectors() throws {
         let svg = folder.appendingPathComponent("signature.svg")
         try Data("""

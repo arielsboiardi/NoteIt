@@ -837,9 +837,44 @@ enum SignatureArt {
         let fitted = CGRect(x: rect.midX - size.width * scale / 2, y: rect.midY - size.height * scale / 2,
                             width: size.width * scale, height: size.height * scale)
         context.interpolationQuality = .high
-        context.clip(to: fitted, mask: mask)
-        context.setFillColor(ink.cgColor)
-        context.fill(fitted)
+        guard let inked = inkImage(mask, ink: ink.cgColor) else {
+            context.clip(to: fitted, mask: mask)
+            context.setFillColor(ink.cgColor)
+            context.fill(fitted)
+            return
+        }
+        context.draw(inked, in: fitted)
+    }
+
+    /// The ink as an image, with the mask as its soft mask (an image's own /SMask in a
+    /// saved file). Not a clip: PDFKit saves a clip to a mask as a soft mask in the
+    /// graphics state, and drops it when it redraws the appearance of a stamp read from a
+    /// file that's then moved or resized, which leaves a block of ink. The ink image is as
+    /// big as the mask: a smaller one loses its mask the same way.
+    private static func inkImage(_ mask: CGImage, ink: CGColor) -> CGImage? {
+        let components = ink.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?
+            .components ?? []
+        let key = "\(ObjectIdentifier(mask).hashValue) \(mask.width)x\(mask.height) \(components)" as NSString
+        if let cached = inkCache.object(forKey: key) { return cached.image }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: mask.width, height: mask.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        context.setFillColor(ink)
+        context.fill(CGRect(x: 0, y: 0, width: mask.width, height: mask.height))
+        // A grey image as the mask: white shows the ink, black leaves the paper.
+        guard let image = context.makeImage()?.masking(mask) else { return nil }
+        inkCache.setObject(InkImage(image, mask: mask), forKey: key)
+        return image
+    }
+
+    /// Ink images, by mask and colour. Each keeps its mask, so the key's mask is never a
+    /// new one at the same address.
+    private static let inkCache = NSCache<NSString, InkImage>()
+    private final class InkImage {
+        let image: CGImage
+        let mask: CGImage
+        init(_ image: CGImage, mask: CGImage) { self.image = image; self.mask = mask }
     }
 
     private static func art(of signature: Signature) -> Art? {

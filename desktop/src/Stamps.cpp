@@ -555,6 +555,13 @@ QString StampLibrary::artPreview(const QVariantMap &art, const QString &color) c
     return file.isEmpty() ? QString() : QStringLiteral("art:") + file + QLatin1Char('|') + color;
 }
 
+QString StampLibrary::textStampPreview(const QString &text, const QString &color, bool dated) const
+{
+    // "draft:<colour>|<1 if dated>|<text>": the text last, as it may have a "|".
+    return QStringLiteral("draft:") + color + QLatin1Char('|') + (dated ? QLatin1Char('1') : QLatin1Char('0'))
+        + QLatin1Char('|') + text;
+}
+
 void StampLibrary::remove(const QString &choice)
 {
     const QString id = suffix(choice);
@@ -594,6 +601,18 @@ std::optional<MuDocument::StampDrawing> StampLibrary::drawing(const QString &cho
         const QImage mask = file.endsWith(QLatin1String(".pdf")) ? QImage() : QImage(artPath(file));
         return signatureDrawing({{QStringLiteral("art"), file}, {QStringLiteral("color"), id.section(QLatin1Char('|'), 1)},
                                  {QStringLiteral("width"), mask.width()}, {QStringLiteral("height"), mask.height()}});
+    }
+    // A text stamp not saved yet (textStampPreview()).
+    if (type == QLatin1String("draft")) {
+        const QString text = id.section(QLatin1Char('|'), 2);
+        if (text.trimmed().isEmpty())
+            return std::nullopt;
+        MuDocument::StampDrawing d = boxDrawing(text, id.section(QLatin1Char('|'), 1, 1) == QLatin1String("1")
+                                                          ? datedNow() : QString(),
+                                                stampColor(id.section(QLatin1Char('|'), 0, 0)));
+        d.kind = QStringLiteral("Text");
+        d.recolourable = true;
+        return d;
     }
     if (type == QLatin1String("standard")) {
         for (const Standard &s : kStandard) {

@@ -62,6 +62,8 @@ public:
     Q_INVOKABLE void discardArt(const QVariantMap &art);
     /// A choice that shows read art in `color`, for image://stamps/ previews.
     Q_INVOKABLE QString artPreview(const QVariantMap &art, const QString &color) const;
+    /// The choice that shows a text stamp not saved yet, for the dialog's preview.
+    Q_INVOKABLE QString textStampPreview(const QString &text, const QString &color, bool dated) const;
     Q_INVOKABLE QString addTextStamp(const QString &text, const QString &color, bool dated);
     /// A copy of the picture is kept; "" when it can't be read.
     Q_INVOKABLE QString addImageStamp(const QUrl &url);

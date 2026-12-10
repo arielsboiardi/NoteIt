@@ -69,6 +69,7 @@ private slots:
     void customColoursAreKept();
     void marksAreDrawn();
     void imagesAreKeptApart();
+    void textStampPreviewShowsTheStamp();
     void pictureSignatureIsInk();
     void vectorSignatureKeepsItsColours();
     void unreadableSignatureFile();
@@ -314,6 +315,40 @@ void FillSignTest::imagesAreKeptApart()
     QVERIFY(!has(library->images(), text));
     QVERIFY(!library->drawing(image)->recolourable);
     library->remove(text);
+}
+
+void FillSignTest::textStampPreviewShowsTheStamp()
+{
+    // A text stamp not saved yet is drawn for the dialog, in its colour.
+    StampLibrary *library = StampLibrary::instance();
+    const int saved = library->stamps().size();
+    const QImage preview = library->preview(library->textStampPreview(QStringLiteral("PAID | LATE"),
+                                                                      QStringLiteral("#1f6feb"), true), 64);
+    QVERIFY(!preview.isNull());
+    QVERIFY(preview.width() > preview.height());
+    int blue = 0;
+    for (int y = 0; y < preview.height(); ++y)
+        for (int x = 0; x < preview.width(); ++x)
+            if (preview.pixelColor(x, y).alpha() > 200 && near(preview.pixelColor(x, y), QColor(0x1f, 0x6f, 0xeb)))
+                ++blue;
+    QVERIFY(blue > 50);
+    QVERIFY(library->preview(library->textStampPreview(QStringLiteral("  "), QStringLiteral("red"), false), 64).isNull());
+    QCOMPARE(library->stamps().size(), saved); // nothing kept
+
+    // The dialog shows it as it's typed.
+    auto *dialog = m_pages->findChild<QObject *>(QStringLiteral("textStampDialog"));
+    QVERIFY(dialog);
+    QMetaObject::invokeMethod(dialog, "show", Q_ARG(QVariant, QVariant()));
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    auto *image = findItem(m_window->contentItem(), QStringLiteral("textStampPreview"));
+    QVERIFY(image);
+    QVERIFY(!image->isVisible());
+    findItem(m_window->contentItem(), QStringLiteral("stampText"))->setProperty("text", QStringLiteral("RECEIVED"));
+    QTRY_VERIFY(image->isVisible());
+    QTRY_COMPARE(image->property("status").toInt(), 1); // Image.Ready
+    QVERIFY(image->property("source").toString().contains(QStringLiteral("RECEIVED")));
+    QMetaObject::invokeMethod(dialog, "close");
+    QTRY_VERIFY(!dialog->property("visible").toBool());
 }
 
 void FillSignTest::pictureSignatureIsInk()

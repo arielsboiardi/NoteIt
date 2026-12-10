@@ -70,6 +70,34 @@ Popup {
             Keys.onReturnPressed: dialog.save()
             Keys.onEnterPressed: dialog.save()
         }
+        // How it will look, on paper.
+        Rectangle {
+            width: parent.width
+            height: 96
+            radius: 8
+            color: "white"
+            border.width: 0.5
+            border.color: Theme.islandEdge
+            Image {
+                objectName: "textStampPreview"
+                anchors.fill: parent
+                anchors.margins: 14
+                visible: field.text.trim() !== ""
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                sourceSize.height: 136
+                source: visible ? "image://stamps/" + encodeURIComponent(
+                                      StampLibrary.textStampPreview(field.text, colours.current, dated.checked))
+                                : ""
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: field.text.trim() === ""
+                text: qsTr("Your stamp shows here")
+                font.pixelSize: Theme.smallFontSize
+                color: "#808080"
+            }
+        }
         ToggleSwitch {
             id: dated
             width: parent.width

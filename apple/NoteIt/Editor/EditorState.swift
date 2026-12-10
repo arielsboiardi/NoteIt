@@ -261,7 +261,11 @@ final class EditorState: ObservableObject {
         // edit: nothing is saved for it.)
         ReplaceLinks.linkPairs(in: document)
         // Links that go to a /Dest, so saving keeps them so (see `LinkTargets`).
-        LinkTargets.noteDestinationLinks(on: (0..<document.pageCount).compactMap { document.page(at: $0) })
+        let pages = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        LinkTargets.noteDestinationLinks(on: pages)
+        // Buttons' drawings for each state, before PDFKit draws any anew (see
+        // `ButtonAppearances`).
+        ButtonAppearances.noteSources(on: pages)
         // Opacity, fills and missing outlines, as stored in NoteIt's keys (PDFKit doesn't
         // read them back on its own).
         for index in 0..<document.pageCount {
@@ -1303,6 +1307,7 @@ final class EditorState: ObservableObject {
         // Pages copied within the document bring their carets' names along.
         ReplaceLinks.renameCarets(on: copies, joining: document)
         LinkTargets.noteDestinationLinks(on: copies)
+        ButtonAppearances.noteSources(on: copies)
         let items = copies.enumerated().map { (at + $0.offset, $0.element) }
         insertPages(items, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages")
         return at..<at + copies.count

@@ -170,10 +170,13 @@ enum ReplaceLinks {
 
     /// The document as PDF data with its Replace marks linked as the standard says, and its
     /// links as they came (see `LinkTargets.keepDestinations`), or before macOS 27 where
-    /// their file says (`LinkTargets.savingLinksWhereTheFileSays`).
+    /// their file says (`LinkTargets.savingLinksWhereTheFileSays`), and its checkboxes and
+    /// radio buttons with all their appearances (`ButtonAppearances`).
     static func standardData(of document: PDFDocument) -> Data? {
         LinkTargets.keepDestinations(in: document)
-        return LinkTargets.savingLinksWhereTheFileSays(in: document) { document.dataRepresentation() }.map(standardize)
+        let buttons = ButtonAppearances.sources(in: document)
+        return LinkTargets.savingLinksWhereTheFileSays(in: document) { document.dataRepresentation() }
+            .map(standardize).map { ButtonAppearances.restoring(buttons, in: $0) }
     }
 
     /// Turns the in-memory markers in PDFKit's output into standard keys (see above).
@@ -317,8 +320,9 @@ extension PDFAnnotationKey {
 }
 
 /// A file's one classic cross-reference table (as PDFKit writes it): where each object
-/// starts, and how to write the file again with some objects' text changed.
-private struct CrossReference {
+/// starts, and how to write the file again with some objects' text changed and objects
+/// added.
+struct CrossReference {
     struct Entry {
         let number: Int
         var offset: Int
@@ -385,6 +389,15 @@ private struct CrossReference {
         return (entry.number, entry.generation, span, text)
     }
 
+    /// The number the first added object gets: one past the highest in the table.
+    var size: Int { (sections.flatMap(\.entries).map(\.number).max() ?? 0) + 1 }
+
+    /// Object `number` (as `object(containing:in:)` gives it), if the table has it in use.
+    func object(number: Int, in data: Data) -> (number: Int, generation: Int, span: Range<Int>, text: String)? {
+        guard let entry = starts.first(where: { $0.number == number }) else { return nil }
+        return object(containing: entry.offset, in: data)
+    }
+
     /// The numbers of the objects that pages list as their annotations (/Annots, an array
     /// or a reference to one).
     func annotationNumbers(in data: Data) -> Set<Int> {
@@ -425,9 +438,10 @@ private struct CrossReference {
         return numbers
     }
 
-    /// `data` with each span (an object, from its offset) replaced, and the table rewritten
-    /// for the new offsets. Nil if an edit isn't before the table.
-    func rewriting(_ data: Data, with edits: [(span: Range<Int>, bytes: Data)]) -> Data? {
+    /// `data` with each span (an object, from its offset) replaced, `added` objects (each
+    /// written out whole, numbered from `size` on) after the others, and the table
+    /// rewritten for the new offsets. Nil if an edit isn't before the table.
+    func rewriting(_ data: Data, with edits: [(span: Range<Int>, bytes: Data)], adding added: [Data] = []) -> Data? {
         let edits = edits.sorted { $0.span.lowerBound < $1.span.lowerBound }
         guard edits.allSatisfy({ $0.span.upperBound <= tableOffset }) else { return nil }
         for (a, b) in zip(edits, edits.dropFirst()) where a.span.upperBound > b.span.lowerBound { return nil }
@@ -440,6 +454,12 @@ private struct CrossReference {
             position = edit.span.upperBound
         }
         output.append(data[(data.startIndex + position)..<(data.startIndex + tableOffset)])
+        var addedOffsets: [Int] = []
+        for object in added {
+            if output.last != 0x0A && output.last != 0x0D { output.append(0x0A) }
+            addedOffsets.append(output.count)
+            output.append(object)
+        }
 
         // An object's new offset: moved by the edits before it.
         func moved(_ offset: Int) -> Int {
@@ -454,11 +474,23 @@ private struct CrossReference {
                 table += String(format: "%010d %05d ", offset, entry.generation) + (entry.inUse ? "n" : "f") + "\r\n"
             }
         }
+        if !added.isEmpty {
+            table += "\(size) \(added.count)\n"
+            for offset in addedOffsets { table += String(format: "%010d 00000 n", offset) + "\r\n" }
+        }
         output.append(Data(table.utf8))
         // The trailer as it was, then where the table now is.
         guard let trailer = data.range(of: Data("startxref".utf8), options: .backwards,
                                        in: (data.startIndex + trailerOffset)..<data.endIndex) else { return nil }
-        output.append(data[(data.startIndex + trailerOffset)..<trailer.lowerBound])
+        var trailerText = data[(data.startIndex + trailerOffset)..<trailer.lowerBound]
+        if !added.isEmpty {
+            guard let text = String(data: trailerText, encoding: .isoLatin1),
+                  let sizeEntry = text.range(of: #"/Size\s+\d+"#, options: .regularExpression),
+                  let bytes = text.replacingCharacters(in: sizeEntry, with: "/Size \(size + added.count)").data(using: .isoLatin1)
+            else { return nil }
+            trailerText = bytes
+        }
+        output.append(trailerText)
         output.append(Data("startxref\n\(newTable)\n%%EOF\n".utf8))
         return output
     }

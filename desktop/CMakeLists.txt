@@ -135,6 +135,7 @@ qt_add_qml_module(noteit_core
         qml/UnlockView.qml
         qml/AlertDialog.qml
         qml/PageRangeDialog.qml
+        qml/PrintDialog.qml
         qml/ToggleSwitch.qml
         qml/PreferencesWindow.qml
         qml/DialogButton.qml
@@ -174,7 +175,7 @@ file(GLOB NOTEIT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS ic
 qt_add_resources(noteit_core "icons" PREFIX "/" FILES ${NOTEIT_ICONS})
 
 target_include_directories(noteit_core PUBLIC src)
-# Widgets for the system's print dialog (QPrintDialog).
+# PrintSupport (QPrinter) is built on Widgets.
 target_link_libraries(noteit_core PUBLIC Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Svg
     Qt6::Widgets Qt6::PrintSupport mupdf::mupdf)
 if(TARGET QWindowKit::Quick)
@@ -184,14 +185,6 @@ endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(noteit_core PRIVATE -Wall -Wextra)
-endif()
-
-# Windows: the system's print dialog with NoteIt's "Annotations" tab (PrintDlgEx), handed
-# to Qt's print engine.
-if(WIN32)
-    find_package(Qt6 REQUIRED COMPONENTS PrintSupportPrivate)
-    target_sources(noteit_core PRIVATE src/PrintDialogWin.cpp)
-    target_link_libraries(noteit_core PRIVATE Qt6::PrintSupportPrivate comdlg32 comctl32)
 endif()
 
 # macOS: the system's own alerts (NSAlert), as in the Apple app.

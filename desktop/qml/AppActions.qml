@@ -48,7 +48,7 @@ QtObject {
         text: qsTr("Print…")
         shortcut: StandardKey.Print
         enabled: actions.hasDocument
-        onTriggered: actions.pane.document.print()
+        onTriggered: actions.window.printDocument(actions.pane.document)
     }
     property Action exportAnnotations: Action {
         text: qsTr("Export Annotations…")

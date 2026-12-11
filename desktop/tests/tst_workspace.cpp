@@ -30,6 +30,18 @@ Q_IMPORT_QML_PLUGIN(NoteItPlugin)
 namespace {
 QString fixture(const char *name) { return QStringLiteral(NOTEIT_TEST_DATA "/") + QLatin1String(name); }
 QUrl fixtureUrl(const char *name) { return QUrl::fromLocalFile(fixture(name)); }
+
+QQuickItem *findItem(QQuickItem *root, const QString &name)
+{
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    for (QQuickItem *child : root->childItems())
+        if (QQuickItem *found = findItem(child, name))
+            return found;
+    return nullptr;
+}
 }
 
 class WorkspaceTest : public QObject
@@ -65,6 +77,7 @@ private slots:
     void loupeFollowsPointer();
     void documentInfo();
     void menus();
+    void printDialog();
     void wheelZoom();
     void windowButtons();
     void menuBarSetting();
@@ -771,6 +784,87 @@ void WorkspaceTest::menus()
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTest::keyClick(m_window, Qt::Key_Escape);
     }
+}
+
+void WorkspaceTest::printDialog()
+{
+    // File ▸ Print opens the app's own dialog, with a preview and the annotation options.
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    PdfDocument *document = workspace()->currentDocument();
+    QVERIFY(document);
+    QVERIFY(document->addNote(0, QPointF(100, 100), QColor(255, 209, 26), QStringLiteral("Printed note")) > 0);
+
+    QObject *dialog = m_window->findChild<QObject *>(QStringLiteral("printDialog"));
+    QVERIFY(dialog);
+    QTest::keyClick(m_window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QQuickItem *root = m_window->contentItem();
+    auto *preview = findItem(root, QStringLiteral("printPreview"));
+    QVERIFY(preview);
+    QTRY_COMPARE(preview->property("status").toInt(), 1); // Image.Ready
+    QVERIFY(preview->property("source").toString().contains(QStringLiteral("print=annotated")));
+
+    // Notes in margin: the preview is the proof's page, wider than the page.
+    auto *margin = findItem(root, QStringLiteral("printNotesInMargin"));
+    auto *annotations = findItem(root, QStringLiteral("printAnnotations"));
+    QVERIFY(margin && annotations);
+    QVERIFY(margin->isEnabled());
+    const auto click = [&](QQuickItem *item) {
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() - 10, item->height() / 2)).toPoint());
+    };
+    click(margin);
+    QTRY_VERIFY(preview->property("source").toString().contains(QStringLiteral("print=margin")));
+    QTRY_COMPARE(preview->property("status").toInt(), 1);
+    const QSizeF painted(preview->property("paintedWidth").toReal(), preview->property("paintedHeight").toReal());
+    QVERIFY2(painted.width() > painted.height(), qPrintable(QStringLiteral("%1×%2").arg(painted.width()).arg(painted.height())));
+    // Without annotations, Notes in margin can't be chosen.
+    click(annotations);
+    QTRY_VERIFY(!margin->isEnabled());
+    QVERIFY(preview->property("source").toString().contains(QStringLiteral("print=plain")));
+    click(annotations);
+    QTRY_VERIFY(margin->isEnabled());
+
+    // Some pages: the preview steps through those.
+    auto *pages = findItem(root, QStringLiteral("printPages"));
+    QVERIFY(pages);
+    click(pages);
+    QTRY_VERIFY(pages->hasActiveFocus());
+    for (const char c : { '2', '-', '3' })
+        QTest::keyClick(m_window, c);
+    QCOMPARE(dialog->property("pages").toList(), (QVariantList { 1, 2 }));
+    auto *next = findItem(root, QStringLiteral("printNextPage"));
+    QVERIFY(next);
+    QTRY_VERIFY(next->isEnabled());
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, next->mapToScene(QPointF(next->width() / 2, next->height() / 2)).toPoint());
+    QTRY_COMPARE(dialog->property("previewIndex").toInt(), 1);
+    QVERIFY(!next->isEnabled());
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(500);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-print.png"));
+    }
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog->property("opened").toBool());
+
+    // Save as PDF: the chosen pages, flattened, the text kept as text; or their proof.
+    QTemporaryDir dir;
+    QString error;
+    const QString flat = dir.filePath(QStringLiteral("flat.pdf"));
+    QVERIFY(document->print({ { "file", QUrl::fromLocalFile(flat) }, { "pages", QVariantList { 0, 2 } },
+                              { "annotations", true }, { "notesInMargin", false } }));
+    auto saved = MuDocument::open(flat, &error);
+    QVERIFY2(saved, qPrintable(error));
+    QCOMPARE(saved->pageCount(), 2);
+    QVERIFY(saved->annotations(0).isEmpty()); // drawn into the page
+    QVERIFY(!saved->textInRect(1, QRectF(QPointF(), saved->pageSize(1))).isEmpty());
+
+    const QString proof = dir.filePath(QStringLiteral("proof.pdf"));
+    QVERIFY(document->print({ { "file", QUrl::fromLocalFile(proof) }, { "pages", QVariantList { 0 } },
+                              { "annotations", true }, { "notesInMargin", true } }));
+    saved = MuDocument::open(proof, &error);
+    QVERIFY2(saved, qPrintable(error));
+    QVERIFY(saved->pageSize(0).width() > document->pageSize(0).width());
+    QVERIFY(saved->textInRect(0, QRectF(QPointF(), saved->pageSize(0))).contains(QStringLiteral("Printed note")));
 }
 
 void WorkspaceTest::wheelZoom()

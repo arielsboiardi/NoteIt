@@ -2,35 +2,16 @@
 #pragma once
 
 #include <QList>
+#include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
 
 class MuDocument;
 class QPrinter;
 
 namespace Printing {
-
-/// What the user chose in the print dialog besides the printer's own settings.
-struct Choice {
-    /// The "Print annotations" checkbox.
-    bool annotations = true;
-    /// The "Notes in margin" checkbox: each page printed beside a margin where its
-    /// annotations are written out (see AnnotationExport.h). Only with annotations.
-    bool notesInMargin = false;
-    /// The pages to print, 0-based, in order.
-    QList<int> pages;
-    /// Every page, so printing to a PDF file can write a flattened copy.
-    bool allPages = true;
-};
-
-/// The system's print dialog for a document of `pageCount` pages, with "Print
-/// annotations" and "Notes in margin" checkboxes (`choice` holds their starting state).
-/// Fills in `printer` and `choice`; false if the user cancelled.
-///
-/// Windows: the system's own dialog (PrintDlgEx), with the checkbox on an "Annotations"
-/// tab. Elsewhere: Qt's dialog, with the checkbox as an option tab. On macOS Qt shows the
-/// system's panel, which takes no tabs: the checkbox is missing there (the Mac app has its
-/// own).
-bool ask(QPrinter &printer, int pageCount, Choice *choice);
 
 /// Draws `pages` (0-based) on `printer`: each page turned to suit the paper, scaled down
 /// to fit its printable area (never up) and centred. `annotations: false` prints the
@@ -39,3 +20,26 @@ bool printPages(const MuDocument &document, QPrinter &printer, const QList<int> 
                 QString *error, bool annotations = true);
 
 }
+
+/// The installed printers, for File ▸ Print's dialog (PrintDialog.qml), which is the
+/// app's own on every system: the system's dialogs take no "Print annotations" option
+/// (Windows 11's newer one drops the tab the older one took).
+class Printers : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+public:
+    using QObject::QObject;
+
+    /// The printers' names, as the system lists them. Leaves out "Microsoft Print to
+    /// PDF", which would print the pages as images: the dialog's "Save as PDF" writes
+    /// the PDF itself, the text kept as text.
+    Q_INVOKABLE static QStringList names();
+    /// The system's default printer, "" if there's none.
+    Q_INVOKABLE static QString defaultName();
+    /// What the dialog offers for one printer: { papers: [paper names], paper: the
+    /// printer's default paper, duplex: whether it prints on both sides }.
+    Q_INVOKABLE static QVariantMap details(const QString &name);
+};

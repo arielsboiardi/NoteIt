@@ -21,6 +21,7 @@ bool printPages(const MuDocument &document, QPrinter &printer, const QList<int> 
         return false;
     }
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const bool grayscale = printer.colorMode() == QPrinter::GrayScale;
 
     // The pages are images: at most 300 pixels per inch, which prints sharply.
     const qreal deviceScale = printer.resolution() / 72.0; // device pixels per point
@@ -43,9 +44,11 @@ bool printPages(const MuDocument &document, QPrinter &printer, const QList<int> 
         const qreal scale = std::min({ area.width() / shown.width(), area.height() / shown.height(),
                                        deviceScale });
 
-        const QImage image = document.render(index, std::min(scale, maxImageScale), error, annotations);
+        QImage image = document.render(index, std::min(scale, maxImageScale), error, annotations);
         if (image.isNull())
             return false;
+        if (grayscale)
+            image.convertTo(QImage::Format_Grayscale8);
 
         painter.save();
         painter.translate(area.width() / 2, area.height() / 2);
@@ -87,9 +90,57 @@ QVariantMap Printers::details(const QString &name)
         if (!papers.contains(size.name()))
             papers << size.name();
     const QList<QPrinter::DuplexMode> duplex = info.supportedDuplexModes();
+    QStringList sides;
+    // Auto: the printer's own choice, which is the long edge unless it's told otherwise.
+    if (duplex.contains(QPrinter::DuplexLongSide) || duplex.contains(QPrinter::DuplexAuto))
+        sides << QStringLiteral("long");
+    if (duplex.contains(QPrinter::DuplexShortSide))
+        sides << QStringLiteral("short");
+    const QPrinter::DuplexMode defaultDuplex = info.defaultDuplexMode();
+    QString side = defaultDuplex == QPrinter::DuplexShortSide ? QStringLiteral("short")
+        : defaultDuplex == QPrinter::DuplexLongSide || defaultDuplex == QPrinter::DuplexAuto ? QStringLiteral("long")
+        : QStringLiteral("none");
+    if (side != QLatin1String("none") && !sides.contains(side))
+        side = QStringLiteral("none");
+    const QList<QPrinter::ColorMode> colors = info.supportedColorModes();
+    const bool color = colors.contains(QPrinter::Color);
     return {
         { QStringLiteral("papers"), papers },
         { QStringLiteral("paper"), info.defaultPageSize().name() },
-        { QStringLiteral("duplex"), duplex.contains(QPrinter::DuplexLongSide) || duplex.contains(QPrinter::DuplexAuto) },
+        { QStringLiteral("sides"), sides },
+        { QStringLiteral("side"), side },
+        { QStringLiteral("color"), color },
+        { QStringLiteral("grayscale"), color && info.defaultColorMode() == QPrinter::GrayScale },
     };
 }
+
+#if !defined(Q_OS_WIN)
+bool Printers::hasDriverWindow()
+{
+    return false;
+}
+
+QVariantMap Printers::driverSettings(const QString &, const QVariantMap &)
+{
+    return {};
+}
+#endif
+
+#if !defined(NOTEIT_HAS_CUPS)
+QVariantMap Printers::driverOptions(const QString &)
+{
+    return {};
+}
+#endif
+
+#if !defined(Q_OS_WIN) && !defined(NOTEIT_HAS_CUPS)
+Printing::DriverSettings::DriverSettings(const QVariantMap &)
+{
+}
+
+Printing::DriverSettings::~DriverSettings() = default;
+
+void Printing::DriverSettings::applyTo(QPrinter &)
+{
+}
+#endif

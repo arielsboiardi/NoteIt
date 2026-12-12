@@ -1785,16 +1785,22 @@ bool PdfDocument::print(const QVariantMap &options)
         return chosen->saveFlattened(path, &error, annotations) || failed();
     }
 
+    // Made first, so the printer is done with them before they go.
+    Printing::DriverSettings driverSettings(options);
     QPrinter printer(QPrinter::HighResolution);
     printer.setPrinterName(option("printer").toString());
     if (!printer.isValid()) {
         error = tr("The printer isn't available.");
         return failed();
     }
+    driverSettings.applyTo(printer);
     printer.setDocName(title());
     printer.setCopyCount(std::max(1, option("copies").toInt()));
     printer.setCollateCopies(true);
-    printer.setDuplex(option("duplex").toBool() ? QPrinter::DuplexLongSide : QPrinter::DuplexNone);
+    const QString side = option("side").toString();
+    printer.setDuplex(side == QLatin1String("long") ? QPrinter::DuplexLongSide
+                      : side == QLatin1String("short") ? QPrinter::DuplexShortSide : QPrinter::DuplexNone);
+    printer.setColorMode(option("grayscale").toBool() ? QPrinter::GrayScale : QPrinter::Color);
     const QString paper = option("paper").toString();
     for (const QPageSize &size : QPrinterInfo::printerInfo(printer.printerName()).supportedPageSizes())
         if (size.name() == paper) {

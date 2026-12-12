@@ -6,8 +6,10 @@ import NoteIt
 
 // File ▸ Print: the app's own dialog, on every system, as the Apple app's print panel
 // has its Annotations options. A preview of the pages as they'll print beside the
-// printer, copies, pages, paper and two-sided; then "Print annotations" and "Notes in
-// margin". "Save as PDF" in the printer list writes a PDF instead (Main.qml asks where).
+// printer, copies, pages, paper, two-sided and colour (each only as the printer's driver
+// reports it can), with Printer Settings… for the rest of the driver's settings: its own
+// window on Windows; on Linux, where CUPS printers have none, one drawn here from the
+// driver's options. Then "Print annotations" and "Notes in margin". "Save as PDF" in the printer list writes a PDF instead (Main.qml asks where).
 // show() opens it for a document; `accepted` hands over the options PdfDocument.print()
 // takes (without the file, for a PDF).
 Popup {
@@ -17,10 +19,21 @@ Popup {
     /// "" for Save as PDF.
     property string printer: ""
     property var printers: []
-    property var details: ({ papers: [], paper: "", duplex: false })
+    property var details: noPrinter
+    readonly property var noPrinter: ({ papers: [], paper: "", sides: [], side: "none", color: false, grayscale: false })
     property string paper: ""
     property int copies: 1
-    property bool twoSided: false
+    /// Two-sided: "none", "long" or "short" (the edge the pages turn on).
+    property string side: "none"
+    property bool grayscale: false
+    /// Windows: the settings chosen in the driver's own window, for this printer.
+    property var devMode: undefined
+    /// Linux: the printer's driver options (Printers.driverOptions), and those chosen
+    /// in Printer Settings… other than the printer's defaults ({ option: choice }).
+    property var driverOptions: ({})
+    property var cupsChoices: ({})
+    readonly property bool hasDriverSettings: !toPdf && (Printers.hasDriverWindow()
+        || (driverOptions.groups !== undefined && driverOptions.groups.length > 0))
     /// The page shown in the preview: an index into `pages`.
     property int previewIndex: 0
 
@@ -59,26 +72,56 @@ Popup {
     }
     function choosePrinter(name) {
         printer = name
-        details = name !== "" ? Printers.details(name) : { papers: [], paper: "", duplex: false }
+        details = name !== "" ? Printers.details(name) : noPrinter
         if (details.papers.indexOf(paper) < 0)
             paper = details.paper
-        if (!details.duplex)
-            twoSided = false
+        side = details.side
+        grayscale = details.grayscale
+        devMode = undefined
+        driverOptions = name !== "" && !Printers.hasDriverWindow() ? Printers.driverOptions(name) : {}
+        cupsChoices = {}
     }
-    function accept() {
-        if (!valid)
+    /// Printer Settings…: the driver's own window, starting from the choices here, which
+    /// then show what was chosen there.
+    function showDriverSettings() {
+        if (!Printers.hasDriverWindow()) {
+            settingsPanel.show()
             return
-        AppSettings.printer = toPdf ? "pdf" : printer
+        }
+        const chosen = Printers.driverSettings(printer, {
+            copies: copies, side: side, grayscale: grayscale, paper: paper, devMode: devMode
+        })
+        if (!chosen.devMode)
+            return
+        devMode = chosen.devMode
+        copies = chosen.copies
+        side = chosen.side
+        grayscale = chosen.grayscale
+        paper = chosen.paper
+    }
+    /// The options for PdfDocument.print().
+    function printOptions() {
         const all = pages.length === pageCount && rangeField.text.trim() === ""
-        const options = {
+        return {
             printer: printer,
             copies: copies,
-            duplex: twoSided,
+            side: side,
+            grayscale: grayscale,
+            devMode: devMode,
+            // Black & white: the driver's grey colour model too, where it has one.
+            cupsOptions: Object.assign({}, cupsChoices,
+                                       grayscale && driverOptions.grayModel ? { ColorModel: driverOptions.grayModel } : {}),
             paper: paper,
             pages: all ? [] : pages,
             annotations: AppSettings.printAnnotations,
             notesInMargin: AppSettings.printNotesInMargin
         }
+    }
+    function accept() {
+        if (!valid)
+            return
+        AppSettings.printer = toPdf ? "pdf" : printer
+        const options = printOptions()
         const pdf = toPdf
         close()
         accepted(options, pdf)
@@ -87,7 +130,7 @@ Popup {
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(760, (parent ? parent.width : 760) - 40)
-    height: Math.min(520, (parent ? parent.height : 520) - 40)
+    height: Math.min(620, (parent ? parent.height : 620) - 40)
     modal: true
     focus: true
     padding: 0
@@ -187,6 +230,173 @@ Popup {
         }
     }
 
+    // Linux: Printer Settings…, the driver's options as its PPD lists them, by group.
+    Popup {
+        id: settingsPanel
+        objectName: "printerSettingsPanel"
+        /// The choices being made, other than the printer's defaults.
+        property var edits: ({})
+
+        function show() {
+            edits = Object.assign({}, dialog.cupsChoices)
+            open()
+        }
+        function value(option) {
+            return edits[option.key] !== undefined ? edits[option.key] : option["default"]
+        }
+        function choose(option, choice) {
+            const changed = Object.assign({}, edits)
+            if (choice === option["default"])
+                delete changed[option.key]
+            else
+                changed[option.key] = choice
+            edits = changed
+        }
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(440, (parent ? parent.width : 440) - 60)
+        height: Math.min(Math.max(240, settingsColumn.height + 44 + 22 + settingsButtons.height + 14),
+                         (parent ? parent.height : 560) - 60)
+        modal: true
+        focus: true
+        padding: 22
+        closePolicy: Popup.CloseOnEscape
+
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, Theme.dark ? 0.3 : 0.15) }
+        background: Item {
+            RectangularShadow {
+                anchors.fill: parent
+                radius: 14
+                offset.y: 5
+                blur: 24
+                color: Theme.islandShadow
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: 14
+                color: Theme.island
+                border.color: Theme.islandEdge
+                border.width: 0.5
+            }
+        }
+
+        contentItem: Item {
+            Flickable {
+                anchors.fill: parent
+                anchors.bottomMargin: settingsButtons.height + 14
+                contentHeight: settingsColumn.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Column {
+                    id: settingsColumn
+                    width: parent.width
+                    spacing: 14
+
+                    Text {
+                        width: parent.width
+                        text: qsTr("Printer Settings: %1").arg(dialog.printer)
+                        elide: Text.ElideMiddle
+                        font.pixelSize: Theme.fontSize
+                        font.weight: Font.DemiBold
+                        color: Theme.text
+                    }
+
+                    Repeater {
+                        model: settingsPanel.opened && dialog.driverOptions.groups ? dialog.driverOptions.groups : []
+                        delegate: Column {
+                            id: group
+                            required property var modelData
+                            width: settingsColumn.width
+                            spacing: 10
+
+                            Text {
+                                text: group.modelData.title
+                                font.pixelSize: Theme.captionFontSize
+                                font.weight: Font.DemiBold
+                                font.capitalization: Font.AllUppercase
+                                color: Theme.secondaryText
+                            }
+                            Repeater {
+                                model: group.modelData.options
+                                delegate: Item {
+                                    id: row
+                                    required property var modelData
+                                    readonly property string current: settingsPanel.value(modelData)
+                                    width: group.width
+                                    height: Math.max(label.implicitHeight, 28)
+
+                                    Text {
+                                        id: label
+                                        anchors.left: parent.left
+                                        anchors.right: control.left
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: row.modelData.title
+                                        wrapMode: Text.Wrap
+                                        font.pixelSize: Theme.smallFontSize
+                                        color: Theme.text
+                                    }
+                                    Item {
+                                        id: control
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: row.modelData.boolean ? toggle.implicitWidth : Math.min(200, row.width * 0.55)
+                                        height: 28
+                                        ToggleSwitch {
+                                            id: toggle
+                                            objectName: "driver:" + row.modelData.key
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: row.modelData.boolean
+                                            checked: row.current === "True"
+                                            onToggled: settingsPanel.choose(row.modelData, checked ? "True" : "False")
+                                        }
+                                        Choice {
+                                            objectName: "driver:" + row.modelData.key
+                                            width: parent.width
+                                            visible: !row.modelData.boolean
+                                            options: row.modelData.choices.map(c => ({ id: c.key, title: c.title }))
+                                            current: row.current
+                                            onChosen: id => settingsPanel.choose(row.modelData, id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row {
+                id: settingsButtons
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                spacing: 8
+                DialogButton {
+                    objectName: "printerDefaults"
+                    text: qsTr("Defaults")
+                    enabled: Object.keys(settingsPanel.edits).length > 0
+                    onClicked: settingsPanel.edits = {}
+                }
+                DialogButton {
+                    text: qsTr("Cancel")
+                    onClicked: settingsPanel.close()
+                }
+                DialogButton {
+                    objectName: "printerSettingsDone"
+                    isDefault: true
+                    text: qsTr("OK")
+                    onClicked: {
+                        dialog.cupsChoices = settingsPanel.edits
+                        settingsPanel.close()
+                    }
+                }
+            }
+        }
+    }
+
     contentItem: Item {
         focus: true
         Keys.onReturnPressed: dialog.accept()
@@ -216,6 +426,9 @@ Popup {
                 smooth: true
                 mipmap: true
                 sourceSize.width: Math.round(width * Screen.devicePixelRatio)
+                // Black & white: as it'll print.
+                layer.enabled: dialog.grayscale && !dialog.toPdf
+                layer.effect: MultiEffect { saturation: -1 }
                 source: dialog.opened && dialog.document && page >= 0
                     ? "image://pages/" + dialog.document.docId + "/" + page + "?print=" + dialog.previewMode
                       + "&r=" + dialog.document.revision
@@ -337,6 +550,13 @@ Popup {
                             current: dialog.printer
                             onChosen: id => dialog.choosePrinter(id)
                         }
+                        DialogButton {
+                            objectName: "printerSettings"
+                            anchors.right: parent.right
+                            visible: dialog.hasDriverSettings
+                            text: qsTr("Printer Settings…")
+                            onClicked: dialog.showDriverSettings()
+                        }
                     }
 
                     Field {
@@ -439,13 +659,32 @@ Popup {
                         }
                     }
 
+                    Field {
+                        label: qsTr("Two-sided")
+                        visible: !dialog.toPdf && dialog.details.sides.length > 0
+                        Choice {
+                            objectName: "printTwoSided"
+                            readonly property var titles: ({
+                                none: qsTr("Off"), long: qsTr("Long edge (like a book)"), short: qsTr("Short edge (flip up)")
+                            })
+                            options: {
+                                const sides = ["none"].concat(dialog.details.sides)
+                                if (sides.indexOf(dialog.side) < 0)
+                                    sides.push(dialog.side)
+                                return sides.map(id => ({ id: id, title: titles[id] }))
+                            }
+                            current: dialog.side
+                            onChosen: id => dialog.side = id
+                        }
+                    }
+
                     ToggleSwitch {
-                        objectName: "printTwoSided"
+                        objectName: "printGrayscale"
                         width: parent.width
-                        visible: !dialog.toPdf && dialog.details.duplex
-                        text: qsTr("Two-sided")
-                        checked: dialog.twoSided
-                        onToggled: dialog.twoSided = checked
+                        visible: !dialog.toPdf && dialog.details.color
+                        text: qsTr("Black & white")
+                        checked: dialog.grayscale
+                        onToggled: dialog.grayscale = checked
                     }
 
                     Rectangle {

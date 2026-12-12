@@ -55,9 +55,12 @@ pages.
 - **Changes from other apps:** a file changed on disk is read again. If it changed here
   too and that isn't saved yet, a bar asks which version to keep.
 - **Print** (Ctrl+P) from the app's own dialog, with a preview: printer, copies, pages,
-  paper and two-sided, with or without annotations, or with *Notes in margin*: each page
-  beside a margin where its annotations are written out. *Save as PDF* there writes a
-  flattened copy, the text kept as text.
+  paper, two-sided and black & white, as far as the printer's driver offers them.
+  *Printer Settings…* has the rest of the driver's settings (tray, quality, stapling…):
+  the driver's own window on Windows, its options as CUPS lists them on Linux. With or
+  without annotations, or with *Notes in margin*: each page beside a margin where its
+  annotations are written out. *Save as PDF* there writes a flattened copy, the text
+  kept as text.
 - **Export Annotations** (File menu, Ctrl+Shift+E): a PDF with each page beside a margin
   where every note and edit is written out ("Replace “teh” → “the”"), numbered and tied
   to its mark by a line, or the same list as Markdown. As in the Apple app, numbers and

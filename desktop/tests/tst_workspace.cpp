@@ -11,6 +11,7 @@
 #include "SearchModel.h"
 #include "Workspace.h"
 #include "PageAppearance.h"
+#include "Printing.h"
 #include "engine/MuDocument.h"
 
 #include <QGuiApplication>
@@ -24,6 +25,7 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 #include <QPointingDevice>
+#include <QPrinter>
 
 Q_IMPORT_QML_PLUGIN(NoteItPlugin)
 
@@ -78,6 +80,7 @@ private slots:
     void documentInfo();
     void menus();
     void printDialog();
+    void printerSettings();
     void wheelZoom();
     void windowButtons();
     void menuBarSetting();
@@ -865,6 +868,114 @@ void WorkspaceTest::printDialog()
     QVERIFY2(saved, qPrintable(error));
     QVERIFY(saved->pageSize(0).width() > document->pageSize(0).width());
     QVERIFY(saved->textInRect(0, QRectF(QPointF(), saved->pageSize(0))).contains(QStringLiteral("Printed note")));
+
+    // Black & white: the pages are drawn in grey, whatever the driver does with colour.
+    // (The page's heading is blue.)
+    const auto heading = [&](bool grayscale) -> QColor {
+        const QString path = dir.filePath(grayscale ? QStringLiteral("grey.pdf") : QStringLiteral("colour.pdf"));
+        {
+            QPrinter printer(QPrinter::HighResolution);
+            printer.setOutputFormat(QPrinter::PdfFormat);
+            printer.setOutputFileName(path);
+            printer.setColorMode(grayscale ? QPrinter::GrayScale : QPrinter::Color);
+            if (!Printing::printPages(*document->engine(), printer, { 0 }, &error))
+                return {};
+        }
+        const auto printed = MuDocument::open(path, &error);
+        if (!printed)
+            return {};
+        const QImage image = printed->render(0, 1, &error);
+        // The darkest pixel of the top quarter: the heading's.
+        QColor darkest = Qt::white;
+        for (int y = 0; y < image.height() / 4; ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (qGray(image.pixel(x, y)) < qGray(darkest.rgb()))
+                    darkest = image.pixelColor(x, y);
+        return darkest;
+    };
+    const QColor colour = heading(false);
+    QVERIFY2(colour.isValid() && colour.blue() > colour.red() + 60, qPrintable(colour.name()));
+    const QColor grey = heading(true);
+    QVERIFY2(grey.isValid() && std::abs(grey.red() - grey.blue()) < 6 && grey.blue() < 200, qPrintable(grey.name()));
+}
+
+void WorkspaceTest::printerSettings()
+{
+#ifdef NOTEIT_HAS_CUPS
+    // Linux: the driver's options as its PPD lists them, but for what the dialog has
+    // controls of its own for (paper, two-sided, colour) and the installed hardware.
+    QVariantMap options = Printing::ppdOptions(fixture("printer.ppd"));
+    QStringList keys;
+    for (const QVariant &group : options.value("groups").toList())
+        for (const QVariant &option : group.toMap().value("options").toList())
+            keys << option.toMap().value("key").toString();
+    QCOMPARE(keys, (QStringList { "InputSlot", "cupsPrintQuality", "Staple" }));
+    QCOMPARE(options.value("grayModel").toString(), QStringLiteral("Gray"));
+    const QVariantMap tray = options.value("groups").toList().at(0).toMap().value("options").toList().at(0).toMap();
+    QCOMPARE(tray.value("title").toString(), QStringLiteral("Paper Source"));
+    QCOMPARE(tray.value("default").toString(), QStringLiteral("Auto"));
+    QCOMPARE(tray.value("choices").toList().size(), 3);
+    // The user's own defaults (lpoptions) are the defaults shown.
+    options = Printing::ppdOptions(fixture("printer.ppd"), { { "InputSlot", "Manual" } });
+    QCOMPARE(options.value("groups").toList().at(0).toMap().value("options").toList().at(0).toMap()
+                 .value("default").toString(), QStringLiteral("Manual"));
+#endif
+
+    // The window drawn from them: what's chosen there, other than the defaults, goes with
+    // the job, the driver's grey colour model too for Black & white.
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QObject *dialog = m_window->findChild<QObject *>(QStringLiteral("printDialog"));
+    QVERIFY(dialog);
+    QTest::keyClick(m_window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    if (Platform::isMac() && qEnvironmentVariableIsEmpty("NOTEIT_PLATFORM"))
+        return; // (The Windows and Linux dialog is what's tested here.)
+    const auto choice = [](const char *key, const char *title) {
+        return QVariantMap { { "key", key }, { "title", title } };
+    };
+    const QVariantMap driver {
+        { "groups", QVariantList {
+            QVariantMap { { "title", "General" }, { "options", QVariantList {
+                QVariantMap { { "key", "InputSlot" }, { "title", "Paper Source" }, { "boolean", false }, { "default", "Auto" },
+                              { "choices", QVariantList { choice("Auto", "Automatic"), choice("Tray1", "Tray 1") } } } } } },
+            QVariantMap { { "title", "Finishing" }, { "options", QVariantList {
+                QVariantMap { { "key", "Staple" }, { "title", "Staple" }, { "boolean", true }, { "default", "False" },
+                              { "choices", QVariantList { choice("True", "Yes"), choice("False", "No") } } } } } } } },
+        { "grayModel", "Gray" } };
+    dialog->setProperty("printer", QStringLiteral("Test Printer"));
+    dialog->setProperty("driverOptions", driver);
+    QTRY_VERIFY(dialog->property("hasDriverSettings").toBool());
+    QQuickItem *root = m_window->contentItem();
+    QQuickItem *button = findItem(root, QStringLiteral("printerSettings"));
+    QVERIFY(button);
+    QTRY_VERIFY(button->isVisible());
+    const auto click = [&](QQuickItem *item) {
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    };
+    // (Its button has only just appeared, and the column moves to make room.)
+    QMetaObject::invokeMethod(dialog, "showDriverSettings");
+    QObject *panel = m_window->findChild<QObject *>(QStringLiteral("printerSettingsPanel"));
+    QVERIFY(panel);
+    QTRY_VERIFY(panel->property("opened").toBool());
+    QQuickItem *staple = nullptr;
+    QTRY_VERIFY((staple = findItem(root, QStringLiteral("driver:Staple"))) && staple->width() > 0);
+    click(staple);
+    QTRY_COMPARE(panel->property("edits").toMap().value("Staple").toString(), QStringLiteral("True"));
+    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(300);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-printer-settings.png"));
+    }
+    click(findItem(root, QStringLiteral("printerSettingsDone")));
+    QTRY_VERIFY(!panel->property("opened").toBool());
+    QCOMPARE(dialog->property("cupsChoices").toMap(), (QVariantMap { { "Staple", "True" } }));
+
+    // What the dialog hands to print().
+    dialog->setProperty("grayscale", true);
+    QVariant sent;
+    QMetaObject::invokeMethod(dialog, "printOptions", Q_RETURN_ARG(QVariant, sent));
+    QCOMPARE(sent.toMap().value("cupsOptions").toMap(), (QVariantMap { { "Staple", "True" }, { "ColorModel", "Gray" } }));
+    QTest::keyClick(m_window, Qt::Key_Escape);
 }
 
 void WorkspaceTest::wheelZoom()

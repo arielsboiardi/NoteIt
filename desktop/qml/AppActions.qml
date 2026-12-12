@@ -156,7 +156,7 @@ QtObject {
         text: qsTr("Toggle Sidebar")
         shortcut: Shortcuts.sidebar
         enabled: actions.hasDocument
-        onTriggered: actions.pane.sidebarVisible = !actions.pane.sidebarVisible
+        onTriggered: actions.pane.toggleSidebar()
     }
     /// Windows and Linux: the menus in a bar above the tabs, or in the ≡ menu.
     property Action menuBar: Action {

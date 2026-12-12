@@ -36,7 +36,9 @@ subscription, no account, no cloud. Your documents never leave your device.
 
 ## Features
 
-- **View, Annotate and Fill & Sign modes**, with the tools in islands floating over the pages
+- **Annotate and Fill & Sign tabs**, each opening its tools, in islands floating over the
+  pages; the page number in a corner of its own, stepping aside when a page runs under it.
+  Windows narrow enough for two side by side
 - **Annotate:** highlight, underline (straight or squiggly), strikethrough, replace and
   insert text, pen (freehand or line), sticky note, area (a box around a figure or
   equation, solid or dashed, with a fill colour), text box. Each tool remembers its colour

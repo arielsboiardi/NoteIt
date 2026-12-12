@@ -111,6 +111,7 @@ qt_add_qml_module(noteit_core
         qml/BarFade.qml
         qml/TopBar.qml
         qml/ModeSwitch.qml
+        qml/PageIsland.qml
         qml/StylePopup.qml
         qml/LineStyleControls.qml
         qml/PercentSlider.qml

@@ -319,7 +319,7 @@ final class EditorState: ObservableObject {
 
         // Keep overlays glued to the page while scrolling.
         #if os(macOS)
-        if let clip = view.documentView?.enclosingScrollView?.contentView {
+        if let clip = view.internalScrollView?.contentView {
             clip.postsBoundsChangedNotifications = true
             center.publisher(for: NSView.boundsDidChangeNotification, object: clip)
                 .sink { [weak self] _ in self?.didScroll() }

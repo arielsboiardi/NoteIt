@@ -129,7 +129,7 @@ final class AnnotatingPDFView: PDFView {
     /// Scrolls up by however much the target (its top, in view coordinates) is hidden
     /// under the bar. Targets already below it stay put.
     private func clearBar(targetTop: CGFloat) {
-        guard topContentInset > 0, let scrollView = documentView?.enclosingScrollView else { return }
+        guard topContentInset > 0, let scrollView = internalScrollView else { return }
         let wanted = topContentInset + gapBelowBar
         guard targetTop < wanted else { return }
         let clip = scrollView.contentView
@@ -149,8 +149,22 @@ final class AnnotatingPDFView: PDFView {
         clearBar(targetTop: top)
     }
 
+    /// PDFKit's own scroll view, which holds the pages. Found among this view's subviews:
+    /// `documentView?.enclosingScrollView` doesn't lead to it on macOS 26, where the
+    /// pages then kept PDFKit's grey background and ran under the sidebar.
+    var internalScrollView: NSScrollView? {
+        func find(in view: NSView) -> NSScrollView? {
+            for sub in view.subviews {
+                if let scroll = sub as? NSScrollView { return scroll }
+                if let found = find(in: sub) { return found }
+            }
+            return nil
+        }
+        return find(in: self) ?? documentView?.enclosingScrollView
+    }
+
     private func applyContentInsets() {
-        guard let scrollView = documentView?.enclosingScrollView else { return }
+        guard let scrollView = internalScrollView else { return }
         if scrollView.automaticallyAdjustsContentInsets { scrollView.automaticallyAdjustsContentInsets = false }
         // Let the canvas behind show around the pages (see `applyPageAppearance`).
         if scrollView.drawsBackground { scrollView.drawsBackground = false }
@@ -1141,11 +1155,12 @@ final class AnnotatingPDFView: PDFView {
         // page colours) shows around the pages, so it matches the canvas under the islands
         // exactly (PDFKit draws even the same colour a shade off).
         backgroundColor = .clear
-        documentView?.enclosingScrollView?.drawsBackground = false
+        internalScrollView?.drawsBackground = false
+        internalScrollView?.contentView.drawsBackground = false
     }
 
     private func scrollBy(dx: CGFloat, dy: CGFloat) {
-        guard let scrollView = documentView?.enclosingScrollView else { return }
+        guard let scrollView = internalScrollView else { return }
         let clip = scrollView.contentView
         // PDFView zooms by magnifying the scroll view, so the clip view's bounds are in
         // unzoomed units: convert the on-screen distance first.

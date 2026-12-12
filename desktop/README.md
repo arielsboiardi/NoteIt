@@ -12,10 +12,16 @@ pages.
   keeps Windows' snap layouts, shadow and resizing). A **Home** tab with recent files
   (search, thumbnails, Open…), the open tabs restored at launch, each file reopening
   where it was last read, drag and drop.
-- **Toolbar islands:** sidebar and page overview buttons, page number; View/Annotate
-  switch with the tools; page layout and zoom. They drop details as the window narrows.
+- **Toolbar islands:** the sidebar, two pages, page overview and Hand on the left; the
+  Annotate and Fill & Sign tabs in the middle, each opening its tools under them; page
+  colours, the loupe and zoom on the right. The side islands match in width and give up
+  buttons in step as the window narrows (all stay in the View menu); below 824 px the
+  sidebar steps aside, so the window can narrow to 600 px.
+- **Page number** in the bottom-right corner, with up and down arrows; it steps aside
+  when a page runs under it, and comes back on page changes, under the pointer and while
+  typing a number.
 - **Back and Forward** through page jumps (links, outline, thumbnails, search, the page
-  number): buttons beside the page number after a jump, until you read on; always
+  number): buttons in the bottom-left corner after a jump, until you read on; always
   Alt+Left / Alt+Right (⌘[ / ⌘] on macOS), the View menu and a mouse's side buttons.
 - **Sidebar:** page thumbnails, outline, annotations (by page; click one to go to it,
   edit its note in place, right-click to delete), search (Ctrl+F; results with context).

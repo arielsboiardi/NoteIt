@@ -62,7 +62,7 @@ enum PageAppearanceFilters {
     /// darker for light styles, lighter for dark ones. Not filtered: given as it shows.
     static func canvasColor(for appearance: PageAppearance) -> NSColor {
         switch appearance {
-        case .normal: .underPageBackgroundColor
+        case .normal: Theme.canvasColor
         case .sepia: NSColor(srgbRed: 0.86, green: 0.80, blue: 0.68, alpha: 1)
         case .solarizedLight: NSColor(srgbRed: 0xee / 255, green: 0xe8 / 255, blue: 0xd5 / 255, alpha: 1) // base2
         case .dark: NSColor(srgbRed: 0.17, green: 0.17, blue: 0.18, alpha: 1)

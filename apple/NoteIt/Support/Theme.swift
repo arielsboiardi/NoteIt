@@ -9,7 +9,14 @@ enum Theme {
     #if os(macOS)
     static let bar = Color(nsColor: .windowBackgroundColor)
     static let strip = Color(nsColor: .controlBackgroundColor)
-    static let canvas = Color(nsColor: .underPageBackgroundColor)
+    static let canvas = Color(nsColor: canvasColor)
+    /// The canvas around the pages: macOS 27's under-page colours, kept on earlier
+    /// versions too, where `underPageBackgroundColor` is a much darker grey.
+    static let canvasColor = NSColor(name: "NoteItCanvas") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0x28 / 255, green: 0x28 / 255, blue: 0x28 / 255, alpha: 1)
+            : NSColor(srgbRed: 0xF6 / 255, green: 0xF6 / 255, blue: 0xF6 / 255, alpha: 1)
+    }
     static let field = Color(nsColor: .textBackgroundColor)
     /// The surface of floating controls: a near-white with a faint cool tint, so it still
     /// reads as a surface over a white page, or a grey a step lighter than the dark canvas.
@@ -32,7 +39,7 @@ enum Theme {
     static let tabStrip = Color(nsColor: NSColor(name: "NoteItTabStrip") { appearance in
         var color = NSColor.gray
         appearance.performAsCurrentDrawingAppearance {
-            let canvas = NSColor.underPageBackgroundColor.usingColorSpace(.sRGB) ?? .gray
+            let canvas = canvasColor.usingColorSpace(.sRGB) ?? .gray
             let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             color = canvas.blended(withFraction: dark ? 0.3 : 0.07, of: .black) ?? canvas
         }

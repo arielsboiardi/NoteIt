@@ -16,7 +16,9 @@ ApplicationWindow {
 
     width: 1200
     height: 800
-    minimumWidth: 860
+    // As narrow as a document allows (the sidebar steps aside to get there): two windows
+    // fit side by side.
+    minimumWidth: 600
     minimumHeight: 520
     visible: true
     color: Theme.canvas

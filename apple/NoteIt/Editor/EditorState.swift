@@ -41,14 +41,12 @@ final class EditorState: ObservableObject {
     @Published var mode: EditorMode = .read {
         didSet {
             guard mode != oldValue else { return }
-            switch mode {
-            case .read: tool = lastViewTool
-            case .annotate, .sign: if tool.mode != mode { tool = .select }
-            }
+            // The closing mode's tool is put down.
+            if !tool.isViewTool && tool.mode != mode { tool = lastViewTool }
         }
     }
 
-    /// The View tool to return to when leaving Annotate or Fill & Sign.
+    /// The pointer tool (Select or Hand) to go back to when a tool is put down.
     private var lastViewTool: AnnotationTool = .select
 
     /// A magnifying lens that follows the pointer (Mac).
@@ -175,6 +173,11 @@ final class EditorState: ObservableObject {
     #else
     @Published var showsSidebar = false
     #endif
+    /// Whether the window has room for the sidebar beside the pages. Narrower, the sidebar
+    /// steps aside without `showsSidebar` changing, and comes back as the window widens.
+    @Published var sidebarFits = true
+    /// How much wider the window must be for the sidebar to fit, while it doesn't.
+    var widthMissingForSidebar: CGFloat = 0
     @Published var showsPageOverview = false
     @Published var sidebarTab: SidebarTab = .thumbnails
 
@@ -316,7 +319,7 @@ final class EditorState: ObservableObject {
 
         // Keep overlays glued to the page while scrolling.
         #if os(macOS)
-        if let clip = view.documentView?.enclosingScrollView?.contentView {
+        if let clip = view.internalScrollView?.contentView {
             clip.postsBoundsChangedNotifications = true
             center.publisher(for: NSView.boundsDidChangeNotification, object: clip)
                 .sink { [weak self] _ in self?.didScroll() }
@@ -346,6 +349,29 @@ final class EditorState: ObservableObject {
         guard let view = pdfView else { return }
         let percent = Int((view.scaleFactor * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }
+        syncPagesUnderPagePill()
+    }
+
+    /// Whether the pages reach under the page number in the bottom-right corner (zoomed
+    /// in): the number then steps aside while reading.
+    @Published private(set) var pagesUnderPagePill = false
+    /// The corner the page number covers, in points from the PDF view's bottom-right.
+    static let pagePillCorner = CGSize(width: 80, height: 170)
+
+    private func syncPagesUnderPagePill() {
+        guard let view = pdfView else { return }
+        let bounds = view.bounds
+        let corner = Self.pagePillCorner
+        #if os(macOS)
+        let y = view.isFlipped ? bounds.maxY - corner.height : bounds.minY
+        #else
+        let y = bounds.maxY - corner.height
+        #endif
+        let zone = CGRect(x: bounds.maxX - corner.width, y: y, width: corner.width, height: corner.height)
+        let covered = view.visiblePages.contains { page in
+            view.convert(page.bounds(for: view.displayBox), from: page).intersects(zone)
+        }
+        if covered != pagesUnderPagePill { pagesUnderPagePill = covered }
     }
 
     // MARK: - Tools
@@ -358,12 +384,11 @@ final class EditorState: ObservableObject {
     /// it down (Select, in the same mode).
     func toggle(_ newTool: AnnotationTool) {
         if newTool.isViewTool {
-            mode = .read
             tool = newTool
             return
         }
         mode = newTool.mode
-        tool = (tool == newTool) ? .select : newTool
+        tool = (tool == newTool) ? lastViewTool : newTool
     }
 
     /// Picks an annotation tool, leaving it picked if it already is (choosing how it
@@ -452,8 +477,32 @@ final class EditorState: ObservableObject {
         pdfView?.go(to: result)
     }
 
-    func beginSearch() {
+    /// The sidebar button and its menu command: hides the sidebar, or shows it, widening
+    /// the window when it's too narrow to hold it.
+    func toggleSidebar() {
+        if showsSidebar && sidebarFits {
+            showsSidebar = false
+        } else {
+            showSidebar()
+        }
+    }
+
+    func showSidebar() {
         showsSidebar = true
+        #if os(macOS)
+        guard !sidebarFits, let window = pdfView?.window, let screen = window.screen else { return }
+        // Wider by what's missing, kept on the screen: moved left if it would run off the
+        // right edge, as wide as the screen at most.
+        let visible = screen.visibleFrame
+        var frame = window.frame
+        frame.size.width = min(frame.width + widthMissingForSidebar.rounded(.up), visible.width)
+        if frame.maxX > visible.maxX { frame.origin.x = max(visible.minX, visible.maxX - frame.width) }
+        window.setFrame(frame, display: true, animate: true)
+        #endif
+    }
+
+    func beginSearch() {
+        showSidebar()
         sidebarTab = .search
         focusSearchToken += 1
     }
@@ -620,6 +669,7 @@ final class EditorState: ObservableObject {
     }
 
     private func didScroll() {
+        syncPagesUnderPagePill()
         scheduleReadingPositionSave()
         historyNoteScroll()
         pdfView?.refreshLoupe()

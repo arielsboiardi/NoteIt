@@ -73,9 +73,10 @@ struct BarFade: View {
 
     var body: some View {
         ZStack {
-            // The blur's tint only matches the canvas in normal page colours; recoloured
-            // canvases (sepia, dark...) get the fade alone.
-            if BarFadeSettings.blurEnabled && appearance == .normal {
+            // The blur's tint only matches the canvas in normal page colours, and only
+            // from macOS 27 (before, the under-page material is a darker grey than
+            // `Theme.canvasColor`); otherwise the fade alone.
+            if BarFadeSettings.blurEnabled && appearance == .normal && Self.blurMatchesCanvas {
                 MaterialBlur(material: BarFadeSettings.blurMaterial)
                     .mask {
                         LinearGradient(
@@ -103,6 +104,10 @@ struct BarFade: View {
         }
         .frame(height: BarFadeSettings.height)
         .allowsHitTesting(false)
+    }
+    private static var blurMatchesCanvas: Bool {
+        if #available(macOS 27, *) { return true }
+        return false
     }
 }
 

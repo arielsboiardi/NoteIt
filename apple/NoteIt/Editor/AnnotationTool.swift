@@ -1,8 +1,8 @@
 import SwiftUI
 import PDFKit
 
-/// The top-level mode, like PDF Expert's View / Annotate switch, with Fill & Sign for
-/// signatures and stamps (as in Acrobat).
+/// Which mode's tools are open: none (reading), Annotate, or Fill & Sign (signatures and
+/// stamps, as in Acrobat). Select and Hand work in all three.
 enum EditorMode: String, CaseIterable, Identifiable {
     case read, annotate, sign
 

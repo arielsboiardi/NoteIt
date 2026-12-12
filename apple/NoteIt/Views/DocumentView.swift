@@ -30,7 +30,12 @@ struct DocumentView: View {
                 editorBody
             }
         }
-        .onAppear { isLocked = editor.document.isLocked }
+        .onAppear {
+            isLocked = editor.document.isLocked
+            #if DEBUG && os(macOS)
+            ScreenshotSetup.apply(to: editor)
+            #endif
+        }
         .focusedSceneObject(editor)
     }
 
@@ -61,7 +66,8 @@ struct DocumentView: View {
             // On the Mac the toolbar floats over the pages, which scroll up underneath it.
             ZStack(alignment: .top) {
                 ZStack {
-                    PDFKitView(editor: editor, topInset: floatingBarHeight, leftInset: floatingSidebarWidth)
+                    PDFKitView(editor: editor, topInset: floatingBarHeight,
+                               leftInset: Self.pagesRunUnderSidebar ? floatingSidebarWidth : 0)
                         #if os(iOS)
                         .overlay(PageAppearanceOverlay(appearance: editor.pageAppearance))
                         .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor))
@@ -69,6 +75,7 @@ struct DocumentView: View {
                         // Selection, annotation outlines and the loupe stay with the page,
                         // under the floating sidebar and toolbar.
                         .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor, parts: .pageMarks))
+                        .padding(.leading, Self.pagesRunUnderSidebar ? 0 : floatingSidebarWidth)
                         #endif
                     if editor.showsPageOverview {
                         PageOverview(editor: editor, topInset: floatingBarHeight)
@@ -124,11 +131,28 @@ struct DocumentView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
                         .padding(.trailing, Theme.islandMargin)
-                        .padding(.top, windowTopInset + TopBar.topPadding + TopBar.islandHeight + FormatBar.gap)
+                        .padding(.top, windowTopInset + TopBar.topPadding + FormatBar.gap
+                                 + (editor.mode == .read ? TopBar.islandHeight : TopBar.openModeHeight))
                         .transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.15), value: showsFormatBar)
+            // The page number in the bottom-right corner; Back and Forward in the
+            // bottom-left one (over the pages, beside the sidebar) after a jump.
+            .overlay(alignment: .bottomTrailing) {
+                if !editor.showsPageOverview {
+                    PagePill(editor: editor)
+                        .padding(Theme.islandMargin)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if !editor.showsPageOverview && editor.showsHistoryButtons {
+                    HistoryBar(editor: editor)
+                        .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
+                        .padding(.bottom, Theme.islandMargin)
+                        .transition(.opacity)
+                }
+            }
             #endif
         }
         #if os(macOS)
@@ -139,12 +163,21 @@ struct DocumentView: View {
         .background(Theme.canvas)
         #endif
         .animation(.easeOut(duration: 0.15), value: editor.mode)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            editorWidth = width
+            #if os(macOS)
+            editor.widthMissingForSidebar = max(0, Self.widthForSidebar - width)
+            let fits = width >= Self.widthForSidebar
+            if fits != editor.sidebarFits {
+                withAnimation(.easeOut(duration: 0.15)) { editor.sidebarFits = fits }
+            }
+            #endif
+        }
         // New signatures, text stamps and images, on every platform.
         .modifier(StampSheets(editor: editor))
 
         #if os(macOS)
-        .frame(minWidth: 860, minHeight: 520)
+        .frame(minWidth: SidebarSize.minimumPageColumn, minHeight: 520)
         #else
         .toolbar { TouchToolbar(editor: editor) }
         .animation(.snappy(duration: 0.3), value: editor.mode)
@@ -199,6 +232,19 @@ struct DocumentView: View {
     }
     #endif
 
+    /// Whether the pages sit beside the sidebar by an inset of the PDF view, and scroll
+    /// sideways under it when zoomed in. Before macOS 27, PDFKit fits pages to a left
+    /// inset but doesn't move them by it, so they'd start under the sidebar: there the
+    /// PDF view itself starts beside the sidebar instead.
+    private static var pagesRunUnderSidebar: Bool {
+        #if os(macOS)
+        if #available(macOS 27, *) { return true }
+        return false
+        #else
+        return true
+        #endif
+    }
+
     /// How much of the pages' left side the floating sidebar covers (none when hidden,
     /// and none on iOS, where the sidebar is a column of its own).
     private var floatingSidebarWidth: CGFloat {
@@ -230,8 +276,12 @@ struct DocumentView: View {
     }
 
     private var showsSidebarColumn: Bool {
-        editor.showsSidebar && !isCompact && !editor.showsPageOverview
+        editor.showsSidebar && editor.sidebarFits && !isCompact && !editor.showsPageOverview
     }
+
+    /// The window width the sidebar needs: its narrowest beside the narrowest page column.
+    private static let widthForSidebar = Theme.islandMargin + SidebarSize.minimum + Theme.islandMargin
+        + SidebarSize.minimumPageColumn
 
     /// An invisible strip at the sidebar's edge: drag to resize, or narrow it right down to close it.
     private var sidebarResizeHandle: some View {
@@ -277,8 +327,9 @@ private enum SidebarSize {
     static let standard: CGFloat = minimum
     static let maximum: CGFloat = 520
     static let collapseBelow: CGFloat = 130
-    /// The narrowest page column the sidebar may leave: room for the tightest toolbar.
-    static let minimumPageColumn: CGFloat = 600
+    /// The narrowest page column, and so the narrowest window: room for the tightest
+    /// toolbar with a mode's tools open.
+    static let minimumPageColumn: CGFloat = 560
 }
 
 /// Shown for password-protected PDFs until they are unlocked.
@@ -400,6 +451,32 @@ struct CanvasBackdrop: NSViewRepresentable {
                 fill.backgroundColor = PageAppearanceFilters.canvasColor(for: pageAppearance).cgColor
             }
             CATransaction.commit()
+        }
+    }
+}
+#endif
+
+#if DEBUG && os(macOS)
+/// For screenshots in CI (`.github/scripts/screenshots.sh`): launch arguments that open
+/// the document in a given state, as `-ScreenshotMode annotate -ScreenshotWidth 800`.
+/// Arguments live in UserDefaults' argument domain, so nothing is saved. Debug builds only.
+private enum ScreenshotSetup {
+    static func apply(to editor: EditorState) {
+        let defaults = UserDefaults.standard
+        let mode = defaults.string(forKey: "ScreenshotMode")
+        let width = defaults.double(forKey: "ScreenshotWidth")
+        guard mode != nil || width > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if width > 0, let window = editor.pdfView?.window {
+                var frame = window.frame
+                frame.size.width = width
+                window.setFrame(frame, display: true)
+            }
+            switch mode {
+            case "annotate": editor.mode = .annotate
+            case "sign": editor.mode = .sign
+            default: break
+            }
         }
     }
 }

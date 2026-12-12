@@ -84,7 +84,7 @@ struct AnnotationCommands: Commands {
         }
 
         CommandGroup(after: .sidebar) {
-            Button("Toggle Sidebar") { editor?.showsSidebar.toggle() }
+            Button("Toggle Sidebar") { editor?.toggleSidebar() }
                 // iPadOS puts its own "Show Sidebar" item on ⌃⌘S in the View menu
                 // and throws at launch if another command uses the same keys.
                 #if os(macOS)

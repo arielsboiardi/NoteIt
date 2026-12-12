@@ -24,6 +24,10 @@ QtObject {
     property string lastPageAppearance: "dark"
     /// "single", "twoUp" or "twoUpCover".
     property string pageLayout: "single"
+    /// The two-page layout the page layout button turns on.
+    property string lastTwoPageLayout: "twoUp"
+    onPageLayoutChanged: if (pageLayout !== "single") lastTwoPageLayout = pageLayout
+    function toggleTwoPages() { pageLayout = pageLayout === "single" ? lastTwoPageLayout : "single" }
     /// Save changes shortly after they're made. Off: changes wait for Save, and closing
     /// asks about them. Signed PDFs are never saved automatically.
     property bool autosave: false
@@ -162,6 +166,7 @@ QtObject {
         property alias pageAppearance: settings.pageAppearance
         property alias lastPageAppearance: settings.lastPageAppearance
         property alias pageLayout: settings.pageLayout
+        property alias lastTwoPageLayout: settings.lastTwoPageLayout
         property alias showsMenuBar: settings.showsMenuBar
         property alias penStroke: settings.penStroke
         property alias activeSignature: settings.activeSignature

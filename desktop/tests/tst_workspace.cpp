@@ -953,6 +953,11 @@ void WorkspaceTest::printerSettings()
     const auto click = [&](QQuickItem *item) {
         QTest::mouseClick(m_window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
     };
+    // Windows: the button opens the driver's own window instead (for a real printer).
+    if (Printers::hasDriverWindow()) {
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        return;
+    }
     // (Its button has only just appeared, and the column moves to make room.)
     QMetaObject::invokeMethod(dialog, "showDriverSettings");
     QObject *panel = m_window->findChild<QObject *>(QStringLiteral("printerSettingsPanel"));

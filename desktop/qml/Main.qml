@@ -303,6 +303,44 @@ ApplicationWindow {
         }
     }
 
+    // File ▸ Print: the app's print dialog; Save as PDF there then asks where.
+    function printDocument(doc) {
+        if (doc)
+            printDialog.show(doc)
+    }
+
+    PrintDialog {
+        id: printDialog
+        objectName: "printDialog"
+        onAccepted: (options, toPdf) => {
+            if (!toPdf) {
+                document.print(options)
+                return
+            }
+            const path = document.filePath
+            const folder = document.untitled ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation).toString()
+                                               .replace(/^file:\/\//, "")
+                                             : path.substring(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")))
+            printPdfDialog.document = document
+            printPdfDialog.printOptions = options
+            printPdfDialog.currentFolder = Platform.fileUrl(folder)
+            printPdfDialog.selectedFile = Platform.fileUrl(folder + "/" + document.fileName
+                + (options.notesInMargin ? qsTr(" annotations") : "") + ".pdf")
+            printPdfDialog.open()
+        }
+    }
+
+    FileDialog {
+        id: printPdfDialog
+        property PdfDocument document
+        property var printOptions: ({})
+        title: qsTr("Save as PDF")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "pdf"
+        nameFilters: [qsTr("PDF documents (*.pdf)")]
+        onAccepted: document.print(Object.assign({ file: selectedFile }, printOptions))
+    }
+
     PreferencesWindow {
         id: preferencesWindow
         objectName: "preferences"

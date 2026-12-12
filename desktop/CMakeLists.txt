@@ -135,6 +135,7 @@ qt_add_qml_module(noteit_core
         qml/UnlockView.qml
         qml/AlertDialog.qml
         qml/PageRangeDialog.qml
+        qml/PrintDialog.qml
         qml/ToggleSwitch.qml
         qml/PreferencesWindow.qml
         qml/DialogButton.qml
@@ -174,7 +175,7 @@ file(GLOB NOTEIT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS ic
 qt_add_resources(noteit_core "icons" PREFIX "/" FILES ${NOTEIT_ICONS})
 
 target_include_directories(noteit_core PUBLIC src)
-# Widgets for the system's print dialog (QPrintDialog).
+# PrintSupport (QPrinter) is built on Widgets.
 target_link_libraries(noteit_core PUBLIC Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Svg
     Qt6::Widgets Qt6::PrintSupport mupdf::mupdf)
 if(TARGET QWindowKit::Quick)
@@ -186,12 +187,23 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(noteit_core PRIVATE -Wall -Wextra)
 endif()
 
-# Windows: the system's print dialog with NoteIt's "Annotations" tab (PrintDlgEx), handed
-# to Qt's print engine.
+# Windows: the printer driver's own settings window (DocumentProperties), its settings
+# handed to Qt's print engine.
 if(WIN32)
     find_package(Qt6 REQUIRED COMPONENTS PrintSupportPrivate)
-    target_sources(noteit_core PRIVATE src/PrintDialogWin.cpp)
-    target_link_libraries(noteit_core PRIVATE Qt6::PrintSupportPrivate comdlg32 comctl32)
+    target_sources(noteit_core PRIVATE src/PrintersWin.cpp)
+    target_link_libraries(noteit_core PRIVATE Qt6::PrintSupportPrivate winspool)
+endif()
+
+# Linux: the printer driver's options (its PPD, through CUPS) for Printer Settings….
+# NOTEIT_CUPS_ON_MAC builds that on macOS too, to run its tests there (macOS has CUPS,
+# but Qt prints through the system there and leaves the options out).
+option(NOTEIT_CUPS_ON_MAC "Build the Linux printer settings on macOS, for its tests" OFF)
+if((UNIX AND NOT APPLE) OR NOTEIT_CUPS_ON_MAC)
+    find_package(Cups REQUIRED)
+    target_sources(noteit_core PRIVATE src/PrintersCups.cpp)
+    target_link_libraries(noteit_core PRIVATE Cups::Cups)
+    target_compile_definitions(noteit_core PUBLIC NOTEIT_HAS_CUPS)
 endif()
 
 # macOS: the system's own alerts (NSAlert), as in the Apple app.

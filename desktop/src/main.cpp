@@ -21,7 +21,7 @@ Q_IMPORT_QML_PLUGIN(NoteItPlugin)
 
 int main(int argc, char *argv[])
 {
-    // QApplication, not QGuiApplication: the system's print dialog is a widget.
+    // QApplication, not QGuiApplication: printing (Qt's PrintSupport) is built on Widgets.
     QApplication app(argc, argv);
 #ifdef Q_OS_MACOS
     // Trying the Windows and Linux interface on a Mac: keep their menu bar in the window.

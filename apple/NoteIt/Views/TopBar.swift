@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The main bar, as three islands floating on the canvas: the sidebar, overview, page
-/// layout and the Hand on the left; the Annotate and Fill & Sign tabs in the middle (the
+/// The main bar, as three islands floating on the canvas: the sidebar, page layout,
+/// Overview and the Hand on the left; the Annotate and Fill & Sign tabs in the middle (the
 /// open one's tools under them); page colours, the loupe and zoom on the right, the side
 /// islands as wide as each other. The page
 /// number floats in the bottom-right corner (`PagePill`), Back and Forward in the
@@ -66,6 +66,10 @@ struct TopBar: View {
                 }
 
                 if density == .regular {
+                    PageLayoutButton(editor: editor)
+                }
+
+                if density.showsPageViews {
                     Button {
                         editor.showsPageOverview.toggle()
                     } label: {
@@ -73,10 +77,6 @@ struct TopBar: View {
                     }
                     .buttonStyle(.chrome(active: editor.showsPageOverview))
                     .help("Page Overview")
-                }
-
-                if density.showsPageViews {
-                    PageLayoutButton(editor: editor)
                 }
 
                 Separator(vertical: true)
@@ -108,14 +108,14 @@ struct TopBar: View {
 }
 
 /// As the window narrows, the side islands give up a button each, in step so they stay
-/// alike: first Overview and the loupe, then page layout and page colours. All of them
+/// alike: first page layout and the loupe, then Overview and page colours. All of them
 /// stay in the View menu, with their shortcuts.
 enum BarDensity: Int, Comparable {
     case regular, compact, tight
 
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
-    /// Page layout on the left, page colours on the right.
+    /// Overview on the left, page colours on the right.
     var showsPageViews: Bool { self != .tight }
 }
 

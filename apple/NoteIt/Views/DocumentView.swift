@@ -66,7 +66,8 @@ struct DocumentView: View {
             // On the Mac the toolbar floats over the pages, which scroll up underneath it.
             ZStack(alignment: .top) {
                 ZStack {
-                    PDFKitView(editor: editor, topInset: floatingBarHeight, leftInset: floatingSidebarWidth)
+                    PDFKitView(editor: editor, topInset: floatingBarHeight,
+                               leftInset: Self.pagesRunUnderSidebar ? floatingSidebarWidth : 0)
                         #if os(iOS)
                         .overlay(PageAppearanceOverlay(appearance: editor.pageAppearance))
                         .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor))
@@ -74,6 +75,7 @@ struct DocumentView: View {
                         // Selection, annotation outlines and the loupe stay with the page,
                         // under the floating sidebar and toolbar.
                         .overlay(CanvasOverlay(overlay: editor.overlay, editor: editor, parts: .pageMarks))
+                        .padding(.leading, Self.pagesRunUnderSidebar ? 0 : floatingSidebarWidth)
                         #endif
                     if editor.showsPageOverview {
                         PageOverview(editor: editor, topInset: floatingBarHeight)
@@ -229,6 +231,19 @@ struct DocumentView: View {
         }
     }
     #endif
+
+    /// Whether the pages sit beside the sidebar by an inset of the PDF view, and scroll
+    /// sideways under it when zoomed in. Before macOS 27, PDFKit fits pages to a left
+    /// inset but doesn't move them by it, so they'd start under the sidebar: there the
+    /// PDF view itself starts beside the sidebar instead.
+    private static var pagesRunUnderSidebar: Bool {
+        #if os(macOS)
+        if #available(macOS 27, *) { return true }
+        return false
+        #else
+        return true
+        #endif
+    }
 
     /// How much of the pages' left side the floating sidebar covers (none when hidden,
     /// and none on iOS, where the sidebar is a column of its own).

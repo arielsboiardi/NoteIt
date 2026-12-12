@@ -124,11 +124,28 @@ struct DocumentView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
                         .padding(.trailing, Theme.islandMargin)
-                        .padding(.top, windowTopInset + TopBar.topPadding + TopBar.islandHeight + FormatBar.gap)
+                        .padding(.top, windowTopInset + TopBar.topPadding + FormatBar.gap
+                                 + (editor.mode == .read ? TopBar.islandHeight : TopBar.openModeHeight))
                         .transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.15), value: showsFormatBar)
+            // The page number in the bottom-right corner; Back and Forward in the
+            // bottom-left one (over the pages, beside the sidebar) after a jump.
+            .overlay(alignment: .bottomTrailing) {
+                if !editor.showsPageOverview {
+                    PagePill(editor: editor)
+                        .padding(Theme.islandMargin)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if !editor.showsPageOverview && editor.showsHistoryButtons {
+                    HistoryBar(editor: editor)
+                        .padding(.leading, showsSidebarColumn ? floatingSidebarWidth : Theme.islandMargin)
+                        .padding(.bottom, Theme.islandMargin)
+                        .transition(.opacity)
+                }
+            }
             #endif
         }
         #if os(macOS)

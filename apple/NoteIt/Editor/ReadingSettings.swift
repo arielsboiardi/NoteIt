@@ -112,6 +112,8 @@ enum ReadingSettings {
     static let loupeMagnificationKey = "loupeMagnification"
     static let pageAppearanceKey = "pageAppearance"
     static let lastPageAppearanceKey = "lastPageAppearance"
+    /// The two-page layout the page layout button turns on.
+    static let lastTwoPageLayoutKey = "lastTwoPageLayout"
     static let pageLayoutKey = "pageLayout"
     static let autosaveKey = "saveAutomatically"
     static let autoReloadKey = "reloadAutomatically"

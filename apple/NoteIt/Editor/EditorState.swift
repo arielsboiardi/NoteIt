@@ -41,14 +41,12 @@ final class EditorState: ObservableObject {
     @Published var mode: EditorMode = .read {
         didSet {
             guard mode != oldValue else { return }
-            switch mode {
-            case .read: tool = lastViewTool
-            case .annotate, .sign: if tool.mode != mode { tool = .select }
-            }
+            // The closing mode's tool is put down.
+            if !tool.isViewTool && tool.mode != mode { tool = lastViewTool }
         }
     }
 
-    /// The View tool to return to when leaving Annotate or Fill & Sign.
+    /// The pointer tool (Select or Hand) to go back to when a tool is put down.
     private var lastViewTool: AnnotationTool = .select
 
     /// A magnifying lens that follows the pointer (Mac).
@@ -346,6 +344,29 @@ final class EditorState: ObservableObject {
         guard let view = pdfView else { return }
         let percent = Int((view.scaleFactor * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }
+        syncPagesUnderPagePill()
+    }
+
+    /// Whether the pages reach under the page number in the bottom-right corner (zoomed
+    /// in): the number then steps aside while reading.
+    @Published private(set) var pagesUnderPagePill = false
+    /// The corner the page number covers, in points from the PDF view's bottom-right.
+    static let pagePillCorner = CGSize(width: 80, height: 170)
+
+    private func syncPagesUnderPagePill() {
+        guard let view = pdfView else { return }
+        let bounds = view.bounds
+        let corner = Self.pagePillCorner
+        #if os(macOS)
+        let y = view.isFlipped ? bounds.maxY - corner.height : bounds.minY
+        #else
+        let y = bounds.maxY - corner.height
+        #endif
+        let zone = CGRect(x: bounds.maxX - corner.width, y: y, width: corner.width, height: corner.height)
+        let covered = view.visiblePages.contains { page in
+            view.convert(page.bounds(for: view.displayBox), from: page).intersects(zone)
+        }
+        if covered != pagesUnderPagePill { pagesUnderPagePill = covered }
     }
 
     // MARK: - Tools
@@ -358,12 +379,11 @@ final class EditorState: ObservableObject {
     /// it down (Select, in the same mode).
     func toggle(_ newTool: AnnotationTool) {
         if newTool.isViewTool {
-            mode = .read
             tool = newTool
             return
         }
         mode = newTool.mode
-        tool = (tool == newTool) ? .select : newTool
+        tool = (tool == newTool) ? lastViewTool : newTool
     }
 
     /// Picks an annotation tool, leaving it picked if it already is (choosing how it
@@ -620,6 +640,7 @@ final class EditorState: ObservableObject {
     }
 
     private func didScroll() {
+        syncPagesUnderPagePill()
         scheduleReadingPositionSave()
         historyNoteScroll()
         pdfView?.refreshLoupe()

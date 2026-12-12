@@ -30,7 +30,12 @@ struct DocumentView: View {
                 editorBody
             }
         }
-        .onAppear { isLocked = editor.document.isLocked }
+        .onAppear {
+            isLocked = editor.document.isLocked
+            #if DEBUG && os(macOS)
+            ScreenshotSetup.apply(to: editor)
+            #endif
+        }
         .focusedSceneObject(editor)
     }
 
@@ -431,6 +436,32 @@ struct CanvasBackdrop: NSViewRepresentable {
                 fill.backgroundColor = PageAppearanceFilters.canvasColor(for: pageAppearance).cgColor
             }
             CATransaction.commit()
+        }
+    }
+}
+#endif
+
+#if DEBUG && os(macOS)
+/// For screenshots in CI (`.github/scripts/screenshots.sh`): launch arguments that open
+/// the document in a given state, as `-ScreenshotMode annotate -ScreenshotWidth 800`.
+/// Arguments live in UserDefaults' argument domain, so nothing is saved. Debug builds only.
+private enum ScreenshotSetup {
+    static func apply(to editor: EditorState) {
+        let defaults = UserDefaults.standard
+        let mode = defaults.string(forKey: "ScreenshotMode")
+        let width = defaults.double(forKey: "ScreenshotWidth")
+        guard mode != nil || width > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if width > 0, let window = editor.pdfView?.window {
+                var frame = window.frame
+                frame.size.width = width
+                window.setFrame(frame, display: true)
+            }
+            switch mode {
+            case "annotate": editor.mode = .annotate
+            case "sign": editor.mode = .sign
+            default: break
+            }
         }
     }
 }

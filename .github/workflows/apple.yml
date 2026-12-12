@@ -7,7 +7,7 @@ name: Mac
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths: ['apple/**', '.github/workflows/apple.yml']
+    paths: ['apple/**', '.github/workflows/apple.yml', '.github/scripts/**']
   workflow_dispatch:
   # Run by release.yml for a version tag.
   workflow_call:
@@ -80,6 +80,21 @@ jobs:
             -project apple/NoteIt.xcodeproj -scheme NoteIt \
             -destination 'platform=macOS' \
             -derivedDataPath build/DerivedData
+
+      # The window in a few states (reading, Annotate, Fill & Sign, narrower windows), as
+      # this version of macOS draws it: an artifact per runner, to compare them.
+      - name: Screenshots
+        if: ${{ !cancelled() && hashFiles('build/DerivedData/Build/Products/Debug/NoteIt.app/Contents/Info.plist') != '' }}
+        run: |
+          .github/scripts/screenshots.sh build/DerivedData/Build/Products/Debug/NoteIt.app \
+            screenshots apple/TestData/readme-example.pdf
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Screenshots-${{ matrix.runner }}
+          path: screenshots
+          if-no-files-found: ignore
 
       # What the tests saved and exported (apple/TestData/Output), to inspect a failure.
       - uses: actions/upload-artifact@v4

@@ -156,12 +156,21 @@ struct DocumentView: View {
         .background(Theme.canvas)
         #endif
         .animation(.easeOut(duration: 0.15), value: editor.mode)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            editorWidth = width
+            #if os(macOS)
+            editor.widthMissingForSidebar = max(0, Self.widthForSidebar - width)
+            let fits = width >= Self.widthForSidebar
+            if fits != editor.sidebarFits {
+                withAnimation(.easeOut(duration: 0.15)) { editor.sidebarFits = fits }
+            }
+            #endif
+        }
         // New signatures, text stamps and images, on every platform.
         .modifier(StampSheets(editor: editor))
 
         #if os(macOS)
-        .frame(minWidth: 860, minHeight: 520)
+        .frame(minWidth: SidebarSize.minimumPageColumn, minHeight: 520)
         #else
         .toolbar { TouchToolbar(editor: editor) }
         .animation(.snappy(duration: 0.3), value: editor.mode)
@@ -247,8 +256,12 @@ struct DocumentView: View {
     }
 
     private var showsSidebarColumn: Bool {
-        editor.showsSidebar && !isCompact && !editor.showsPageOverview
+        editor.showsSidebar && editor.sidebarFits && !isCompact && !editor.showsPageOverview
     }
+
+    /// The window width the sidebar needs: its narrowest beside the narrowest page column.
+    private static let widthForSidebar = Theme.islandMargin + SidebarSize.minimum + Theme.islandMargin
+        + SidebarSize.minimumPageColumn
 
     /// An invisible strip at the sidebar's edge: drag to resize, or narrow it right down to close it.
     private var sidebarResizeHandle: some View {
@@ -294,8 +307,9 @@ private enum SidebarSize {
     static let standard: CGFloat = minimum
     static let maximum: CGFloat = 520
     static let collapseBelow: CGFloat = 130
-    /// The narrowest page column the sidebar may leave: room for the tightest toolbar.
-    static let minimumPageColumn: CGFloat = 600
+    /// The narrowest page column, and so the narrowest window: room for the tightest
+    /// toolbar with a mode's tools open.
+    static let minimumPageColumn: CGFloat = 560
 }
 
 /// Shown for password-protected PDFs until they are unlocked.

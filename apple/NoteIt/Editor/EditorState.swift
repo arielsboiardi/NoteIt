@@ -173,6 +173,11 @@ final class EditorState: ObservableObject {
     #else
     @Published var showsSidebar = false
     #endif
+    /// Whether the window has room for the sidebar beside the pages. Narrower, the sidebar
+    /// steps aside without `showsSidebar` changing, and comes back as the window widens.
+    @Published var sidebarFits = true
+    /// How much wider the window must be for the sidebar to fit, while it doesn't.
+    var widthMissingForSidebar: CGFloat = 0
     @Published var showsPageOverview = false
     @Published var sidebarTab: SidebarTab = .thumbnails
 
@@ -472,8 +477,32 @@ final class EditorState: ObservableObject {
         pdfView?.go(to: result)
     }
 
-    func beginSearch() {
+    /// The sidebar button and its menu command: hides the sidebar, or shows it, widening
+    /// the window when it's too narrow to hold it.
+    func toggleSidebar() {
+        if showsSidebar && sidebarFits {
+            showsSidebar = false
+        } else {
+            showSidebar()
+        }
+    }
+
+    func showSidebar() {
         showsSidebar = true
+        #if os(macOS)
+        guard !sidebarFits, let window = pdfView?.window, let screen = window.screen else { return }
+        // Wider by what's missing, kept on the screen: moved left if it would run off the
+        // right edge, as wide as the screen at most.
+        let visible = screen.visibleFrame
+        var frame = window.frame
+        frame.size.width = min(frame.width + widthMissingForSidebar.rounded(.up), visible.width)
+        if frame.maxX > visible.maxX { frame.origin.x = max(visible.minX, visible.maxX - frame.width) }
+        window.setFrame(frame, display: true, animate: true)
+        #endif
+    }
+
+    func beginSearch() {
+        showSidebar()
         sidebarTab = .search
         focusSearchToken += 1
     }

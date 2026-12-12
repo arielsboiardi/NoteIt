@@ -50,11 +50,11 @@ struct TopBar: View {
         FloatingBarLayout(spacing: Theme.islandMargin) {
             HStack(spacing: 4) {
                 Button {
-                    editor.showsSidebar.toggle()
+                    editor.toggleSidebar()
                 } label: {
                     Image(systemName: "sidebar.left")
                 }
-                .buttonStyle(.chrome(active: editor.showsSidebar && !editor.showsPageOverview))
+                .buttonStyle(.chrome(active: editor.showsSidebar && editor.sidebarFits && !editor.showsPageOverview))
                 .disabled(editor.showsPageOverview)
                 .help("Sidebar")
 

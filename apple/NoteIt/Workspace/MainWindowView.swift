@@ -30,7 +30,8 @@ struct MainWindowView: View {
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowConfigurator())
         .background(Theme.canvas)
-        .frame(minWidth: 860, minHeight: 520)
+        // As narrow as a document allows (the sidebar steps aside to get there).
+        .frame(minWidth: 560, minHeight: 520)
         .alert("Couldn't open the document", isPresented: Binding(
             get: { workspace.alertMessage != nil },
             set: { if !$0 { workspace.alertMessage = nil } }

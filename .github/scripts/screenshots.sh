@@ -5,7 +5,7 @@
 # macOS it runs (uploaded as an artifact). The states come from the app's Debug-only
 # launch arguments (ScreenshotSetup in DocumentView.swift).
 #
-#   .github/scripts/screenshots.sh <NoteIt.app> <output folder> <file.pdf>
+#   .github/scripts/screenshots.sh <Postilla.app> <output folder> <file.pdf>
 set -euo pipefail
 
 app=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")

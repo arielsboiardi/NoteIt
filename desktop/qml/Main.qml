@@ -22,7 +22,7 @@ ApplicationWindow {
     minimumHeight: 520
     visible: true
     color: Theme.canvas
-    title: workspace.currentDocument ? workspace.currentDocument.fileName : "NoteIt"
+    title: workspace.currentDocument ? workspace.currentDocument.fileName : "Postilla"
     // On macOS the tabs share the title bar, beside the window buttons.
     // Elsewhere WindowFrame takes over the title bar, or, trying that on a Mac, the window
     // is frameless.

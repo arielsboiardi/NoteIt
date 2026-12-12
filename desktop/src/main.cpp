@@ -28,8 +28,11 @@ int main(int argc, char *argv[])
     if (!Platform::isMac())
         QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
 #endif
+    // The application and organization names place the settings on disk (recents, signatures):
+    // they keep the app's first name, NoteIt, so a rename doesn't lose them. People see the
+    // display name.
     QGuiApplication::setApplicationName(QStringLiteral("NoteIt"));
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("NoteIt"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Postilla"));
     QGuiApplication::setOrganizationName(QStringLiteral("NoteIt"));
     // Settings live under io.github.arielsboiardi.NoteIt on macOS (the Apple app's own are
     // separate: a sandboxed app keeps them in its container).

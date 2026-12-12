@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		1A0000000000000000000001 /* NoteIt.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NoteIt.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1A0000000000000000000001 /* Postilla.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Postilla.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A0000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A0000000000000000000012 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		1A0000000000000000000020 /* NoteItTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NoteItTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -70,7 +70,7 @@
 		1A0000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				1A0000000000000000000001 /* NoteIt.app */,
+				1A0000000000000000000001 /* Postilla.app */,
 				1A0000000000000000000020 /* NoteItTests.xctest */,
 			);
 			name = Products;
@@ -107,7 +107,7 @@
 			packageProductDependencies = (
 			);
 			productName = NoteIt;
-			productReference = 1A0000000000000000000001 /* NoteIt.app */;
+			productReference = 1A0000000000000000000001 /* Postilla.app */;
 			productType = "com.apple.product-type.application";
 		};
 		1A0000000000000000000025 /* NoteItTests */ = {
@@ -271,7 +271,7 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = NoteIt;
+				INFOPLIST_KEY_CFBundleDisplayName = Postilla;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -283,7 +283,7 @@
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteIt;
 				PRODUCT_MODULE_NAME = NoteIt;
-				PRODUCT_NAME = NoteIt;
+				PRODUCT_NAME = Postilla;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
@@ -310,7 +310,7 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = NoteIt;
+				INFOPLIST_KEY_CFBundleDisplayName = Postilla;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -322,7 +322,7 @@
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteIt;
 				PRODUCT_MODULE_NAME = NoteIt;
-				PRODUCT_NAME = NoteIt;
+				PRODUCT_NAME = Postilla;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;

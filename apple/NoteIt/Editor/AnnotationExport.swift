@@ -298,7 +298,7 @@ enum AnnotationExport {
         let entries = entries(in: document)
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
-        var info: [CFString: Any] = [kCGPDFContextCreator: "NoteIt"]
+        var info: [CFString: Any] = [kCGPDFContextCreator: "Postilla"]
         if let title { info[kCGPDFContextTitle] = "\(title): annotations" }
         guard let context = CGContext(consumer: consumer, mediaBox: nil, info as CFDictionary) else { return nil }
         let byPage = Dictionary(grouping: entries, by: \.pageIndex)

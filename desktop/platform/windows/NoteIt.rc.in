@@ -19,12 +19,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "Ariel S. Boiardi"
-            VALUE "FileDescription", "NoteIt"
+            VALUE "FileDescription", "Postilla"
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "InternalName", "NoteIt"
             VALUE "LegalCopyright", "Copyright (C) 2026 Ariel S. Boiardi. GPL-3.0-or-later."
             VALUE "OriginalFilename", "NoteIt.exe"
-            VALUE "ProductName", "NoteIt"
+            VALUE "ProductName", "Postilla"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
         END
     END

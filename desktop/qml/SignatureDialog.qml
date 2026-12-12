@@ -292,7 +292,7 @@ Popup {
                 width: parent.width - 40
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: dialog.unreadable ? qsTr("That file has no signature NoteIt can read.")
+                text: dialog.unreadable ? qsTr("That file has no signature Postilla can read.")
                                         : qsTr("A picture of your signature on paper, or a PDF or SVG of it. Drop it here.")
                 font.pixelSize: Theme.smallFontSize
                 color: "#808080"

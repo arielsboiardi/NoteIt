@@ -68,7 +68,7 @@ QtObject {
         onTriggered: actions.window.showDocumentInfo()
     }
     property Action quit: Action {
-        text: qsTr("Quit NoteIt")
+        text: qsTr("Quit Postilla")
         shortcut: StandardKey.Quit
         // Through the window, which asks about unsaved changes first.
         onTriggered: actions.window.close()

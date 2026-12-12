@@ -7,7 +7,7 @@ struct NoteItApp: App {
 
     var body: some Scene {
         // One window with tabs: Home plus a tab per open PDF.
-        Window("NoteIt", id: AppDelegate.mainWindowID) {
+        Window("Postilla", id: AppDelegate.mainWindowID) {
             MainWindowView(workspace: .shared)
         }
         .windowStyle(.hiddenTitleBar)

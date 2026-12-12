@@ -1,4 +1,4 @@
-# The Mac app (apple/): build, test, and upload an unsigned NoteIt.app.
+# The Mac app (apple/): build, test, and upload an unsigned Postilla.app.
 name: Mac
 
 # Runs on pull requests that change the Mac app: the owner's own once they're ready for
@@ -66,7 +66,7 @@ jobs:
         if: matrix.runner == 'xcode-27'
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/NoteIt.app dist/NoteIt-macOS.zip
+          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/Postilla.app dist/NoteIt-macOS.zip
 
       - uses: actions/upload-artifact@v4
         if: matrix.runner == 'xcode-27'
@@ -84,9 +84,9 @@ jobs:
       # The window in a few states (reading, Annotate, Fill & Sign, narrower windows), as
       # this version of macOS draws it: an artifact per runner, to compare them.
       - name: Screenshots
-        if: ${{ !cancelled() && hashFiles('build/DerivedData/Build/Products/Debug/NoteIt.app/Contents/Info.plist') != '' }}
+        if: ${{ !cancelled() && hashFiles('build/DerivedData/Build/Products/Debug/Postilla.app/Contents/Info.plist') != '' }}
         run: |
-          .github/scripts/screenshots.sh build/DerivedData/Build/Products/Debug/NoteIt.app \
+          .github/scripts/screenshots.sh build/DerivedData/Build/Products/Debug/Postilla.app \
             screenshots apple/TestData/readme-example.pdf
 
       - uses: actions/upload-artifact@v4

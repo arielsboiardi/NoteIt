@@ -1,9 +1,9 @@
-# NoteIt (注)
+# Postilla
 
 A free, open-source PDF reader and annotator for macOS, iPadOS, iOS, Windows and Linux: no
 subscription, no account, no cloud. Your documents never leave your device.
 
-> **Early version.** NoteIt is young (0.x): expect rough edges and changes between
+> **Early version.** Postilla is young (0.x): expect rough edges and changes between
 > versions. Annotations are standard, so other readers can always open your files, but
 > keep backups of the ones that matter. Bug reports are welcome.
 
@@ -22,7 +22,7 @@ subscription, no account, no cloud. Your documents never leave your device.
   edit and note is written out, numbered and tied to its mark: "Replace “recieve” →
   “receive”", "Insert “always” after “cannot”". Send it as a PDF, print it, or export the
   same list as Markdown. The original file isn't touched.
-  ![A page proofread in NoteIt and exported: the page with its marks, and beside it, in a wider margin, each edit written out, numbered and tied to its mark by a line](docs/export-proof.png)
+  ![A page proofread in Postilla and exported: the page with its marks, and beside it, in a wider margin, each edit written out, numbered and tied to its mark by a line](docs/export-proof.png)
 - **Marks you can fix.** Drag the handles at a highlight's ends to change the text it
   covers; touching marks of the same kind and colour join into one.
 - **Lines you can reshape.** The pen draws freehand or a smooth line through points you
@@ -31,7 +31,7 @@ subscription, no account, no cloud. Your documents never leave your device.
   just the reference it points to. Back and forward through jumps, a loupe, page colours
   (dark, night, sepia, solarized).
 - **Follows the file.** A PDF changed by another app (a LaTeX build, say) is read again; if
-  you have unsaved changes too, NoteIt asks which version to keep. Digitally signed PDFs
+  you have unsaved changes too, Postilla asks which version to keep. Digitally signed PDFs
   are never rewritten behind your back.
 
 ## Features
@@ -80,44 +80,44 @@ Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–9 tools, ⌘F search, ⌃⌘S sideba
 
 ## How it compares
 
-NoteIt (the Apple app and the Windows and Linux app) next to other PDF annotators.
+Postilla (the Apple app and the Windows and Linux app) next to other PDF annotators.
 ✅ yes · ◐ partly · — no · paid: only with a paid version or subscription. Other apps as
 of December 2026, free versions; corrections are welcome.
 
-| Feature                                   | NoteIt | Preview | Acrobat Reader | PDF Expert | Foxit PDF Reader | Skim | Okular | Xournal++ |
-| ----------------------------------------- | :----: | :-----: | :------------: | :--------: | :--------------: | :--: | :----: | :-------: |
-| Saves standard PDF annotations¹           |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ◐   |   ✅   |     —     |
-| Highlight, underline, strikethrough       |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
-| Squiggly underline                        |   ✅   |    —    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
-| Insert and replace text (proofreading)    |   ✅   |    —    |       ✅       |     —      |        ✅        |  —   |   —    |     —     |
-| Change a mark's text afterwards (handles) |   ✅   |    —    |       —        |     —      |        —         |  —   |   —    |     —     |
-| Sticky notes                              |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
-| A note on any annotation                  |   ✅   |    —    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
-| Freehand pen                              |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
-| Pressure-sensitive pen                    |   —    |    —    |       —        |    paid    |        —         |  —   |   —    |    ✅     |
-| Eraser for pen strokes                    |   —    |    —    |       —        |    paid    |        ✅        |  —   |   —    |    ✅     |
-| Smooth curves with editable points        |   ✅   |    —    |       —        |     —      |        —         |  —   |   —    |     —     |
-| Rectangle                                 |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
-| Straight line, arrow                      |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
-| Dashed outlines, separate fill colour     |   ✅   |    —    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
-| Text box                                  |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
-| Stamps and visible signatures             |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
-| Signature from a picture or vector file   |   ✅   |    ◐    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
-| Checkmark, cross and date tools           |   ✅   |    —    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
-| Fill in forms                             |   ✅   |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
-| Annotation list in the sidebar            |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
-| Export annotations as text or Markdown    |   ✅   |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |
-| Print, with or without annotations        |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
-| Flattened copy (Save as PDF from Print)   |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
-| Replies, author, review status            |   —    |    —    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
-| Rotate, delete and rearrange pages        |   ✅   |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
-| Insert or merge pages                     |   ✅   |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
-| Edit the PDF's own text²                  |   —    |    —    |      paid      |    paid    |       paid       |  —   |   —    |     —     |
-| Reloads when the file changes on disk     |   ✅   |    —    |       —        |     —      |        —         |  ✅  |   ✅   |     —     |
-| Reopens a file where you left off         |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
-| Back and forward through page jumps       |   ✅   |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
-| Full-screen presentation                  |   ◐³   |   ✅    |       ✅       |     —      |        ✅        |  ✅  |   ✅   |    ✅     |
-| Runs on                                   | Mac, iPad, iPhone, Windows, Linux | Mac | Mac, Windows | Mac, iPad, iPhone | Mac, Windows | Mac | Linux, Windows | Mac, Windows, Linux |
+| Feature                                   | Postilla | Preview | Acrobat Reader | PDF Expert | Foxit PDF Reader | Skim | Okular | Xournal++ |
+| ----------------------------------------- | :------: | :-----: | :------------: | :--------: | :--------------: | :--: | :----: | :-------: |
+| Saves standard PDF annotations¹           |    ✅    |   ✅    |       ✅       |     ✅     |        ✅        |  ◐   |   ✅   |     —     |
+| Highlight, underline, strikethrough       |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Squiggly underline                        |    ✅    |    —    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
+| Insert and replace text (proofreading)    |    ✅    |    —    |       ✅       |     —      |        ✅        |  —   |   —    |     —     |
+| Change a mark's text afterwards (handles) |    ✅    |    —    |       —        |     —      |        —         |  —   |   —    |     —     |
+| Sticky notes                              |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
+| A note on any annotation                  |    ✅    |    —    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
+| Freehand pen                              |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Pressure-sensitive pen                    |    —     |    —    |       —        |    paid    |        —         |  —   |   —    |    ✅     |
+| Eraser for pen strokes                    |    —     |    —    |       —        |    paid    |        ✅        |  —   |   —    |    ✅     |
+| Smooth curves with editable points        |    ✅    |    —    |       —        |     —      |        —         |  —   |   —    |     —     |
+| Rectangle                                 |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Straight line, arrow                      |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Dashed outlines, separate fill colour     |    ✅    |    —    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
+| Text box                                  |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
+| Stamps and visible signatures             |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
+| Signature from a picture or vector file   |    ✅    |    ◐    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
+| Checkmark, cross and date tools           |    ✅    |    —    |       ✅       |    paid    |        ✅        |  —   |   —    |     —     |
+| Fill in forms                             |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
+| Annotation list in the sidebar            |    ✅    |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
+| Export annotations as text or Markdown    |    ✅    |    —    |      paid      |    paid    |        ◐         |  ✅  |   —    |     —     |
+| Print, with or without annotations        |    ✅    |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
+| Flattened copy (Save as PDF from Print)   |    ✅    |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |    ✅     |
+| Replies, author, review status            |    —     |    —    |       ✅       |    paid    |        ✅        |  —   |   ✅   |     —     |
+| Rotate, delete and rearrange pages        |    ✅    |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
+| Insert or merge pages                     |    ✅    |   ✅    |      paid      |    paid    |       paid       |  —   |   —    |    ✅     |
+| Edit the PDF's own text²                  |    —     |    —    |      paid      |    paid    |       paid       |  —   |   —    |     —     |
+| Reloads when the file changes on disk     |    ✅    |    —    |       —        |     —      |        —         |  ✅  |   ✅   |     —     |
+| Reopens a file where you left off         |    ✅    |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
+| Back and forward through page jumps       |    ✅    |   ✅    |       ✅       |     ✅     |        ✅        |  ✅  |   ✅   |     —     |
+| Full-screen presentation                  |    ◐³    |   ✅    |       ✅       |     —      |        ✅        |  ✅  |   ✅   |    ✅     |
+| Runs on                                   |  Mac, iPad, iPhone, Windows, Linux  | Mac | Mac, Windows | Mac, iPad, iPhone | Mac, Windows | Mac | Linux, Windows | Mac, Windows, Linux |
 
 ¹ Annotations other readers can show and edit. **Skim** keeps its notes in the file's
 extended attributes, outside the PDF (lost when the file is emailed or synced by many
@@ -130,7 +130,7 @@ that changes a PDF needs its subscription.
 ² PDF is a final-form format, made to show a page exactly as it was laid out rather than to
 be edited: text is stored as glyphs placed one by one, with no paragraphs to reflow and
 often only the letters already used in its fonts. Editors work around this, and the result
-can shift or break the layout. NoteIt annotates instead and leaves the page as it is;
+can shift or break the layout. Postilla annotates instead and leaves the page as it is;
 editing text may come later.
 
 ³ On Mac, Windows and Linux: not yet on iPad or iPhone.
@@ -170,16 +170,16 @@ there is written into the project file.
 The Apple app saves through PDFKit. From macOS 27 PDFKit keeps a file as it was and writes
 only what changed. Before that it writes the whole file anew: it draws every page again
 (fonts are embedded anew; the page looks the same) and writes every annotation anew,
-dropping the file's named destinations on the way. NoteIt gives each link, before such a
+dropping the file's named destinations on the way. Postilla gives each link, before such a
 save, the destination its file gives it, so links keep working; links into the file by
-name from elsewhere (`paper.pdf#chapter-two`) don't. NoteIt targets mainly newer systems
+name from elsewhere (`paper.pdf#chapter-two`) don't. Postilla targets mainly newer systems
 and leaves the rest as it is: before macOS 27 the tests compare a save with its file by
 what a reader sees, not object by object. Saving through a PDF library that updates a file
 in place (as ISO 32000 allows: the original bytes kept, the changes added after them)
 would keep it on every version, and bring more:
 
 - annotating digitally signed PDFs without breaking their signatures (as Acrobat adds
-  comments: an update after the signed bytes), where NoteIt now leaves them alone;
+  comments: an update after the signed bytes), where Postilla now leaves them alone;
 - keeping what PDFKit doesn't know: tagged structure (accessibility), optional content,
   XMP metadata, embedded files, PDF/A conformance;
 - links into the file by name kept, and the standard keys PDFKit doesn't write (a
@@ -192,7 +192,7 @@ later.
 
 ## License
 
-NoteIt is free software: you can redistribute it and/or modify it under the terms of the
+Postilla is free software: you can redistribute it and/or modify it under the terms of the
 [GNU General Public License](LICENSE) as published by the Free Software Foundation, either
 version 3 of the License, or (at your option) any later version (`GPL-3.0-or-later`).
 
@@ -204,8 +204,8 @@ Copyright © 2026 Ariel S. Boiardi
 
 ### Name and icon
 
-The license covers the source code only. The names "NoteIt" and "Note it", 注 as the app's name,
-and the app icon are not licensed under the GPL. If you distribute a modified version,
+The license covers the source code only. The names "Postilla" and "Postilla PDF" and the app icon
+are not licensed under the GPL. If you distribute a modified version,
 give it a different name and icon so it is not mistaken for the official app.
 
 ## Contributing

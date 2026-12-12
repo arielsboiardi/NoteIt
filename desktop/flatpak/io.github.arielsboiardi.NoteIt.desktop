@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=NoteIt
+Name=Postilla
 GenericName=PDF Annotator
 Comment=Read and annotate PDF files
 Exec=NoteIt %F
